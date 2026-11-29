@@ -228,7 +228,7 @@ func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFla
 	if cfg.BaseLeverage > cfg.MaxLeverage && cfg.MaxLeverage > 0 {
 		cfg.BaseLeverage = cfg.MaxLeverage
 	}
-	if setFlags["spot-only"] && region == paper.RegionGlobal {
+	if setFlags["spot-only"] && (region == paper.RegionGlobal || f.spotOnly) {
 		cfg.SpotOnly = f.spotOnly
 	}
 }
@@ -454,13 +454,11 @@ func runDryRun(ctx context.Context, args []string) error {
 			cbCfg.Endpoint = f.coinbaseWS
 		}
 		cbProds := make([]string, 0, len(symList))
+		seenProd := make(map[string]bool, len(symList))
 		for _, s := range symList {
-			if strings.HasPrefix(s, "BTC") {
-				cbProds = append(cbProds, "BTC-USD")
-			} else if strings.HasPrefix(s, "ETH") {
-				cbProds = append(cbProds, "ETH-USD")
-			} else if strings.HasPrefix(s, "SOL") {
-				cbProds = append(cbProds, "SOL-USD")
+			if prod := coinbaseProductForSymbol(s); prod != "" && !seenProd[prod] {
+				seenProd[prod] = true
+				cbProds = append(cbProds, prod)
 			}
 		}
 		if len(cbProds) > 0 {
@@ -550,16 +548,7 @@ func runDryRun(ctx context.Context, args []string) error {
 		expCfg, _ = config.Load("configs/dev.yaml")
 	}
 	if expCfg == nil {
-		expCfg = &config.Config{
-			Symbols: []config.Symbol{
-				{Name: "BTC", VenueSym: "BTCUSDT", Venue: "binance"},
-				{Name: "ETH", VenueSym: "ETHUSDT", Venue: "binance"},
-			},
-			Targets: map[string][]string{
-				"BTC": {"binance:BTCUSDT"},
-				"ETH": {"binance:ETHUSDT"},
-			},
-		}
+		expCfg = fallbackExperimentConfig(symList, feed)
 	}
 
 	mgr, err := experiment.NewManager(dDir, expCfg)
@@ -786,6 +775,61 @@ func printDailyReport(stateFile, dDir string) error {
 
 	fmt.Print(report)
 	return nil
+}
+
+func coinbaseProductForSymbol(sym string) string {
+	s := strings.ToUpper(strings.TrimSpace(sym))
+	if s == "" {
+		return ""
+	}
+	if base, _, ok := strings.Cut(s, "-"); ok && base != "" {
+		return base + "-USD"
+	}
+	for _, quote := range []string{"USDT", "USDC", "USD"} {
+		if strings.HasSuffix(s, quote) && len(s) > len(quote) {
+			return strings.TrimSuffix(s, quote) + "-USD"
+		}
+	}
+	return s + "-USD"
+}
+
+func fallbackExperimentConfig(symList []string, feed string) *config.Config {
+	venue := "binance"
+	if strings.EqualFold(strings.TrimSpace(feed), "coinbase") {
+		venue = "coinbase"
+	}
+	cfg := &config.Config{
+		Symbols: make([]config.Symbol, 0, len(symList)),
+		Targets: make(map[string][]string, len(symList)),
+	}
+	for _, raw := range symList {
+		s := strings.ToUpper(strings.TrimSpace(raw))
+		if s == "" {
+			continue
+		}
+		base := s
+		if b, _, ok := strings.Cut(s, "-"); ok && b != "" {
+			base = b
+		} else {
+			for _, quote := range []string{"USDT", "USDC", "USD"} {
+				if strings.HasSuffix(s, quote) && len(s) > len(quote) {
+					base = strings.TrimSuffix(s, quote)
+					break
+				}
+			}
+		}
+		venueSym := s
+		if venue == "coinbase" {
+			venueSym = base + "-USD"
+		}
+		cfg.Symbols = append(cfg.Symbols, config.Symbol{
+			Name:     base,
+			VenueSym: venueSym,
+			Venue:    venue,
+		})
+		cfg.Targets[base] = append(cfg.Targets[base], venue+":"+venueSym)
+	}
+	return cfg
 }
 
 // resolveFeedVenue picks the primary market feed. US futures execute on Coinbase Derivatives, so 'auto'

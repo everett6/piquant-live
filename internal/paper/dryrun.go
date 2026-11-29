@@ -25,6 +25,7 @@ import (
 	"piquant-live/internal/quant/alpha"
 	"piquant-live/internal/quant/guardrails"
 	"piquant-live/internal/quant/orchestrator"
+	"piquant-live/internal/system"
 )
 
 // DryRunConfig configures the 14-day autonomous paper money dry run.
@@ -2293,6 +2294,17 @@ func (e *DryRunEngine) runExecutionLoop(ctx context.Context) {
 	defer e.wg.Done()
 	if e.ring == nil {
 		return
+	}
+
+	if system.CPUS() >= 4 {
+		system.LockThread()
+		defer system.UnlockThread()
+		var execCores system.CPUSet
+		execCores.Add(2)
+		execCores.Add(3)
+		if err := system.PinCPUs(execCores); err != nil && e.cfg.Debug {
+			log.Printf("[CPU-PIN] execution loop pinning to cores 2-3 skipped: %v", err)
+		}
 	}
 
 	var eventCount uint64
