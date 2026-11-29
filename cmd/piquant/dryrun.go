@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -131,7 +132,7 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.Float64Var(&f.makerFeeBps, "maker-fee", -1, "override maker fee in bps (default: region schedule)")
 	fs.Float64Var(&f.takerFeeBps, "taker-fee", -1, "override taker fee in bps (default: region schedule)")
 	fs.Float64Var(&f.orderLatencyMs, "order-latency-ms", 0, "override order placement latency in ms (default: region measurement)")
-	fs.Float64Var(&f.monthlyTarget, "monthly-target", 7.0, "goal controller monthly return target in % (steers leverage and selectivity; not guaranteed)")
+	fs.Float64Var(&f.monthlyTarget, "monthly-target", 0, "goal controller monthly return target in % (steers leverage and selectivity; not guaranteed)")
 	fs.Float64Var(&f.targetWinRate, "target-win-rate", 60.0, "goal controller target win rate in %")
 	fs.BoolVar(&f.cloudParams, "cloud-params", true, "hot-reload optimal_params.json overrides (gamma, leverage, clip) from cloud/backtest tuning")
 	fs.Float64Var(&f.maxHoldMin, "max-hold-minutes", 45, "time stop: exit a losing position held longer than this many minutes (0 disables)")
@@ -164,6 +165,9 @@ func validateDryRunFlags(f *dryRunFlags) error {
 	if err := finitePositive("max-leverage", f.maxLev); err != nil {
 		return err
 	}
+	if f.monthlyTarget < 0 || math.IsNaN(f.monthlyTarget) || math.IsInf(f.monthlyTarget, 0) {
+		return fmt.Errorf("--monthly-target must be a finite value greater than or equal to zero")
+	}
 	if f.maxLev < f.baseLev {
 		return fmt.Errorf("--max-leverage must be greater than or equal to --base-leverage")
 	}
@@ -190,6 +194,45 @@ func validateDryRunFlags(f *dryRunFlags) error {
 	return nil
 }
 
+func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFlags, setFlags map[string]bool) {
+	if cfg == nil || f == nil {
+		return
+	}
+	if region == paper.RegionUS {
+		if setFlags["base-leverage"] && f.baseLev > 1.0 {
+			fmt.Fprintln(os.Stderr, "warning: --region us caps leverage at 1.0x; --base-leverage ignored")
+		}
+		if setFlags["max-leverage"] && f.maxLev > 1.0 {
+			fmt.Fprintln(os.Stderr, "warning: --region us caps leverage at 1.0x; --max-leverage ignored")
+		}
+		if setFlags["spot-only"] && !f.spotOnly {
+			fmt.Fprintln(os.Stderr, "warning: --region us forces --spot-only=true")
+		}
+		return
+	}
+	regionMax := cfg.MaxLeverage
+	if setFlags["max-leverage"] && f.maxLev > 0 {
+		if region != paper.RegionGlobal && regionMax > 0 && f.maxLev > regionMax {
+			cfg.MaxLeverage = regionMax
+		} else {
+			cfg.MaxLeverage = f.maxLev
+		}
+	}
+	if setFlags["base-leverage"] && f.baseLev > 0 {
+		base := f.baseLev
+		if cfg.MaxLeverage > 0 && base > cfg.MaxLeverage {
+			base = cfg.MaxLeverage
+		}
+		cfg.BaseLeverage = base
+	}
+	if cfg.BaseLeverage > cfg.MaxLeverage && cfg.MaxLeverage > 0 {
+		cfg.BaseLeverage = cfg.MaxLeverage
+	}
+	if setFlags["spot-only"] && region == paper.RegionGlobal {
+		cfg.SpotOnly = f.spotOnly
+	}
+}
+
 func runDryRun(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("dry-run", flag.ContinueOnError)
 	f := addDryRunFlags(fs)
@@ -199,6 +242,8 @@ func runDryRun(ctx context.Context, args []string) error {
 	if err := validateDryRunFlags(f); err != nil {
 		return err
 	}
+
+	var bgWG sync.WaitGroup
 
 	dDir := f.dataDir
 	if dDir == "" {
@@ -254,7 +299,7 @@ func runDryRun(ctx context.Context, args []string) error {
 		logDir = defaultLogDir()
 	}
 	if lf, err := openLog(logDir, "dryrun.log"); err == nil {
-		defer lf.Close()
+		defer closeLog(lf)
 	}
 
 	// Setup ring buffer & public Binance market stream ingestor
@@ -364,12 +409,13 @@ func runDryRun(ctx context.Context, args []string) error {
 	paperCfg.FlattenOnShutdown = f.flattenOnShutdown
 	paperCfg.EnableNewsPipeline = f.enableNews
 
-	if region == paper.RegionUS && !f.spotOnly {
-		fmt.Fprintln(os.Stderr, "note: --region us forces spot-only (US retail spot has no margin or shorting)")
-	}
+	// Apply region profile first, then apply explicit CLI leverage/fee/runtime overrides cleanly.
 	if err := paper.ApplyRegionProfile(&paperCfg, region); err != nil {
 		return err
 	}
+	setFlags := make(map[string]bool)
+	fs.Visit(func(fl *flag.Flag) { setFlags[fl.Name] = true })
+	applyLeverageOverrides(&paperCfg, region, f, setFlags)
 	if f.makerFeeBps >= 0 {
 		paperCfg.MakerFeeBps = f.makerFeeBps
 	}
@@ -383,6 +429,7 @@ func runDryRun(ctx context.Context, args []string) error {
 	if f.orderLatencyMs > 0 {
 		paperCfg.OrderLatency = time.Duration(f.orderLatencyMs * float64(time.Millisecond))
 	}
+
 
 	dryRunEngine, err := paper.NewDryRunEngine(paperCfg, ring, ingestor)
 	if err != nil {
@@ -449,8 +496,15 @@ func runDryRun(ctx context.Context, args []string) error {
 		}
 		gate := paper.NewTrendGate(48 * time.Hour)
 		dryRunEngine.SetTrendGate(gate)
-		go runTrendCore(ctx, tdir, gate)
-		go runEmergencyWatch(ctx, tdir, al)
+		bgWG.Add(2)
+		go func() {
+			defer bgWG.Done()
+			runTrendCore(ctx, tdir, gate)
+		}()
+		go func() {
+			defer bgWG.Done()
+			runEmergencyWatch(ctx, tdir, al)
+		}()
 		fmt.Printf("[TREND] daily SMA50 gate on; 2x/1x trend core ledger in %s; intraday %.0f%% emergency check every minute, sleeves capped at %.1fx\n",
 			tdir, trend.EmergencyDD*100, trend.MaxSafeLev)
 	}
@@ -463,10 +517,15 @@ func runDryRun(ctx context.Context, args []string) error {
 		}
 	}
 	setKillHook(al)
-	go watchEngine(ctx, dryRunEngine, al, alertTrendDir)
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		watchEngine(ctx, dryRunEngine, al, alertTrendDir)
+	}()
 
 	dryRunEngine.Start(ctx)
 	defer dryRunEngine.Stop()
+	defer bgWG.Wait()
 
 	// Start Announcer and Browser for zero-config peering
 	var browser *discovery.Browser
@@ -543,8 +602,9 @@ func runDryRun(ctx context.Context, args []string) error {
 	fmt.Printf(" Window Preset:   %s (%d Days / %dh)\n", st.WindowPreset, st.TargetDays, targetHours)
 	fmt.Printf(" Initial Capital: $%.2f USDT\n", st.InitialCapital)
 	fmt.Printf(" Active Universe: %s\n", strings.Join(symList, ", "))
+	epHost, _, _ := strings.Cut(feedEndpoint, "?")
 	fmt.Printf(" Region:          %s (feed %s, leverage %.1fx, maker %.2f / taker %.2f bps, latency %s)\n",
-		strings.ToUpper(region), feedEndpoint[:strings.Index(feedEndpoint+"?", "?")], paperCfg.MaxLeverage,
+		strings.ToUpper(region), epHost, paperCfg.MaxLeverage,
 		paperCfg.MakerFeeBps, paperCfg.TakerFeeBps, paperCfg.OrderLatency)
 	fmt.Printf(" Max Drawdown Limit: %.2f%% (Circuit Breaker)\n", paperCfg.MaxDrawdownPct)
 	fmt.Printf(" State Checkpoint: %s\n", paperCfg.StateFile)

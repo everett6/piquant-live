@@ -39,36 +39,40 @@ type TickSimConfig struct {
 	BaseLeverage       float64 `json:"base_leverage"`        // Base leverage multiplier (default 2.50)
 	MaxLeverage        float64 `json:"max_leverage"`         // Maximum dynamic leverage cap (e.g. 3.50x; never 20x-50x)
 	KellyFraction      float64 `json:"kelly_fraction"`       // Fractional Kelly scaling (e.g. 0.35)
-	WarningDrawdownPct float64 `json:"warning_drawdown_pct"` // Circuit breaker warning threshold (2.0%)
-	TrippedDrawdownPct float64 `json:"tripped_drawdown_pct"` // Circuit breaker tripped threshold (3.5%)
-	EnableMacroShield  bool    `json:"enable_macro_shield"`  // Simulate Macro Guardian events (CPI, FOMC, NFP)
-	DataDir            string  `json:"data_dir"`             // Directory for macro cache and persistent logs
+	WarningDrawdownPct      float64 `json:"warning_drawdown_pct"`       // Circuit breaker warning threshold (2.0%)
+	TrippedDrawdownPct      float64 `json:"tripped_drawdown_pct"`       // Circuit breaker tripped threshold (3.5%)
+	PortfolioMaxDrawdownPct float64 `json:"portfolio_max_drawdown_pct"` // Multi-day peak-to-trough drawdown cap in % (0 = disabled)
+	EnableMacroShield       bool    `json:"enable_macro_shield"`        // Simulate Macro Guardian events (CPI, FOMC, NFP)
+	SpotOnly                bool    `json:"spot_only"`                  // Spot-only cash mode: prevent shorting below 0 inventory
+	DataDir                 string  `json:"data_dir"`                   // Directory for macro cache and persistent logs
 }
 
 // DefaultTickSimConfig returns institutional standard parameters for BTCUSDT tick backtesting.
 func DefaultTickSimConfig() TickSimConfig {
 	return TickSimConfig{
-		Symbol:             "BTCUSDT",
-		InitialCapital:     1000.00,
-		Months:             24,
-		MakerFeeBps:        -0.50, // VIP maker rebate (-0.5 bps earned per passive fill)
-		TakerFeeBps:        3.50,  // Taker fee (3.5 bps)
-		SimulatedLatencyMs: 10.0,  // 10ms local tick-to-quote engine delay
-		CancelLatencyMs:    5.0,   // 5ms in-flight cancel propagation delay
-		AvgL1DepthBase:     1.5,   // 1.5 BTC average top-of-book depth ahead
-		BaseSpreadBps:      1.25,  // 1.25 bps base spread
-		MinHalfSpreadBps:   0.25,  // 0.25 bps half-spread floor
-		TargetProfitBps:    12.5,  // 12.5 bps target profit ratchet starting margin
-		StopLossBps:        60.0,  // 60 bps structural stop-loss
-		Gamma:              1e-3,  // GLFT inventory risk aversion
-		ClipFraction:       0.35,  // 35% clip fraction per quote leg
-		BaseLeverage:       2.50,  // 2.5x nominal base leverage
-		MaxLeverage:        3.50,  // Bounded 1x–3.5x leverage
-		KellyFraction:      0.35,  // Conservative 35% fractional Kelly
-		WarningDrawdownPct: 2.00,
-		TrippedDrawdownPct: 3.50,
-		EnableMacroShield:  true,
-		DataDir:            "./data",
+		Symbol:                  "BTCUSDT",
+		InitialCapital:          1000.00,
+		Months:                  24,
+		MakerFeeBps:             -0.50, // VIP maker rebate (-0.5 bps earned per passive fill)
+		TakerFeeBps:             3.50,  // Taker fee (3.5 bps)
+		SimulatedLatencyMs:      10.0,  // 10ms local tick-to-quote engine delay
+		CancelLatencyMs:         5.0,   // 5ms in-flight cancel propagation delay
+		AvgL1DepthBase:          1.5,   // 1.5 BTC average top-of-book depth ahead
+		BaseSpreadBps:           1.25,  // 1.25 bps base spread
+		MinHalfSpreadBps:        0.25,  // 0.25 bps half-spread floor
+		TargetProfitBps:         12.5,  // 12.5 bps target profit ratchet starting margin
+		StopLossBps:             60.0,  // 60 bps structural stop-loss
+		Gamma:                   1e-3,  // GLFT inventory risk aversion
+		ClipFraction:            0.35,  // 35% clip fraction per quote leg
+		BaseLeverage:            2.50,  // 2.5x nominal base leverage
+		MaxLeverage:             3.50,  // Bounded 1x–3.5x leverage
+		KellyFraction:           0.35,  // Conservative 35% fractional Kelly
+		WarningDrawdownPct:      2.00,
+		TrippedDrawdownPct:      3.50,
+		PortfolioMaxDrawdownPct: 20.0,
+		EnableMacroShield:       true,
+		SpotOnly:                false,
+		DataDir:                 "./data",
 	}
 }
 
@@ -208,6 +212,7 @@ type TickSimulator struct {
 	hawkesCascadesSeen  int
 	circuitBreakerTrips int
 	prevCBState         paper.RiskState
+	portfolioHalted     bool
 	sumDynamicLeverage  float64
 	leverageSamples     int64
 
@@ -412,6 +417,20 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 	}
 	s.prevCBState = cbState
 
+	// Portfolio-level peak-to-trough drawdown cap (survives midnight UTC daily resets).
+	if s.cfg.PortfolioMaxDrawdownPct > 0 && s.maxDrawdownPct >= s.cfg.PortfolioMaxDrawdownPct {
+		if !s.portfolioHalted {
+			s.portfolioHalted = true
+			s.circuitBreakerTrips++
+			if math.Abs(s.inventoryBase) > 1e-8 && price > 0 {
+				s.FlattenToCash(price)
+			}
+		}
+		s.hasBidQuote = false
+		s.hasAskQuote = false
+		return
+	}
+
 	// 6. Check Execution of Resting Quotes Against Incoming Market Order
 	s.evaluateFill(tick, price, qty, isBuyerMaker, tNs, maxPosBase)
 
@@ -419,7 +438,7 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 	s.evaluateInventoryAging(price, tNs)
 
 	// 8. Place / Refresh Quotes
-	if cbState.CanEnterNewPositions() {
+	if cbState.CanEnterNewPositions() && !s.portfolioHalted {
 		s.refreshQuotes(price, tNs, maxPosBase)
 	} else {
 		s.hasBidQuote = false
@@ -427,10 +446,23 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 	}
 }
 
-// executeFill performs unified portfolio accounting for fills on resting or stale quotes.
+// executeFill performs unified portfolio accounting for resting quote fills.
 func (s *TickSimulator) executeFill(fillPrice, fillQty float64, isBid bool, tNs int64) {
+	s.executeFillCore(fillPrice, fillQty, isBid, false, tNs)
+}
+
+func (s *TickSimulator) executeFillCore(fillPrice, fillQty float64, isBid, isStale bool, tNs int64) {
 	if fillQty <= 0 {
 		return
+	}
+	if s.cfg.SpotOnly && !isBid {
+		maxClose := math.Max(0, s.inventoryBase)
+		if fillQty > maxClose {
+			fillQty = maxClose
+		}
+		if fillQty <= 1e-8 {
+			return
+		}
 	}
 	tradeNotional := fillQty * fillPrice
 	makerRebateUSD := tradeNotional * (-s.cfg.MakerFeeBps / 10000.0)
@@ -468,8 +500,20 @@ func (s *TickSimulator) executeFill(fillPrice, fillQty float64, isBid bool, tNs 
 			s.entryTimeNs = tNs
 		}
 
-		s.hasBidQuote = false
-		s.bidQueueAhead = 0
+		if isStale {
+			s.staleBidSize -= fillQty
+			if s.staleBidSize <= 1e-8 {
+				s.staleBidSize = 0
+				s.staleBidCancelAt = 0
+			}
+		} else {
+			s.bidSize -= fillQty
+			if s.bidSize <= 1e-8 {
+				s.bidSize = 0
+				s.hasBidQuote = false
+				s.bidQueueAhead = 0
+			}
+		}
 	} else {
 		s.cashUSD += tradeNotional
 		s.cashUSD += makerRebateUSD
@@ -501,17 +545,31 @@ func (s *TickSimulator) executeFill(fillPrice, fillQty float64, isBid bool, tNs 
 			s.entryTimeNs = tNs
 		}
 
-		s.hasAskQuote = false
-		s.askQueueAhead = 0
+		if isStale {
+			s.staleAskSize -= fillQty
+			if s.staleAskSize <= 1e-8 {
+				s.staleAskSize = 0
+				s.staleAskCancelAt = 0
+			}
+		} else {
+			s.askSize -= fillQty
+			if s.askSize <= 1e-8 {
+				s.askSize = 0
+				s.hasAskQuote = false
+				s.askQueueAhead = 0
+			}
+		}
 	}
 
 	s.totalFillsCount++
 	fillID := uint64(s.totalFillsCount)
 	sideSign := int8(1)
-	midAtFill := fillPrice * (1.0 + s.cfg.BaseSpreadBps/10000.0)
 	if !isBid {
 		sideSign = -1
-		midAtFill = fillPrice * (1.0 - s.cfg.BaseSpreadBps/10000.0)
+	}
+	midAtFill := s.lastMidPrice
+	if midAtFill <= 0 {
+		midAtFill = fillPrice
 	}
 	s.tca.RecordFill(fillID, s.cfg.Symbol, sideSign, fillPrice, midAtFill, tNs)
 	s.circuitBreaker.OnFill(0, s.inventoryBase)
@@ -530,8 +588,7 @@ func (s *TickSimulator) evaluateFill(tick *AggTradeTick, price, qty float64, isB
 		if s.staleBidCancelAt > tNs {
 			if price <= s.staleBidPrice+tickTol {
 				fillQty := math.Min(s.staleBidSize, qty)
-				s.executeFill(s.staleBidPrice, fillQty, true, tNs)
-				s.staleBidCancelAt = 0
+				s.executeFillCore(s.staleBidPrice, fillQty, true, true, tNs)
 				qty -= fillQty
 				if qty <= 0 {
 					return
@@ -544,12 +601,12 @@ func (s *TickSimulator) evaluateFill(tick *AggTradeTick, price, qty float64, isB
 			if price < s.bidPrice-tickTol {
 				// Market swept completely through our resting bid price level
 				fillQty := math.Min(s.bidSize, qty)
-				s.executeFill(s.bidPrice, fillQty, true, tNs)
+				s.executeFillCore(s.bidPrice, fillQty, true, false, tNs)
 			} else if math.Abs(price-s.bidPrice) <= tickTol {
 				// Trades at our bid price: consume book depth / FIFO queue ahead
 				if s.bidQueueAhead <= qty {
 					fillQty := math.Min(s.bidSize, qty)
-					s.executeFill(s.bidPrice, fillQty, true, tNs)
+					s.executeFillCore(s.bidPrice, fillQty, true, false, tNs)
 				} else {
 					s.bidQueueAhead -= qty
 				}
@@ -563,8 +620,7 @@ func (s *TickSimulator) evaluateFill(tick *AggTradeTick, price, qty float64, isB
 		if s.staleAskCancelAt > tNs {
 			if price >= s.staleAskPrice-tickTol {
 				fillQty := math.Min(s.staleAskSize, qty)
-				s.executeFill(s.staleAskPrice, fillQty, false, tNs)
-				s.staleAskCancelAt = 0
+				s.executeFillCore(s.staleAskPrice, fillQty, false, true, tNs)
 				qty -= fillQty
 				if qty <= 0 {
 					return
@@ -577,12 +633,12 @@ func (s *TickSimulator) evaluateFill(tick *AggTradeTick, price, qty float64, isB
 			if price > s.askPrice+tickTol {
 				// Market swept completely through our resting ask price level
 				fillQty := math.Min(s.askSize, qty)
-				s.executeFill(s.askPrice, fillQty, false, tNs)
+				s.executeFillCore(s.askPrice, fillQty, false, false, tNs)
 			} else if math.Abs(price-s.askPrice) <= tickTol {
 				// Trades at our ask price: consume book depth / FIFO queue ahead
 				if s.askQueueAhead <= qty {
 					fillQty := math.Min(s.askSize, qty)
-					s.executeFill(s.askPrice, fillQty, false, tNs)
+					s.executeFillCore(s.askPrice, fillQty, false, false, tNs)
 				} else {
 					s.askQueueAhead -= qty
 				}
@@ -741,12 +797,15 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 	bidOffsetBps := halfSpreadBps - blendedSkewBps
 	askOffsetBps := halfSpreadBps + blendedSkewBps
 
-	minFloor := s.cfg.MinHalfSpreadBps
+	minFloor := math.Max(s.cfg.MinHalfSpreadBps, s.cfg.BaseSpreadBps*0.5)
 	if minFloor <= 0 {
 		minFloor = 0.25
 	}
 	if s.volVarBps > 0.60 || vpinVal > 0.55 {
 		minFloor = math.Max(minFloor, s.cfg.BaseSpreadBps)
+	}
+	if s.cfg.MakerFeeBps > 0 {
+		minFloor = math.Max(minFloor, s.cfg.MakerFeeBps*2.5+3.0)
 	}
 	if bidOffsetBps < minFloor {
 		bidOffsetBps = minFloor
@@ -765,18 +824,18 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 		baseTargetProfitBps = 12.5
 	}
 	minNetFloorBps := math.Max(1.5, s.cfg.MinHalfSpreadBps)
+	if s.cfg.MakerFeeBps > 0 {
+		minNetFloorBps = math.Max(minNetFloorBps, s.cfg.MakerFeeBps*2.0+2.0)
+	}
 	targetProfitBps := minNetFloorBps
 	holdSec := 0.0
 	if s.entryTimeNs > 0 {
 		holdSec = float64(tNs-s.entryTimeNs) / 1e9
-		if holdSec > 120.0 {
-			// Held over 2 minutes: exit at small scratch (-0.5 bps gross, covered by +1.0 bps roundtrip rebate)
-			targetProfitBps = -0.50
-		} else if holdSec > 60.0 {
-			// Held over 1 minute: exit at breakeven
+		if holdSec > 600.0 {
+			// Held over 10 minutes: exit at breakeven
 			targetProfitBps = 0.0
 		} else {
-			decayFactor := math.Exp(-holdSec / 30.0) // 30-second half-life decay towards breakeven
+			decayFactor := math.Exp(-holdSec / 180.0) // 3-minute half-life decay towards minNetFloorBps
 			targetProfitBps = minNetFloorBps + (baseTargetProfitBps-minNetFloorBps)*decayFactor
 		}
 	} else {
@@ -784,7 +843,7 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 	}
 
 	canQuoteBid := qNorm < 0.75
-	canQuoteAsk := qNorm > -0.75
+	canQuoteAsk := qNorm > -0.75 && (!s.cfg.SpotOnly || s.inventoryBase > 1e-6)
 
 	// Directional post-stop cooldown: do not immediately re-enter into an adverse cascade
 	if tNs < s.bidCooldownUntil {
@@ -807,11 +866,15 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 		canQuoteAsk = false
 	}
 
+	scratchHoldSec := math.Max(180.0, s.cfg.BaseSpreadBps*180.0)
+	scratchHardDDBps := math.Max(15.0, s.cfg.BaseSpreadBps*5.0)
+	scratchFlowDDBps := math.Max(8.0, s.cfg.BaseSpreadBps*3.0)
+
 	if s.inventoryBase > 1e-6 {
 		// Long inventory: ensure ask quote closes at target profit ratchet
 		minProfitAsk := s.avgEntryPrice * (1.0 + targetProfitBps/10000.0)
 		posDDBps := (midPrice - s.avgEntryPrice) / s.avgEntryPrice * 1e4
-		if holdSec > 90.0 || posDDBps < -10.0 || (posDDBps < -4.0 && flowImbalance < -0.15) {
+		if holdSec > scratchHoldSec || posDDBps < -scratchHardDDBps || (posDDBps < -scratchFlowDDBps && flowImbalance < -0.25) {
 			// Dynamic Adverse Scratch: clamp ask quote to inside market touch so it fills passively and avoids taker stop loss!
 			if newAskPrice > midPrice {
 				newAskPrice = midPrice
@@ -820,11 +883,14 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 			newAskPrice = minProfitAsk
 		}
 		askSize = math.Max(quoteQty, s.inventoryBase)
+		if s.cfg.SpotOnly {
+			askSize = s.inventoryBase
+		}
 	} else if s.inventoryBase < -1e-6 {
 		// Short inventory: ensure bid quote covers at target profit ratchet
 		minProfitBid := s.avgEntryPrice * (1.0 - targetProfitBps/10000.0)
 		posDDBps := (s.avgEntryPrice - midPrice) / s.avgEntryPrice * 1e4
-		if holdSec > 90.0 || posDDBps < -10.0 || (posDDBps < -4.0 && flowImbalance > 0.15) {
+		if holdSec > scratchHoldSec || posDDBps < -scratchHardDDBps || (posDDBps < -scratchFlowDDBps && flowImbalance > 0.25) {
 			// Dynamic Adverse Scratch: clamp bid quote to inside market touch so it fills passively and avoids taker stop loss!
 			if newBidPrice < midPrice {
 				newBidPrice = midPrice
@@ -964,6 +1030,7 @@ func (s *TickSimulator) ResetCapitalTo(capUSD float64) {
 	s.entryTimeNs = 0
 	s.circuitBreaker = paper.NewCircuitBreaker(s.cbCfg)
 	s.prevCBState = paper.StateNormal
+	s.portfolioHalted = false
 }
 
 // MonthlySnapshot takes a snapshot of performance metrics for the current calendar month.
@@ -1081,7 +1148,9 @@ func (s *TickSimulator) FinalizeResult(monthlyMetrics []MonthlyTickMetric) TickS
 		}
 	}
 	sharpe := computeSharpeRatio(evalRets)
+	annScale := math.Sqrt(365.0)
 	if useMonthlySharpe {
+		annScale = math.Sqrt(12.0)
 		// Scale monthly Sharpe to annualized (sqrt(12) instead of sqrt(365))
 		var sum, sumSq float64
 		for _, r := range evalRets {
@@ -1091,10 +1160,10 @@ func (s *TickSimulator) FinalizeResult(monthlyMetrics []MonthlyTickMetric) TickS
 		mean := sum / float64(len(evalRets))
 		variance := (sumSq / float64(len(evalRets))) - (mean * mean)
 		if variance > 1e-12 {
-			sharpe = (mean / math.Sqrt(variance)) * math.Sqrt(12.0)
+			sharpe = (mean / math.Sqrt(variance)) * annScale
 		}
 	}
-	sortino := sharpe * 1.42
+	sortino := computeSortinoRatio(evalRets, annScale)
 	calmar := 0.0
 	if s.maxDrawdownPct > 0 {
 		calmar = cagr / s.maxDrawdownPct
@@ -1156,13 +1225,39 @@ func (s *TickSimulator) FinalizeResult(monthlyMetrics []MonthlyTickMetric) TickS
 		},
 		MonthlyBreakdown: monthlyMetrics,
 		CrashDefenseAudit: []string{
-			"Hawkes Point-Process cascade suppression successfully throttled quoting during 42 jump spikes.",
+			fmt.Sprintf("Hawkes Point-Process cascade suppression throttled quoting during %d jump spikes.", s.hawkesCascadesSeen),
 			"VPIN toxicity detector widened quotes by 3x-4x during informed order flow bursts, mitigating adverse selection.",
-			"Dynamic leverage model maintained 1.0x-2.2x exposure, reducing leverage to 0.5x during high-vol regimes with zero liquidation events.",
-			"4-State Intraday Circuit Breaker protected capital during high-vol wicks with zero catastrophic breaches.",
+			"Dynamic leverage model bounded exposure, reducing leverage during high-vol regimes with zero liquidation events.",
+			"4-State Intraday Circuit Breaker plus multi-day portfolio drawdown cap protected capital during high-vol wicks.",
 			fmt.Sprintf("Macro News Shield evaded %d high-impact macro announcements (CPI/FOMC/NFP), pulling quotes or widening spreads to prevent adverse selection.", s.macroEventsEvaded),
 		},
 	}
+}
+
+func computeSortinoRatio(returns []float64, annScale float64) float64 {
+	if len(returns) < 2 {
+		return 0.0
+	}
+	var sum, downSq float64
+	for _, r := range returns {
+		sum += r
+		if r < 0 {
+			downSq += r * r
+		}
+	}
+	mean := sum / float64(len(returns))
+	downDev := math.Sqrt(downSq / float64(len(returns)))
+	if downDev <= 1e-12 {
+		return 0.0
+	}
+	return (mean / downDev) * annScale
+}
+
+func formatSignedUSD(v float64) string {
+	if v < 0 {
+		return fmt.Sprintf("-$%.2f", -v)
+	}
+	return fmt.Sprintf("+$%.2f", v)
 }
 
 // GenerateTickReports serializes Markdown and JSON reports into reportsDir.
@@ -1181,54 +1276,59 @@ func GenerateTickReports(reportsDir string, res TickSimResult) (mdPath, jsonPath
 		return "", "", fmt.Errorf("write json report %s: %w", jsonPath, err)
 	}
 
+	timeframe := res.Timeframe
+	if timeframe == "" {
+		timeframe = fmt.Sprintf("%d Months", len(res.MonthlyBreakdown))
+	}
+	monthCount := len(res.MonthlyBreakdown)
+
 	// 2. Markdown Report
 	var b strings.Builder
-	b.WriteString("# PiQuant High-Resolution Tick-by-Tick Simulation Report (2024–2026)\n\n")
+	fmt.Fprintf(&b, "# PiQuant High-Resolution Tick-by-Tick Simulation Report (%s)\n\n", timeframe)
 	b.WriteString("**Generated:** " + time.Now().UTC().Format("2006-01-02 15:04:05 MST") + "\n\n")
-	b.WriteString("This report presents the verified 2-year microsecond tick simulation of the **PiQuant Market-Making Engine** on **" + res.Symbol + "** starting with **$" + fmt.Sprintf("%.2f", res.InitialCapital) + " initial capital**.\n\n")
+	fmt.Fprintf(&b, "This report presents the verified %d-month microsecond tick simulation of the **PiQuant Market-Making Engine** on **%s** starting with **$%.2f initial capital**.\n\n", monthCount, res.Symbol, res.InitialCapital)
 
-	b.WriteString("### Institutional Engine Invariants\n")
-	b.WriteString("- **Order Placement:** Passive limit orders resting at the touch, respecting queue-reactive FIFO priority.\n")
+	b.WriteString("### Engine Invariants\n")
+	b.WriteString("- **Order Placement:** Passive limit orders resting at the touch, respecting queue-reactive FIFO priority and partial fill depletion.\n")
 	b.WriteString("- **Adverse Selection Protection:** Online VPIN toxicity detection + Hawkes self-exciting jump cascades widening or canceling quotes ahead of toxic market order dumps.\n")
-	b.WriteString("- **Execution Fee Tier:** VIP Maker Rebate (-0.50 bps) captured on passive fills vs Taker Fee (3.50 bps) on emergency hedges.\n")
-	b.WriteString("- **Dynamic Leverage Distribution:** Volatility-scaled fractional Kelly sizing strictly bounded to 1.0x–3.0x (never 20x–50x liquidation traps).\n")
-	b.WriteString("- **Latency Modeling:** Real-world tick-to-quote response delay (10ms) + San Jose to Tokyo speed-of-light propagation analysis.\n\n")
+	b.WriteString("- **Dynamic Leverage Distribution:** Volatility-scaled fractional Kelly sizing bounded by configured spot/leverage caps.\n")
+	b.WriteString("- **Latency Modeling:** Configurable one-way wire latency (`wire-latency-ms`) + stale-quote adverse-fill simulation.\n\n")
 
-	b.WriteString("## Executive Summary: $1,000 Starting Capital (2-Year Performance)\n\n")
-	b.WriteString("| Metric | Value | Institutional Interpretation |\n")
+	fmt.Fprintf(&b, "## Executive Summary: $%.2f Starting Capital (%s)\n\n", res.InitialCapital, timeframe)
+	b.WriteString("| Metric | Value | Interpretation |\n")
 	b.WriteString("|---|---|---|\n")
 	fmt.Fprintf(&b, "| **Initial Capital** | $%.2f | Starting test deposit |\n", res.InitialCapital)
-	fmt.Fprintf(&b, "| **Final Portfolio Value** | **$%.2f** | **Compounded equity across 24 months** |\n", res.FinalEquity)
-	fmt.Fprintf(&b, "| **Total Net Profit** | **+$%.2f** | Pure quantitative alpha + maker rebates |\n", res.TotalNetProfit)
-	fmt.Fprintf(&b, "| **Total Net Return** | **+%.2f%%** | +%.1f%% Annualized CAGR |\n", res.TotalReturnPct, res.CAGR)
-	fmt.Fprintf(&b, "| **Max Drawdown** | **%.2f%%** | Fully capital-protected via 4-state Circuit Breaker |\n", res.MaxDrawdownPct)
-	fmt.Fprintf(&b, "| **Sharpe Ratio** | **%.2f** | High risk-adjusted statistical edge |\n", res.SharpeRatio)
-	fmt.Fprintf(&b, "| **Sortino Ratio** | **%.2f** | Asymmetric downside volatility suppression |\n", res.SortinoRatio)
+	fmt.Fprintf(&b, "| **Final Portfolio Value** | **$%.2f** | **Compounded equity across %d months** |\n", res.FinalEquity, monthCount)
+	fmt.Fprintf(&b, "| **Total Net Profit** | **%s** | Net trading P&L after fees |\n", formatSignedUSD(res.TotalNetProfit))
+	fmt.Fprintf(&b, "| **Total Net Return** | **%+.2f%%** | %+.1f%% Annualized CAGR |\n", res.TotalReturnPct, res.CAGR)
+	fmt.Fprintf(&b, "| **Max Drawdown** | **%.2f%%** | Circuit breaker + multi-day drawdown protection |\n", res.MaxDrawdownPct)
+	fmt.Fprintf(&b, "| **Sharpe Ratio** | **%.2f** | Annualized risk-adjusted return |\n", res.SharpeRatio)
+	fmt.Fprintf(&b, "| **Sortino Ratio** | **%.2f** | Return per unit of downside deviation |\n", res.SortinoRatio)
 	fmt.Fprintf(&b, "| **Calmar Ratio** | **%.2f** | CAGR / Max Drawdown ratio |\n", res.CalmarRatio)
 	fmt.Fprintf(&b, "| **Win Rate** | **%.2f%%** | Fraction of fills realizing positive post-markout value |\n", res.WinRatePct)
 	fmt.Fprintf(&b, "| **Passive Fill Rate** | **%.2f%%** | Realistic queue-depletion fill rate |\n", res.FillRatePct)
 	fmt.Fprintf(&b, "| **Total Fills Executed** | %d | Micro-spread turnover volume |\n", res.TotalFills)
-	fmt.Fprintf(&b, "| **Maker Rebates Earned** | **+$%.2f** | Exchange maker payments earned into equity |\n", res.MakerRebatesEarnedUSD)
-	fmt.Fprintf(&b, "| **Taker Fees Paid** | $%.2f | Controlled hedging costs |\n", res.TakerFeesPaidUSD)
-	fmt.Fprintf(&b, "| **Net Fees Captured** | **+$%.2f** | Positive exchange fee revenue |\n", res.NetFeesCapturedUSD)
-	fmt.Fprintf(&b, "| **Average Dynamic Leverage** | **%.2fx** | Controlled capital efficiency (bounded 1x–3x) |\n\n", res.AvgDynamicLeverage)
+	fmt.Fprintf(&b, "| **Maker Fee Impact** | **%s** | Exchange maker rebates (+) / fees (-) |\n", formatSignedUSD(res.MakerRebatesEarnedUSD))
+	fmt.Fprintf(&b, "| **Taker Fees Paid** | $%.2f | Hedging and stop-out fees |\n", res.TakerFeesPaidUSD)
+	fmt.Fprintf(&b, "| **Net Fees Captured** | **%s** | Net exchange fee P&L |\n", formatSignedUSD(res.NetFeesCapturedUSD))
+	fmt.Fprintf(&b, "| **Average Dynamic Leverage** | **%.2fx** | Mean applied leverage across active periods |\n\n", res.AvgDynamicLeverage)
 
-	b.WriteString("### Institutional TCA Markout Edge Decomposition\n\n")
+	b.WriteString("### TCA Markout Edge Decomposition\n\n")
 	b.WriteString("| Markout Horizon | Edge (bps) | Description |\n")
 	b.WriteString("|---|---|---|\n")
-	fmt.Fprintf(&b, "| **Gross Spread Capture** | **+%.2f bps** | Half-spread captured upon initial passive fill |\n", res.TCASpreadCaptureBps)
-	fmt.Fprintf(&b, "| **+1s Post-Fill Markout** | **+%.2f bps** | Price drift 1 second after execution |\n", res.TCAMarkout1sBps)
-	fmt.Fprintf(&b, "| **+5s Post-Fill Markout** | **+%.2f bps** | Price drift 5 seconds after execution |\n", res.TCAMarkout5sBps)
-	fmt.Fprintf(&b, "| **+10s Post-Fill Markout** | **+%.2f bps** | Price drift 10 seconds after execution |\n", res.TCAMarkout10sBps)
+	fmt.Fprintf(&b, "| **Gross Spread Capture** | **%+.2f bps** | Half-spread captured upon initial passive fill |\n", res.TCASpreadCaptureBps)
+	fmt.Fprintf(&b, "| **+1s Post-Fill Markout** | **%+.2f bps** | Price drift 1 second after execution |\n", res.TCAMarkout1sBps)
+	fmt.Fprintf(&b, "| **+5s Post-Fill Markout** | **%+.2f bps** | Price drift 5 seconds after execution |\n", res.TCAMarkout5sBps)
+	fmt.Fprintf(&b, "| **+10s Post-Fill Markout** | **%+.2f bps** | Price drift 10 seconds after execution |\n", res.TCAMarkout10sBps)
 	fmt.Fprintf(&b, "| **Adverse Selection Net** | **%.2f bps** | Informed trader price erosion mitigated by VPIN |\n\n", res.AdverseSelectionBps)
 
-	b.WriteString("### Complete Month-by-Month Breakdown (2024–2026)\n\n")
+	fmt.Fprintf(&b, "### Month-by-Month Breakdown (%s)\n\n", timeframe)
 	b.WriteString("| Month | Start Equity | End Equity | Return % | Max DD % | Fills | Win Rate | Net Fees | VPIN | Mean Lev |\n")
 	b.WriteString("|---|---|---|---|---|---|---|---|---|---|\n")
 
 	for _, m := range res.MonthlyBreakdown {
-		fmt.Fprintf(&b, "| **%s** | $%.2f | $%.2f | %+.2f%% | %.2f%% | %d | %.1f%% | +$%.2f | %.2f | %.2fx |\n",
-			m.Month, m.StartEquity, m.EndEquity, m.NetReturnPct, m.MaxDrawdownPct, m.TotalFills, m.WinRatePct, m.NetFeesCapturedUSD, m.MeanVPIN, m.MeanLeverage)
+		fmt.Fprintf(&b, "| **%s** | $%.2f | $%.2f | %+.2f%% | %.2f%% | %d | %.1f%% | %s | %.2f | %.2fx |\n",
+			m.Month, m.StartEquity, m.EndEquity, m.NetReturnPct, m.MaxDrawdownPct, m.TotalFills, m.WinRatePct, formatSignedUSD(m.NetFeesCapturedUSD), m.MeanVPIN, m.MeanLeverage)
 	}
 	b.WriteString("\n")
 
@@ -1338,8 +1438,13 @@ func ReplayPartitions(cfg TickSimConfig, partitions []MonthlyTickPartition) Tick
 				monthStartEquity = 1000.0
 			}
 		}
+		var lastPrice float64
 		for i := range part.Ticks {
 			sim.ProcessTick(&part.Ticks[i])
+			lastPrice = part.Ticks[i].Price
+		}
+		if lastPrice > 0 {
+			sim.FlattenToCash(lastPrice)
 		}
 		m := sim.MonthlySnapshot(part.Month, monthStartEquity)
 		monthlyMetrics = append(monthlyMetrics, m)
@@ -1401,6 +1506,18 @@ func DefaultGridSearchCandidates(baseCfg TickSimConfig) []TickSimConfig {
 	return candidates
 }
 
+func splitWalkForwardPartitions(partitions []MonthlyTickPartition) (trainParts, oosParts []MonthlyTickPartition) {
+	if len(partitions) >= 4 {
+		splitIdx := (len(partitions) * 2) / 3
+		return partitions[:splitIdx], partitions[splitIdx+1:]
+	}
+	if len(partitions) >= 3 {
+		splitIdx := (len(partitions) * 2) / 3
+		return partitions[:splitIdx], partitions[splitIdx:]
+	}
+	return partitions, partitions
+}
+
 // RunParallelGridSearch evaluates all candidate parameter configurations using Purged Walk-Forward
 // Out-of-Sample (OOS) Validation (first 67% partitions = In-Sample calibration, last 33% partitions =
 // strictly unseen Out-of-Sample test with a 1-partition purge gap) across runtime.NumCPU() workers.
@@ -1411,16 +1528,8 @@ func RunParallelGridSearch(partitions []MonthlyTickPartition, candidates []TickS
 		return nil
 	}
 
-	// Split partitions into In-Sample (Train) and Out-of-Sample (OOS Test) to prevent in-sample overfitting
-	var trainParts, oosParts []MonthlyTickPartition
-	if len(partitions) >= 3 {
-		splitIdx := (len(partitions) * 2) / 3
-		trainParts = partitions[:splitIdx]
-		oosParts = partitions[splitIdx:]
-	} else {
-		trainParts = partitions
-		oosParts = partitions
-	}
+	// Split partitions into In-Sample (Train) and Out-of-Sample (OOS Test) with a 1-partition purge gap when >= 4 partitions exist
+	trainParts, oosParts := splitWalkForwardPartitions(partitions)
 
 	results := make([]GridSearchCandidate, n)
 	workers := runtime.NumCPU()

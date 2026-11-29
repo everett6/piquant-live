@@ -2,7 +2,7 @@
 Description=PiQuant Nightly Causal Alpha Discovery & Shadow Paper Eval (Raspberry Pi 5)
 After=network-online.target
 Wants=network-online.target
-Documentation=https://github.com/everett6/PiQuant
+Documentation=https://github.com/everett6/piquant-live
 
 [Service]
 Type=oneshot

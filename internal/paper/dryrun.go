@@ -967,12 +967,19 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 	}
 	e.updateTaxReservesLocked()
 
-	if e.state.Goal.MonthlyTargetPct <= 0 {
+	if e.state.Goal.Status == "" {
 		e.state.Goal = newGoalState(cfg.MonthlyTargetPct, cfg.TargetWinRatePct)
 	} else {
 		// Resume: keep learned multipliers, adopt any new targets from config
-		e.state.Goal.MonthlyTargetPct = newGoalState(cfg.MonthlyTargetPct, cfg.TargetWinRatePct).MonthlyTargetPct
-		e.state.Goal.TargetWinRatePct = newGoalState(cfg.MonthlyTargetPct, cfg.TargetWinRatePct).TargetWinRatePct
+		nextGoal := newGoalState(cfg.MonthlyTargetPct, cfg.TargetWinRatePct)
+		e.state.Goal.MonthlyTargetPct = nextGoal.MonthlyTargetPct
+		e.state.Goal.TargetWinRatePct = nextGoal.TargetWinRatePct
+		if nextGoal.MonthlyTargetPct <= 0 {
+			e.state.Goal.Status = nextGoal.Status
+			if e.state.Goal.LeverageMultiplier > 1.0 {
+				e.state.Goal.LeverageMultiplier = 1.0
+			}
+		}
 	}
 	if len(cfg.Symbols) > 0 {
 		e.state.Goal.BenchmarkSymbol = strings.ToUpper(cfg.Symbols[0])

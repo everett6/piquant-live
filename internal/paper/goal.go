@@ -46,11 +46,14 @@ const (
 )
 
 func newGoalState(monthlyTargetPct, targetWinRatePct float64) GoalState {
-	if monthlyTargetPct <= 0 {
+	if monthlyTargetPct < 0 {
 		monthlyTargetPct = 7.0
 	}
-	if targetWinRatePct <= 0 {
+	if targetWinRatePct < 0 {
 		targetWinRatePct = 60.0
+	}
+	if monthlyTargetPct == 0 {
+		return GoalState{MonthlyTargetPct: 0, TargetWinRatePct: targetWinRatePct, LeverageMultiplier: 1.0, Status: "INDEPENDENT_SIZING"}
 	}
 	return GoalState{MonthlyTargetPct: monthlyTargetPct, TargetWinRatePct: targetWinRatePct, LeverageMultiplier: 1.0, Status: "WARMING_UP"}
 }
@@ -143,6 +146,9 @@ func (g *GoalState) evaluate(now time.Time, returnPct, daysElapsed, currentDDPct
 	case edgeKnown && g.RollingExpectancyBps < 0:
 		g.LeverageMultiplier = math.Max(goalMinLevMult, g.LeverageMultiplier-0.25)
 		g.Status = "DE_RISKING_NEGATIVE_EDGE"
+	case g.MonthlyTargetPct <= 0:
+		g.Status = "INDEPENDENT_SIZING"
+		g.recoverTowardNeutral()
 	case returnPct >= g.MonthlyTargetPct:
 		if g.LeverageMultiplier > 0.75 { // only ever lower here, never re-risk after a de-risk
 			g.LeverageMultiplier = math.Max(0.75, g.LeverageMultiplier-0.10)

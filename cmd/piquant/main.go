@@ -9,9 +9,10 @@
 //	secrets    manage the local credential store
 //	version    print build information
 //
-// The application is an offline research and forecasting system. It never
-// connects to an exchange account, never submits an order, and needs no
-// financial-account credential; market data is public and replay is local.
+// The application supports live spot execution (`execute`), Schwab preview
+// (`schwab`), and live exchange feeds. It can run autonomously with live
+// public market data, execute spot orders on connected venues, and provide
+// Charles Schwab read-only ETF rebalance previews.
 package main
 
 import (
@@ -19,21 +20,23 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"syscall"
 	"time"
 )
 
-// Build-time information. Override with -ldflags "-X main.version=... -X main.commit=...".
 var (
 	version = "0.2.0-dev"
 	commit  = "unknown"
 	builtAt = "unknown"
 )
 
+// Build-time information. Override with -ldflags "-X main.version=... -X main.commit=...".
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -43,7 +46,25 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := runCommand(ctx, cmd, args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func runCommand(ctx context.Context, cmd string, args []string) error {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("piquant %s: panic: %v\n%s", cmd, r, debug.Stack())
+			fmt.Fprintf(os.Stderr, "piquant %s: panic: %v\n%s\n", cmd, r, debug.Stack())
+			os.Exit(1)
+		}
+	}()
 	var err error
+
 	switch cmd {
 	case "setup":
 		err = runSetup(ctx, args)
@@ -98,15 +119,17 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "piquant: unknown command %q\n\n", cmd)
 		usage()
-		os.Exit(2)
+		return flag.ErrHelp
 	}
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return
-		}
-		fmt.Fprintf(os.Stderr, "piquant %s: %v\n", cmd, err)
-		os.Exit(1)
+	return err
+}
+
+func closeLog(f *os.File) {
+	if f == nil {
+		return
 	}
+	_ = f.Sync()
+	_ = f.Close()
 }
 
 func usage() {
@@ -152,7 +175,7 @@ func defaultDataDir() string {
 		return d
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		return home + "/piquant-data"
+		return filepath.Join(home, "piquant-data")
 	}
 	return "data"
 }
@@ -179,7 +202,7 @@ func defaultLogDir() string {
 		return d
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		return home + "/.local/state/piquant/logs"
+		return filepath.Join(home, ".local", "state", "piquant", "logs")
 	}
 	return "logs"
 }
@@ -190,10 +213,13 @@ func openLog(dir, name string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("cannot create the log directory %s: %w", dir, err)
 	}
-	f, err := os.OpenFile(dir+"/"+name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	p := filepath.Join(dir, name)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open %s: %w", dir+"/"+name, err)
+		return nil, fmt.Errorf("cannot open %s: %w", p, err)
 	}
+	log.SetOutput(f)
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	return f, nil
 }
 

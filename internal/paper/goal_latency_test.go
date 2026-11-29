@@ -233,3 +233,17 @@ func TestReactionLatencyCombinesFeedAndOrderPaths(t *testing.T) {
 		t.Fatal("unexpected order-entry endpoints")
 	}
 }
+
+func TestGoalIndependentSizingWhenMonthlyTargetZero(t *testing.T) {
+	g := newGoalState(0, 0)
+	if g.MonthlyTargetPct != 0 || g.Status != "INDEPENDENT_SIZING" || g.LeverageMultiplier != 1.0 {
+		t.Fatalf("unexpected independent goal state: %+v", g)
+	}
+	for i := 0; i < goalMinTradesLev; i++ {
+		g.recordTrade(50, 10000)
+	}
+	g.evaluate(t0, -1.0, 10, 0, 2, 0, 1)
+	if g.Status != "INDEPENDENT_SIZING" || g.LeverageMultiplier != 1.0 {
+		t.Fatalf("monthly_target=0 must never scale leverage up from target gap, got %+v", g)
+	}
+}

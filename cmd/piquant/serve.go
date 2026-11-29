@@ -145,7 +145,7 @@ func runDashboard(ctx context.Context, args []string) error {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "warning:", err)
 	} else {
-		defer logFile.Close()
+		defer closeLog(logFile)
 	}
 
 	var browser *discovery.Browser
@@ -201,7 +201,7 @@ func runAgent(ctx context.Context, args []string) error {
 		logDir = defaultLogDir()
 	}
 	if lf, err := openLog(logDir, "engine.log"); err == nil {
-		defer lf.Close()
+		defer closeLog(lf)
 	}
 
 	var browser *discovery.Browser

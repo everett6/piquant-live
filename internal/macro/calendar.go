@@ -72,6 +72,8 @@ type MacroGuardian struct {
 	lastSync   time.Time
 	httpClient *http.Client
 	stopCh     chan struct{}
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 	lastSource string
 }
 
@@ -101,19 +103,25 @@ func NewMacroGuardian(dataDir string, syncURL string) *MacroGuardian {
 
 // Start begins periodic background calendar synchronization (every 12 hours).
 func (g *MacroGuardian) Start(ctx context.Context) {
-	// Immediate sync in background
+	subCtx, cancel := context.WithCancel(ctx)
+	g.mu.Lock()
+	g.cancel = cancel
+	g.mu.Unlock()
+
+	g.wg.Add(1)
 	go func() {
-		_ = g.Sync(ctx)
+		defer g.wg.Done()
+		_ = g.Sync(subCtx)
 		ticker := time.NewTicker(12 * time.Hour)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-subCtx.Done():
 				return
 			case <-g.stopCh:
 				return
 			case <-ticker.C:
-				_ = g.Sync(ctx)
+				_ = g.Sync(subCtx)
 			}
 		}
 	}()
@@ -126,6 +134,13 @@ func (g *MacroGuardian) Stop() {
 	default:
 		close(g.stopCh)
 	}
+	g.mu.RLock()
+	cancel := g.cancel
+	g.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	g.wg.Wait()
 }
 
 // Sync fetches the latest weekly economic calendar from the public free endpoint.

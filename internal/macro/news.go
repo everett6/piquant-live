@@ -105,6 +105,8 @@ type NewsPipeline struct {
 	syncItems  int
 	httpClient *http.Client
 	stopCh     chan struct{}
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 
 	// Evaluate is called on every market tick but news only changes on ingest/sync. A report is reused for
 	// up to newsEvalCacheTTL unless the pipeline changed (ver bumps on every write).
@@ -563,19 +565,26 @@ func (p *NewsPipeline) GetRecentNews(limit int) []NewsItem {
 
 // Start launches a periodic background loop for syncing and cache hygiene.
 func (p *NewsPipeline) Start(ctx context.Context) {
-	ticker := time.NewTicker(3 * time.Minute)
+	subCtx, cancel := context.WithCancel(ctx)
+	p.mu.Lock()
+	p.cancel = cancel
+	p.mu.Unlock()
+
+	p.wg.Add(1)
 	go func() {
+		defer p.wg.Done()
+		ticker := time.NewTicker(3 * time.Minute)
 		defer ticker.Stop()
 		// Initial sync on startup to ingest latest live headlines
-		p.Sync(ctx)
+		p.Sync(subCtx)
 		for {
 			select {
-			case <-ctx.Done():
+			case <-subCtx.Done():
 				return
 			case <-p.stopCh:
 				return
 			case <-ticker.C:
-				p.Sync(ctx)
+				p.Sync(subCtx)
 			}
 		}
 	}()
@@ -588,6 +597,13 @@ func (p *NewsPipeline) Stop() {
 	default:
 		close(p.stopCh)
 	}
+	p.mu.RLock()
+	cancel := p.cancel
+	p.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	p.wg.Wait()
 }
 
 type rssItem struct {

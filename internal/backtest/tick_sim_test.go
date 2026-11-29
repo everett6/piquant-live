@@ -570,3 +570,162 @@ func TestTickSimulatorPositionFlipAndSharpeAndStaleFill(t *testing.T) {
 		t.Fatalf("expected exactly 1 fill (stale quote consumed full 0.5 qty), got %d", sim2.totalFillsCount)
 	}
 }
+
+func TestTickSimulatorMakerFeeFloorAndSpotOnly(t *testing.T) {
+	// 1. Positive maker fee enforces safe half-spread floor in refreshQuotes
+	cfg := DefaultTickSimConfig()
+	cfg.MakerFeeBps = 2.5
+	cfg.TakerFeeBps = 5.0
+	cfg.BaseSpreadBps = 1.25
+	cfg.MinHalfSpreadBps = 0.25
+	cfg.EnableMacroShield = false
+	cfg.SpotOnly = true
+
+	sim := NewTickSimulator(cfg)
+	sim.lastMidPrice = 50000.0
+	tNow := int64(1700000000_000_000_000)
+
+	// With SpotOnly and 0 inventory, ask quoting must be suppressed, and bid half-spread must exceed fee floor.
+	sim.refreshQuotes(50000.0, tNow, 1.0)
+	if !sim.hasBidQuote {
+		t.Fatalf("expected bid quote to be active in SpotOnly mode with 0 inventory")
+	}
+	if sim.hasAskQuote {
+		t.Fatalf("expected ask quote to be suppressed in SpotOnly mode with 0 inventory")
+	}
+	bidHalfBps := ((50000.0 - sim.bidPrice) / 50000.0) * 10000.0
+	if bidHalfBps < cfg.MakerFeeBps*2.5 {
+		t.Fatalf("expected bid half-spread >= %.2f bps (MakerFeeBps*2.5 floor), got %.4f bps", cfg.MakerFeeBps*2.5, bidHalfBps)
+	}
+
+	// SpotOnly must prevent direct short selling below zero inventory
+	sim.executeFill(50000.0, 0.2, false, tNow)
+	if sim.inventoryBase != 0 || sim.totalFillsCount != 0 {
+		t.Fatalf("SpotOnly allowed short sale: inv=%v fills=%d", sim.inventoryBase, sim.totalFillsCount)
+	}
+
+	// Buying 0.1 and then attempting to sell 0.25 clamps at 0.1 inventory
+	sim.executeFill(50000.0, 0.1, true, tNow+1000)
+	sim.executeFill(50010.0, 0.25, false, tNow+2000)
+	if math.Abs(sim.inventoryBase) > 1e-9 {
+		t.Fatalf("expected SpotOnly sell to clamp inventory at 0, got %v", sim.inventoryBase)
+	}
+}
+
+func TestTickSimulatorPartialFillDepletionAndTCA(t *testing.T) {
+	cfg := DefaultTickSimConfig()
+	cfg.InitialCapital = 10000.0
+	cfg.EnableMacroShield = false
+	sim := NewTickSimulator(cfg)
+	tNow := int64(1700000000_000_000_000)
+
+	// Last mid price differs from fill price so TCA records positive spread capture
+	sim.lastMidPrice = 50020.0
+	sim.hasBidQuote = true
+	sim.bidPrice = 50000.0
+	sim.bidSize = 1.0
+	sim.bidQueueAhead = 0
+	sim.bidQuoteTime = tNow - 100_000_000
+
+	// Partial fill consumes 0.4 out of 1.0 resting bid
+	sim.evaluateFill(&AggTradeTick{}, 49990.0, 0.4, true, tNow, 10.0)
+	if !sim.hasBidQuote || math.Abs(sim.bidSize-0.6) > 1e-9 {
+		t.Fatalf("expected partial bid remaining 0.6, got hasBid=%v size=%v", sim.hasBidQuote, sim.bidSize)
+	}
+
+	// Second trade exceeds remaining 0.6 and clears bid quote
+	sim.evaluateFill(&AggTradeTick{}, 49990.0, 0.8, true, tNow+1000, 10.0)
+	if sim.hasBidQuote || sim.bidSize != 0 {
+		t.Fatalf("expected resting bid cleared after full depletion, got hasBid=%v size=%v", sim.hasBidQuote, sim.bidSize)
+	}
+
+	// Stale quote partial fill depletion
+	sim.staleBidPrice = 50000.0
+	sim.staleBidSize = 0.8
+	sim.staleBidCancelAt = tNow + 50_000_000
+	sim.staleBidQueue = 0
+	sim.evaluateFill(&AggTradeTick{}, 49990.0, 0.3, true, tNow+2000, 10.0)
+	if math.Abs(sim.staleBidSize-0.5) > 1e-9 || sim.staleBidCancelAt == 0 {
+		t.Fatalf("expected stale bid remaining 0.5, got size=%v cancelAt=%d", sim.staleBidSize, sim.staleBidCancelAt)
+	}
+	sim.evaluateFill(&AggTradeTick{}, 49990.0, 0.6, true, tNow+3000, 10.0)
+	if sim.staleBidSize != 0 || sim.staleBidCancelAt != 0 {
+		t.Fatalf("expected stale bid cleared after depletion, got size=%v cancelAt=%d", sim.staleBidSize, sim.staleBidCancelAt)
+	}
+
+	res := sim.FinalizeResult(nil)
+	if res.TCASpreadCaptureBps <= 0 {
+		t.Fatalf("expected positive TCA spread capture using lastMidPrice (50020 vs 50000), got %.4f", res.TCASpreadCaptureBps)
+	}
+}
+
+func TestComputeSortinoAndPurgeGapAndPortfolioDDHalt(t *testing.T) {
+	// 1. Sortino ratio edge cases and calculation
+	if got := computeSortinoRatio([]float64{0.01}, 1.0); got != 0.0 {
+		t.Fatalf("expected 0.0 for <2 returns, got %v", got)
+	}
+	if got := computeSortinoRatio([]float64{0.01, 0.02, 0.03}, 1.0); got != 0.0 {
+		t.Fatalf("expected 0.0 when no negative returns exist, got %v", got)
+	}
+	returns := []float64{0.03, -0.01, 0.02, -0.01}
+	gotSortino := computeSortinoRatio(returns, 2.0)
+	// mean = 0.0075, downSq = (0.0001 + 0.0001)/4 = 0.00005, downDev = sqrt(0.00005), ratio = (0.0075/downDev)*2.0
+	wantSortino := (0.0075 / math.Sqrt(0.00005)) * 2.0
+	if math.Abs(gotSortino-wantSortino) > 1e-9 {
+		t.Fatalf("Sortino mismatch: got=%v want=%v", gotSortino, wantSortino)
+	}
+
+	// 2. RunParallelGridSearch uses 1-partition purge gap when >=4 partitions exist
+	mkPart := func(month string, baseTs int64) MonthlyTickPartition {
+		return MonthlyTickPartition{
+			Month: month,
+			Ticks: []AggTradeTick{
+				{TradeID: 1, Price: 50000, Quantity: 0.1, TimestampNs: baseTs, IsBuyerMaker: false},
+				{TradeID: 2, Price: 50010, Quantity: 0.1, TimestampNs: baseTs + 100_000_000, IsBuyerMaker: true},
+			},
+		}
+	}
+	parts := []MonthlyTickPartition{
+		mkPart("2024-01", 1704067200_000_000_000),
+		mkPart("2024-02", 1706745600_000_000_000),
+		mkPart("2024-03", 1709251200_000_000_000), // splitIdx = (4*2)/3 = 2 (purged)
+		mkPart("2024-04", 1711929600_000_000_000), // strictly OOS
+	}
+	trainParts, oosParts := splitWalkForwardPartitions(parts)
+	if len(trainParts) != 2 || trainParts[0].Month != "2024-01" || trainParts[1].Month != "2024-02" {
+		t.Fatalf("unexpected trainParts: %+v", trainParts)
+	}
+	if len(oosParts) != 1 || oosParts[0].Month != "2024-04" {
+		t.Fatalf("expected 1-partition purge gap leaving only 2024-04 in OOS, got %+v", oosParts)
+	}
+	grid := RunParallelGridSearch(parts, []TickSimConfig{DefaultTickSimConfig()})
+	if len(grid) != 1 || len(grid[0].Result.MonthlyBreakdown) != 4 {
+		t.Fatalf("expected full 4-month breakdown in RunParallelGridSearch result, got %+v", grid)
+	}
+
+	// 3. Multi-day portfolio drawdown halt flattens inventory and ResetCapitalTo clears halt
+	ddCfg := DefaultTickSimConfig()
+	ddCfg.InitialCapital = 1000.0
+	ddCfg.PortfolioMaxDrawdownPct = 10.0
+	ddCfg.EnableMacroShield = false
+	sim := NewTickSimulator(ddCfg)
+	sim.peakEquity = 1000.0
+	sim.cashUSD = 0.0
+	sim.inventoryBase = 0.02 // Worth $1000 at $50k, drops to $800 at $40k (-20% DD)
+	sim.avgEntryPrice = 50000.0
+	sim.hasBidQuote = true
+	sim.ProcessTick(&AggTradeTick{
+		TradeID:     1,
+		Price:       40000.0,
+		Quantity:    0.01,
+		TimestampNs: 1704067200_000_000_000,
+	})
+	if !sim.portfolioHalted || sim.inventoryBase != 0 || sim.hasBidQuote || sim.hasAskQuote {
+		t.Fatalf("expected portfolio drawdown halt and flatten, got halted=%v inv=%v hasBid=%v hasAsk=%v",
+			sim.portfolioHalted, sim.inventoryBase, sim.hasBidQuote, sim.hasAskQuote)
+	}
+	sim.ResetCapitalTo(1000.0)
+	if sim.portfolioHalted {
+		t.Fatalf("expected ResetCapitalTo to clear portfolioHalted")
+	}
+}

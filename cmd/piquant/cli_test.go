@@ -293,3 +293,39 @@ func TestNewsCLI(t *testing.T) {
 		t.Fatalf("runNews --ingest failed: %v", err)
 	}
 }
+
+func TestDefaultDataDir(t *testing.T) {
+	// Test default (no env var set)
+	got := defaultDataDir()
+	want := os.Getenv("HOME") + "/piquant-data"
+	if got != want {
+		t.Fatalf("defaultDataDir() = %q, want %q", got, want)
+	}
+
+	// Test with PIQUANT_DATA_DIR set
+	os.Setenv("PIQUANT_DATA_DIR", "/custom/path")
+	defer os.Unsetenv("PIQUANT_DATA_DIR")
+	got = defaultDataDir()
+	if got != "/custom/path" {
+		t.Fatalf("defaultDataDir() with PIQUANT_DATA_DIR = %q, want %q", got, "/custom/path")
+	}
+}
+
+func TestDefaultLogDir(t *testing.T) {
+	// Test default (no env var set)
+	os.Unsetenv("PIQUANT_LOG_DIR")
+	defer os.Unsetenv("PIQUANT_LOG_DIR")
+	got := defaultLogDir()
+	want := os.Getenv("HOME") + "/.local/state/piquant/logs"
+	if got != want {
+		t.Fatalf("defaultLogDir() = %q, want %q", got, want)
+	}
+
+	// Test with PIQUANT_LOG_DIR set
+	os.Setenv("PIQUANT_LOG_DIR", "/custom/logs")
+	defer os.Unsetenv("PIQUANT_LOG_DIR")
+	got = defaultLogDir()
+	if got != "/custom/logs" {
+		t.Fatalf("defaultLogDir() with PIQUANT_LOG_DIR = %q, want %q", got, "/custom/logs")
+	}
+}
