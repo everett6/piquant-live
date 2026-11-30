@@ -224,7 +224,6 @@ func runAgent(ctx context.Context, args []string) error {
 		dDir = defaultDataDir()
 	}
 	_ = os.MkdirAll(dDir, 0o755)
-	_ = experiment.GenerateStandardDatasets(dDir)
 
 	cfg, err := config.Load("configs/production.yaml")
 	if err != nil {

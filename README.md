@@ -723,9 +723,10 @@ PiQuant provides a comprehensive quantitative trading, statistical arbitrage, an
 - Replays true order queue dynamics (FIFO queue priority, queue survival probability, adverse selection on market orders, and post-fill markouts at +1s, +5s, +10s).
 - Run high-resolution 2-year simulation:
   ```bash
-  piquant backtest-ticks --symbol BTCUSDT --capital 1000 --months 24
+  piquant backtest-ticks --symbol BTCUSDT --capital 1000 --months 24 --data-dir /home/everett/piquant-collect/pqbin/spot
   ```
-- Evaluates VIP Maker Rebate (-0.50 bps) capture vs Taker fee hedging costs, volatility-adjusted fractional Kelly leverage (strictly bounded to 0.5x–3.0x), and generates verified Markdown/JSON performance reports in `data/reports/tick_simulation_2yr.md`.
+- Refuses partitions that are not marked as real exchange archives (import them with `piquant import-ticks`).
+- Evaluates VIP Maker Rebate (-0.50 bps) capture vs Taker fee hedging costs, volatility-adjusted fractional Kelly leverage (0.5x up to `--max-leverage`, default 2.0x), and generates verified Markdown/JSON performance reports in `data/reports/tick_simulation_2yr.md`.
 
 ---
 

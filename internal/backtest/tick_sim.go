@@ -22,23 +22,23 @@ import (
 
 // TickSimConfig holds operational parameters for high-resolution tick-by-tick simulation.
 type TickSimConfig struct {
-	Symbol             string  `json:"symbol"`
-	InitialCapital     float64 `json:"initial_capital"`
-	Months             int     `json:"months"`
-	MakerFeeBps        float64 `json:"maker_fee_bps"`        // Negative for rebate (e.g. -0.5 bps), or 0.0
-	TakerFeeBps        float64 `json:"taker_fee_bps"`        // Taker fee for emergency reduce-only hedges (e.g. 3.5 bps)
-	SimulatedLatencyMs float64 `json:"simulated_latency_ms"` // Simulated tick-to-quote response latency (ms)
-	CancelLatencyMs    float64 `json:"cancel_latency_ms"`    // In-flight cancel propagation delay (ms, default 5.0)
-	AvgL1DepthBase     float64 `json:"avg_l1_depth_base"`    // Realistic top-of-book L1 depth ahead in base asset (default 1.5 BTC, 25.0 ETH)
-	BaseSpreadBps      float64 `json:"base_spread_bps"`      // Base half-spread (bps)
-	MinHalfSpreadBps   float64 `json:"min_half_spread_bps"`  // Minimum half-spread floor (bps, default 0.25)
-	TargetProfitBps    float64 `json:"target_profit_bps"`    // Dynamic profit ratchet starting net margin (bps, default 12.5)
-	StopLossBps        float64 `json:"stop_loss_bps"`        // Structural invalidation stop loss in bps (default 60.0)
-	Gamma              float64 `json:"gamma"`                // GLFT inventory risk aversion parameter (default 0.001)
-	ClipFraction       float64 `json:"clip_fraction"`        // Order clip fraction of active margin (default 0.35)
-	BaseLeverage       float64 `json:"base_leverage"`        // Base leverage multiplier (default 2.50)
-	MaxLeverage        float64 `json:"max_leverage"`         // Maximum dynamic leverage cap (e.g. 3.50x; never 20x-50x)
-	KellyFraction      float64 `json:"kelly_fraction"`       // Fractional Kelly scaling (e.g. 0.35)
+	Symbol                  string  `json:"symbol"`
+	InitialCapital          float64 `json:"initial_capital"`
+	Months                  int     `json:"months"`
+	MakerFeeBps             float64 `json:"maker_fee_bps"`              // Negative for rebate (e.g. -0.5 bps), or 0.0
+	TakerFeeBps             float64 `json:"taker_fee_bps"`              // Taker fee for emergency reduce-only hedges (e.g. 3.5 bps)
+	SimulatedLatencyMs      float64 `json:"simulated_latency_ms"`       // Simulated tick-to-quote response latency (ms)
+	CancelLatencyMs         float64 `json:"cancel_latency_ms"`          // In-flight cancel propagation delay (ms, default 5.0)
+	AvgL1DepthBase          float64 `json:"avg_l1_depth_base"`          // Realistic top-of-book L1 depth ahead in base asset (default 1.5 BTC, 25.0 ETH)
+	BaseSpreadBps           float64 `json:"base_spread_bps"`            // Base half-spread (bps)
+	MinHalfSpreadBps        float64 `json:"min_half_spread_bps"`        // Minimum half-spread floor (bps, default 0.25)
+	TargetProfitBps         float64 `json:"target_profit_bps"`          // Dynamic profit ratchet starting net margin (bps, default 12.5)
+	StopLossBps             float64 `json:"stop_loss_bps"`              // Structural invalidation stop loss in bps (default 60.0)
+	Gamma                   float64 `json:"gamma"`                      // GLFT inventory risk aversion parameter (default 0.001)
+	ClipFraction            float64 `json:"clip_fraction"`              // Order clip fraction of active margin (default 0.35)
+	BaseLeverage            float64 `json:"base_leverage"`              // Base leverage multiplier (default 1.00)
+	MaxLeverage             float64 `json:"max_leverage"`               // Maximum dynamic leverage cap (default 2.00)
+	KellyFraction           float64 `json:"kelly_fraction"`             // Fractional Kelly scaling (e.g. 0.35)
 	WarningDrawdownPct      float64 `json:"warning_drawdown_pct"`       // Circuit breaker warning threshold (2.0%)
 	TrippedDrawdownPct      float64 `json:"tripped_drawdown_pct"`       // Circuit breaker tripped threshold (3.5%)
 	PortfolioMaxDrawdownPct float64 `json:"portfolio_max_drawdown_pct"` // Multi-day peak-to-trough drawdown cap in % (0 = disabled)
@@ -64,9 +64,9 @@ func DefaultTickSimConfig() TickSimConfig {
 		StopLossBps:             60.0,  // 60 bps structural stop-loss
 		Gamma:                   1e-3,  // GLFT inventory risk aversion
 		ClipFraction:            0.35,  // 35% clip fraction per quote leg
-		BaseLeverage:            2.50,  // 2.5x nominal base leverage
-		MaxLeverage:             3.50,  // Bounded 1x–3.5x leverage
-		KellyFraction:           0.35,  // Conservative 35% fractional Kelly
+		BaseLeverage:            1.00,
+		MaxLeverage:             paper.MaxUnquarantinedLeverage,
+		KellyFraction:           0.35, // Conservative 35% fractional Kelly
 		WarningDrawdownPct:      2.00,
 		TrippedDrawdownPct:      3.50,
 		PortfolioMaxDrawdownPct: 20.0,
@@ -167,7 +167,8 @@ type TickSimulator struct {
 	inventoryBase     float64
 	avgEntryPrice     float64
 	peakEquity        float64
-	maxDrawdownPct    float64
+	maxDrawdownPct    float64 // whole run, for reports
+	periodMaxDDPct    float64 // since the last capital reset, for the portfolio halt
 	macroEventsEvaded int
 
 	// Resting quote state
@@ -175,8 +176,10 @@ type TickSimulator struct {
 	hasAskQuote   bool
 	bidPrice      float64
 	askPrice      float64
-	bidSize       float64
+	bidSize       float64 // remaining after partial fills
 	askSize       float64
+	bidOrigSize   float64 // as placed
+	askOrigSize   float64
 	bidQueueAhead float64
 	askQueueAhead float64
 	bidQuoteTime  int64
@@ -194,7 +197,11 @@ type TickSimulator struct {
 	staleAskCancelAt int64
 
 	// Realized volatility variance tracker & position hold duration
-	lastMidPrice float64
+	lastMidPrice float64 // last trade price
+	preTradeMid  float64 // estimated mid before the trade being processed (0 = unknown)
+	mid          float64 // estimated mid after the last trade
+	halfSpread   float64 // smoothed half spread, from price changes between opposite-side trades
+	lastWasSell  bool
 	volVarBps    float64
 	entryTimeNs  int64
 
@@ -260,10 +267,10 @@ func NewTickSimulator(cfg TickSimConfig) *TickSimulator {
 		cfg.ClipFraction = 0.35
 	}
 	if cfg.BaseLeverage <= 0 {
-		cfg.BaseLeverage = 2.50
+		cfg.BaseLeverage = 1.00
 	}
 	if cfg.MaxLeverage <= 0 {
-		cfg.MaxLeverage = 3.50
+		cfg.MaxLeverage = paper.MaxUnquarantinedLeverage
 	}
 	if cfg.KellyFraction <= 0 {
 		cfg.KellyFraction = 0.35
@@ -341,6 +348,8 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 	} else if s.volVarBps <= 0 {
 		s.volVarBps = 0.40
 	}
+	s.preTradeMid = s.mid
+	s.updateMid(price, isBuyerMaker)
 	s.lastMidPrice = price
 
 	// 1. Memory Arena Allocation & Lock-Free SPSC Transfer
@@ -369,7 +378,7 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 	s.funding.UpdatePrices(perpEstPrice, price, tNs)
 
 	// Post-fill TCA markouts
-	s.tca.OnTick(s.cfg.Symbol, price, tNs)
+	s.tca.OnTick(s.cfg.Symbol, s.mid, tNs)
 
 	// 4. Mark-To-Market Equity & Dynamic Leverage
 	positionVal := s.inventoryBase * price
@@ -382,6 +391,9 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 		currentDD = (s.peakEquity - s.currentEquity) / s.peakEquity * 100.0
 		if currentDD > s.maxDrawdownPct {
 			s.maxDrawdownPct = currentDD
+		}
+		if currentDD > s.periodMaxDDPct {
+			s.periodMaxDDPct = currentDD
 		}
 	}
 
@@ -418,7 +430,7 @@ func (s *TickSimulator) ProcessTick(tick *AggTradeTick) {
 	s.prevCBState = cbState
 
 	// Portfolio-level peak-to-trough drawdown cap (survives midnight UTC daily resets).
-	if s.cfg.PortfolioMaxDrawdownPct > 0 && s.maxDrawdownPct >= s.cfg.PortfolioMaxDrawdownPct {
+	if s.cfg.PortfolioMaxDrawdownPct > 0 && s.periodMaxDDPct >= s.cfg.PortfolioMaxDrawdownPct {
 		if !s.portfolioHalted {
 			s.portfolioHalted = true
 			s.circuitBreakerTrips++
@@ -567,7 +579,10 @@ func (s *TickSimulator) executeFillCore(fillPrice, fillQty float64, isBid, isSta
 	if !isBid {
 		sideSign = -1
 	}
-	midAtFill := s.lastMidPrice
+	midAtFill := s.preTradeMid
+	if midAtFill <= 0 {
+		midAtFill = s.lastMidPrice
+	}
 	if midAtFill <= 0 {
 		midAtFill = fillPrice
 	}
@@ -600,15 +615,19 @@ func (s *TickSimulator) evaluateFill(tick *AggTradeTick, price, qty float64, isB
 		if s.hasBidQuote && tNs-s.bidQuoteTime >= int64(s.cfg.SimulatedLatencyMs*1_000_000) {
 			if price < s.bidPrice-tickTol {
 				// Market swept completely through our resting bid price level
+				s.bidQueueAhead = 0
 				fillQty := math.Min(s.bidSize, qty)
 				s.executeFillCore(s.bidPrice, fillQty, true, false, tNs)
 			} else if math.Abs(price-s.bidPrice) <= tickTol {
 				// Trades at our bid price: consume book depth / FIFO queue ahead
-				if s.bidQueueAhead <= qty {
-					fillQty := math.Min(s.bidSize, qty)
-					s.executeFillCore(s.bidPrice, fillQty, true, false, tNs)
-				} else {
+				// Only volume left after the queue reaches us.
+				if avail := qty - s.bidQueueAhead; avail < 0 {
 					s.bidQueueAhead -= qty
+				} else {
+					s.bidQueueAhead = 0
+					if fillQty := math.Min(s.bidSize, avail); fillQty > 0 {
+						s.executeFillCore(s.bidPrice, fillQty, true, false, tNs)
+					}
 				}
 			}
 		}
@@ -632,15 +651,19 @@ func (s *TickSimulator) evaluateFill(tick *AggTradeTick, price, qty float64, isB
 		if s.hasAskQuote && tNs-s.askQuoteTime >= int64(s.cfg.SimulatedLatencyMs*1_000_000) {
 			if price > s.askPrice+tickTol {
 				// Market swept completely through our resting ask price level
+				s.askQueueAhead = 0
 				fillQty := math.Min(s.askSize, qty)
 				s.executeFillCore(s.askPrice, fillQty, false, false, tNs)
 			} else if math.Abs(price-s.askPrice) <= tickTol {
 				// Trades at our ask price: consume book depth / FIFO queue ahead
-				if s.askQueueAhead <= qty {
-					fillQty := math.Min(s.askSize, qty)
-					s.executeFillCore(s.askPrice, fillQty, false, false, tNs)
-				} else {
+				// Only volume left after the queue reaches us.
+				if avail := qty - s.askQueueAhead; avail < 0 {
 					s.askQueueAhead -= qty
+				} else {
+					s.askQueueAhead = 0
+					if fillQty := math.Min(s.askSize, avail); fillQty > 0 {
+						s.executeFillCore(s.askPrice, fillQty, false, false, tNs)
+					}
 				}
 			}
 		}
@@ -737,7 +760,7 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 
 	baseLev := s.cfg.BaseLeverage
 	if baseLev <= 0 {
-		baseLev = 2.50
+		baseLev = 1.00
 	}
 	vpinVal := s.vpin.VPIN()
 	targetLev := math.Max(0.5, math.Min(s.cfg.MaxLeverage, baseLev*(0.90/math.Max(0.65, localVolBps))*s.cfg.KellyFraction*1.5)) * macroLevMult
@@ -921,7 +944,7 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 		if s.hasBidQuote {
 			awayBps := (newBidPrice - s.bidPrice) / midPrice * 1e4
 			adverseBps := (s.bidPrice - newBidPrice) / midPrice * 1e4
-			if awayBps > 1.5*s.cfg.BaseSpreadBps || adverseBps > 3.0*s.cfg.BaseSpreadBps || math.Abs(bidSize-s.bidSize)/bidSize > 0.15 {
+			if awayBps > 1.5*s.cfg.BaseSpreadBps || adverseBps > 3.0*s.cfg.BaseSpreadBps || sizeMoved(bidSize, s.bidOrigSize, s.bidSize) {
 				shouldReplace = true
 			}
 		}
@@ -934,6 +957,7 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 			}
 			s.bidPrice = newBidPrice
 			s.bidSize = bidSize
+			s.bidOrigSize = bidSize
 			s.bidQuoteTime = tNs
 			s.bidQueueAhead = depthBase * (0.8 + 0.4*(bidOffsetBps/s.cfg.BaseSpreadBps))
 			s.hasBidQuote = true
@@ -952,7 +976,7 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 		if s.hasAskQuote {
 			awayBps := (s.askPrice - newAskPrice) / midPrice * 1e4
 			adverseBps := (newAskPrice - s.askPrice) / midPrice * 1e4
-			if awayBps > 1.5*s.cfg.BaseSpreadBps || adverseBps > 3.0*s.cfg.BaseSpreadBps || math.Abs(askSize-s.askSize)/askSize > 0.15 {
+			if awayBps > 1.5*s.cfg.BaseSpreadBps || adverseBps > 3.0*s.cfg.BaseSpreadBps || sizeMoved(askSize, s.askOrigSize, s.askSize) {
 				shouldReplace = true
 			}
 		}
@@ -965,6 +989,7 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 			}
 			s.askPrice = newAskPrice
 			s.askSize = askSize
+			s.askOrigSize = askSize
 			s.askQuoteTime = tNs
 			s.askQueueAhead = depthBase * (0.8 + 0.4*(askOffsetBps/s.cfg.BaseSpreadBps))
 			s.hasAskQuote = true
@@ -976,6 +1001,34 @@ func (s *TickSimulator) refreshQuotes(midPrice float64, tNs int64, maxPosBase fl
 		s.staleAskQueue = s.askQueueAhead
 		s.staleAskCancelAt = tNs + cancelDurationNs
 		s.hasAskQuote = false
+	}
+}
+
+// sizeMoved reports whether the target size calls for replacing a resting order. A partial fill alone must
+// not: it changes the remaining size (and, through inventory, the target), but the order keeps its queue place.
+func sizeMoved(target, placed, remaining float64) bool {
+	return math.Abs(target-placed)/target > 0.15 && math.Abs(target-remaining)/target > 0.15
+}
+
+// updateMid estimates the mid from trade prints: a seller-initiated trade prints at the bid, a
+// buyer-initiated one at the ask, and consecutive opposite-side prints are one spread apart.
+func (s *TickSimulator) updateMid(price float64, sellAggressor bool) {
+	minHalf := 0.05 // half of the BTC tick
+	if strings.HasPrefix(strings.ToUpper(s.cfg.Symbol), "ETH") {
+		minHalf = 0.005
+	}
+	if s.halfSpread < minHalf {
+		s.halfSpread = minHalf
+	}
+	if s.mid > 0 && sellAggressor != s.lastWasSell {
+		d := math.Min(math.Abs(price-s.lastMidPrice)/2, 5*s.halfSpread) // a price jump is not a spread
+		s.halfSpread = math.Max(minHalf, 0.95*s.halfSpread+0.05*d)
+	}
+	s.lastWasSell = sellAggressor
+	if sellAggressor {
+		s.mid = price + s.halfSpread
+	} else {
+		s.mid = price - s.halfSpread
 	}
 }
 
@@ -991,6 +1044,9 @@ func (s *TickSimulator) FlattenToCash(markPrice float64) {
 	s.bidQueueAhead = 0
 	s.askQueueAhead = 0
 	s.lastMidPrice = 0
+	s.preTradeMid = 0
+	s.mid = 0
+	s.halfSpread = 0
 	s.bidCooldownUntil = 0
 	s.askCooldownUntil = 0
 
@@ -1031,6 +1087,7 @@ func (s *TickSimulator) ResetCapitalTo(capUSD float64) {
 	s.circuitBreaker = paper.NewCircuitBreaker(s.cbCfg)
 	s.prevCBState = paper.StateNormal
 	s.portfolioHalted = false
+	s.periodMaxDDPct = 0
 }
 
 // MonthlySnapshot takes a snapshot of performance metrics for the current calendar month.
@@ -1394,6 +1451,10 @@ func LoadMonthlyPartitions(files []string) ([]MonthlyTickPartition, error) {
 			defer wg.Done()
 			for idx := range jobs {
 				fpath := files[idx]
+				if err := RequireRealPartitions(files[idx : idx+1]); err != nil {
+					errs[idx] = err
+					continue
+				}
 				var ticks []AggTradeTick
 				hdr, err := LoadPQBinFile(fpath, func(t *AggTradeTick) error {
 					if ticks == nil {
@@ -1477,13 +1538,25 @@ type OptimalParamsConfig struct {
 	UpdatedAt        string  `json:"updated_at"`
 }
 
-// DefaultGridSearchCandidates generates 16 candidate parameter combinations varying gamma,
-// min_half_spread_bps, clip_fraction, and base_leverage around the baseline config.
+// DefaultGridSearchCandidates varies gamma, min_half_spread_bps, clip_fraction and base_leverage around the
+// baseline config. Base leverages above the configured cap are skipped and the cap is never raised.
 func DefaultGridSearchCandidates(baseCfg TickSimConfig) []TickSimConfig {
 	gammas := []float64{0.0005, 0.0015}
 	minSpreads := []float64{0.85, 1.35}
 	clipFracs := []float64{0.12, 0.20}
-	baseLevs := []float64{1.50, 2.40}
+	levCap := baseCfg.MaxLeverage
+	if levCap <= 0 {
+		levCap = paper.MaxUnquarantinedLeverage
+	}
+	var baseLevs []float64
+	for _, bl := range []float64{1.50, 2.40} {
+		if bl <= levCap {
+			baseLevs = append(baseLevs, bl)
+		}
+	}
+	if len(baseLevs) == 0 {
+		baseLevs = []float64{levCap}
+	}
 
 	candidates := make([]TickSimConfig, 0, len(gammas)*len(minSpreads)*len(clipFracs)*len(baseLevs))
 	for _, g := range gammas {
@@ -1495,9 +1568,7 @@ func DefaultGridSearchCandidates(baseCfg TickSimConfig) []TickSimConfig {
 					c.MinHalfSpreadBps = ms
 					c.ClipFraction = cf
 					c.BaseLeverage = bl
-					if bl+1.0 > c.MaxLeverage {
-						c.MaxLeverage = bl + 1.0
-					}
+					c.MaxLeverage = levCap
 					candidates = append(candidates, c)
 				}
 			}

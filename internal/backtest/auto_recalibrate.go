@@ -10,7 +10,7 @@ import (
 
 // ErrNoTickData is returned when no tick partitions exist for the symbol, so no
 // recalibration can be run. Callers must treat this as "nothing changed".
-var ErrNoTickData = errors.New("no tick partitions found; recalibration skipped")
+var ErrNoTickData = errors.New("no real tick data")
 
 // RunAutonomousRecalibration executes a parallel grid search over recent tick
 // partitions and persists the winning configuration for hot-reloading by the live

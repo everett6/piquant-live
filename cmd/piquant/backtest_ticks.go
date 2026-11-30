@@ -36,7 +36,7 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	stopLoss := fs.Float64("stop-loss", 60.0, "Structural stop-loss threshold in bps (default: 60.0 bps)")
 	enableMacro := fs.Bool("enable-macro", true, "Enable Macro News Shield during tick replay (default true)")
 	resetMode := fs.String("reset-mode", "none", "Capital reset schedule: none | monthly | yearly")
-	gridSearch := fs.Bool("grid-search", false, "Run parallel multi-core parameter grid search across 16 configurations")
+	gridSearch := fs.Bool("grid-search", false, "Run parallel multi-core parameter grid search (bases above --max-leverage are skipped)")
 	optimalOut := fs.String("optimal-out", "data/reports/optimal_params.json", "Output path for winning optimal_params.json")
 
 	if err := fs.Parse(args); err != nil {
@@ -80,6 +80,9 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	}
 	if len(files) > *months {
 		files = files[:*months]
+	}
+	if err := backtest.RequireRealPartitions(files); err != nil {
+		return fmt.Errorf("refusing to replay (run `piquant import-ticks` or pass a --data-dir holding real archives): %w", err)
 	}
 
 	timeframeLabel := formatPartitionRange(files)

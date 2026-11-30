@@ -2,11 +2,14 @@ package backtest
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"os/exec"
 	"strings"
 
 	"piquant-live/internal/event"
@@ -16,21 +19,54 @@ import (
 // reserved byte (offset 25); partitions written by SavePQBin (including the synthetic placeholders) leave it 0.
 const PQBinSourceReal = 'R'
 
-// PQBinIsReal reports whether a partition file was imported from a real archive.
+// PQBinIsReal reports whether a partition file (.pqbin or .pqbin.zst) was imported from a real archive.
 func PQBinIsReal(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
+	var r io.Reader = f
+	if strings.HasSuffix(strings.ToLower(path), ".zst") {
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd := exec.CommandContext(ctx, "zstd", "-dc", path)
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			cancel()
+			return false, err
+		}
+		if err := cmd.Start(); err != nil {
+			cancel()
+			return false, fmt.Errorf("start zstd for %s: %w", path, err)
+		}
+		defer func() { // only the header is needed: stop decompressing the rest
+			cancel()
+			_ = cmd.Wait()
+		}()
+		r = pipe
+	}
 	var hdr [PQBinHeaderSize]byte
-	if _, err := f.Read(hdr[:]); err != nil {
-		return false, err
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return false, fmt.Errorf("read pqbin header of %s: %w", path, err)
 	}
 	if string(hdr[0:6]) != string(PQBinMagic[:]) {
 		return false, errors.New("invalid pqbin magic header")
 	}
 	return hdr[25] == PQBinSourceReal, nil
+}
+
+// RequireRealPartitions returns an error wrapping ErrNoTickData unless every file is a real archive import.
+func RequireRealPartitions(files []string) error {
+	for _, f := range files {
+		real, err := PQBinIsReal(f)
+		if err != nil {
+			return err
+		}
+		if !real {
+			return fmt.Errorf("%s is not marked as real exchange data: %w", f, ErrNoTickData)
+		}
+	}
+	return nil
 }
 
 // ConvertZipToPQBin streams a Binance aggTrades zip into a .pqbin partition without holding the month in memory

@@ -375,7 +375,6 @@ func New(opts Options) (*Server, error) {
 			dataDir = opts.DataDirs[0]
 		}
 		_ = os.MkdirAll(dataDir, 0o755)
-		_ = experiment.GenerateStandardDatasets(dataDir)
 		if mgr, err := experiment.NewManager(dataDir, nil); err == nil {
 			opts.Manager = mgr
 		}

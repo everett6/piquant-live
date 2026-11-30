@@ -1,9 +1,12 @@
 package experiment
 
 import (
-	"fmt"
+	"errors"
+	"io/fs"
 	"math"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"time"
 
 	"piquant-live/internal/dataset"
@@ -187,28 +190,29 @@ func GenerateSynthetic(path string, opts SyntheticOptions) error {
 	return nil
 }
 
-// GenerateStandardDatasets populates dataDir with standard reproducible datasets
-// if they do not already exist.
+// GenerateStandardDatasets writes the synthetic sample datasets that are missing from dataDir. It never
+// replaces an existing file and no startup path calls it: synthetic data is created on request only.
 func GenerateStandardDatasets(dataDir string) error {
-	btcPath := fmt.Sprintf("%s/btcusdt_sample.jsonl", dataDir)
-	if err := GenerateSynthetic(btcPath, SyntheticOptions{
-		Venue:      "binance",
-		Instrument: "BTCUSDT",
-		Records:    3000,
-		StartPrice: 68500.0,
-		TickSize:   0.1,
-		Seed:       101,
-	}); err != nil {
-		return err
+	for _, d := range []struct {
+		file string
+		opts SyntheticOptions
+	}{
+		{"btcusdt_sample.jsonl", SyntheticOptions{
+			Venue: "binance", Instrument: "BTCUSDT", Records: 3000, StartPrice: 68500.0, TickSize: 0.1, Seed: 101,
+		}},
+		{"ethusdt_sample.jsonl", SyntheticOptions{
+			Venue: "binance", Instrument: "ETHUSDT", Records: 3000, StartPrice: 3450.0, TickSize: 0.01, Seed: 202,
+		}},
+	} {
+		path := filepath.Join(dataDir, d.file)
+		if _, err := os.Stat(path); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := GenerateSynthetic(path, d.opts); err != nil {
+			return err
+		}
 	}
-
-	ethPath := fmt.Sprintf("%s/ethusdt_sample.jsonl", dataDir)
-	return GenerateSynthetic(ethPath, SyntheticOptions{
-		Venue:      "binance",
-		Instrument: "ETHUSDT",
-		Records:    3000,
-		StartPrice: 3450.0,
-		TickSize:   0.01,
-		Seed:       202,
-	})
+	return nil
 }
