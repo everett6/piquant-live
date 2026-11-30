@@ -250,3 +250,14 @@ func TestSetRealtimeDoesNotPanic(t *testing.T) {
 		t.Logf("SCHED_FIFO unavailable (expected without CAP_SYS_NICE): %v", err)
 	}
 }
+
+func TestParseCPUSetRejectsBadRanges(t *testing.T) {
+	for _, s := range []string{"0-99999999999", "3-1", "1024", "-1"} {
+		if _, err := ParseCPUSet(s); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+	if set, err := ParseCPUSet("2-3,130,1023"); err != nil || !set.Has(130) || !set.Has(1023) || set.Has(4) {
+		t.Errorf("%v %v", set, err)
+	}
+}
