@@ -32,7 +32,7 @@ func RunAutonomousRecalibration(ctx context.Context, symbol string, currentCapit
 
 	var foundFiles []string
 	for _, dir := range candidates {
-		matches, err := filepath.Glob(filepath.Join(dir, fmt.Sprintf("%s-*.pqbin", sym)))
+		matches, err := FindTickPartitions(dir, sym)
 		if err == nil && len(matches) > 0 {
 			foundFiles = matches
 			break
@@ -71,7 +71,7 @@ func RunAutonomousRecalibration(ctx context.Context, symbol string, currentCapit
 	}
 	leaderboard := RunParallelGridSearch(partitions, DefaultGridSearchCandidates(baseCfg))
 	if len(leaderboard) == 0 {
-		return fmt.Errorf("%s: grid search produced no candidates", sym)
+		return fmt.Errorf("%s: grid search needs at least 3 monthly partitions, have %d", sym, len(partitions))
 	}
 	if err := ctx.Err(); err != nil {
 		return err // timed out: do not publish a result the caller has given up on

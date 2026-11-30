@@ -4,10 +4,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -17,14 +17,16 @@ import (
 func runBacktestTicks(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("backtest-ticks", flag.ContinueOnError)
 
+	defaults := backtest.DefaultTickSimConfig()
 	symbol := fs.String("symbol", "BTCUSDT", "Trading instrument symbol (BTCUSDT, ETHUSDT)")
 	capital := fs.Float64("capital", 1000.00, "Initial starting capital in USD")
 	months := fs.Int("months", 24, "Number of historical months to simulate (1 to 24)")
 	dataDir := fs.String("data-dir", "", "Directory storing tick partitions (default: data/historical/ticks)")
 	reportsDir := fs.String("reports-dir", "", "Directory storing generated reports (default: data/reports)")
 	forceDownload := fs.Bool("force-download", false, "Fail if local archives are missing instead of proceeding with partial data")
-	makerFee := fs.Float64("maker-fee-bps", -0.50, "Maker fee in bps (negative = rebate earned, positive = fee paid)")
-	legacyRebate := fs.Float64("maker-rebate-bps", -0.50, "Deprecated alias for --maker-fee-bps")
+	makerFee := fs.Float64("maker-fee-bps", defaults.MakerFeeBps, "Maker fee in bps (negative = rebate earned, positive = fee paid)")
+	takerFee := fs.Float64("taker-fee-bps", defaults.TakerFeeBps, "Taker fee in bps on stop-outs and month-end flattens")
+	legacyRebate := fs.Float64("maker-rebate-bps", 0, "Deprecated: rebate earned in bps; --maker-rebate-bps X means --maker-fee-bps -|X|")
 	latencyMs := fs.Float64("latency-ms", 10.0, "Simulated tick-to-quote response delay in ms")
 	cancelLatencyMs := fs.Float64("cancel-latency-ms", 5.0, "In-flight cancel propagation delay in ms")
 	baseLev := fs.Float64("base-leverage", 1.0, "Base dynamic leverage multiplier (default: 1.0x)")
@@ -46,7 +48,16 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	fs.Visit(func(fl *flag.Flag) { visited[fl.Name] = true })
 	if visited["maker-rebate-bps"] && !visited["maker-fee-bps"] {
 		fmt.Fprintln(os.Stderr, "[PiQuant] warning: --maker-rebate-bps is deprecated; use --maker-fee-bps (negative = rebate, positive = fee)")
-		*makerFee = *legacyRebate
+		*makerFee = -math.Abs(*legacyRebate) // a rebate is never a cost, whichever sign it was written with
+	}
+
+	for name, v := range map[string]float64{"maker-fee-bps": *makerFee, "taker-fee-bps": *takerFee} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("--%s must be a finite number", name)
+		}
+	}
+	if *months < 1 {
+		return fmt.Errorf("--months must be at least 1")
 	}
 
 	sym := strings.ToUpper(*symbol)
@@ -62,7 +73,7 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	_ = os.MkdirAll(rDir, 0755)
 
 	// List partition files for the requested months (supporting .pqbin and .pqbin.zst)
-	files, err := findTickPartitions(tDataDir, sym)
+	files, err := backtest.FindTickPartitions(tDataDir, sym)
 	if err != nil {
 		return err
 	}
@@ -70,16 +81,16 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 		if err := ensureMonthlyPartitions(tDataDir, sym, *months, *forceDownload); err != nil {
 			return fmt.Errorf("ensuring tick partitions: %w", err)
 		}
-		files, err = findTickPartitions(tDataDir, sym)
+		files, err = backtest.FindTickPartitions(tDataDir, sym)
 		if err != nil {
 			return err
 		}
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("no tick partition files found in %s for %s", tDataDir, sym)
+		return fmt.Errorf("no tick partition files found in %s for %s: %w", tDataDir, sym, backtest.ErrNoTickData)
 	}
 	if len(files) > *months {
-		files = files[:*months]
+		files = files[len(files)-*months:] // the most recent ones
 	}
 	if err := backtest.RequireRealPartitions(files); err != nil {
 		return fmt.Errorf("refusing to replay (run `piquant import-ticks` or pass a --data-dir holding real archives): %w", err)
@@ -89,8 +100,8 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	fmt.Printf("[PiQuant] High-Resolution Monthly Tick Simulation Engine\n")
 	fmt.Printf("[PiQuant] Instrument: %s | Starting Capital: $%.2f | Timeframe: %d Months (%s)\n",
 		sym, *capital, len(files), timeframeLabel)
-	fmt.Printf("[PiQuant] Execution Modeling: %.2f bps Maker Fee | %.1f ms Order Delay | %.1f ms Cancel Delay\n",
-		*makerFee, *latencyMs, *cancelLatencyMs)
+	fmt.Printf("[PiQuant] Execution Modeling: %.2f bps Maker Fee | %.2f bps Taker Fee | %.1f ms Order Delay | %.1f ms Cancel Delay\n",
+		*makerFee, *takerFee, *latencyMs, *cancelLatencyMs)
 	fmt.Printf("[PiQuant] Verifying local binary tick partitions in %s...\n", tDataDir)
 
 	cfg := backtest.DefaultTickSimConfig()
@@ -98,6 +109,7 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	cfg.InitialCapital = *capital
 	cfg.Months = len(files)
 	cfg.MakerFeeBps = *makerFee
+	cfg.TakerFeeBps = *takerFee
 	cfg.SimulatedLatencyMs = *latencyMs
 	cfg.CancelLatencyMs = *cancelLatencyMs
 	cfg.BaseLeverage = *baseLev
@@ -132,6 +144,9 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 		startGrid := time.Now()
 		leaderboard := backtest.RunParallelGridSearch(partitions, candidates)
 		gridElapsed := time.Since(startGrid)
+		if len(leaderboard) == 0 {
+			return fmt.Errorf("grid search needs at least 3 monthly partitions for an out-of-sample test, have %d", len(partitions))
+		}
 
 		fmt.Printf("\n" + strings.Repeat("=", 100) + "\n")
 		fmt.Printf("              PIQUANT MULTI-CORE PARALLEL GRID SEARCH LEADERBOARD (%d CORES, %v)              \n",
@@ -156,15 +171,13 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 		}
 		fmt.Printf(strings.Repeat("=", 100) + "\n")
 
-		if len(leaderboard) > 0 {
-			winner := leaderboard[0]
-			res = winner.Result
-			if err := backtest.SaveOptimalParams(*optimalOut, winner); err != nil {
-				return fmt.Errorf("saving optimal params to %s: %w", *optimalOut, err)
-			}
-			fmt.Printf("[PiQuant] Saved winning configuration (#1 Score=%.3f, Sharpe=%.2f, MaxDD=%.2f%%) -> %s\n",
-				winner.CompositeScore, winner.Result.SharpeRatio, winner.Result.MaxDrawdownPct, *optimalOut)
+		winner := leaderboard[0]
+		res = winner.Result
+		if err := backtest.SaveOptimalParams(*optimalOut, winner); err != nil {
+			return fmt.Errorf("saving optimal params to %s: %w", *optimalOut, err)
 		}
+		fmt.Printf("[PiQuant] Saved winning configuration (#1 Score=%.3f, Sharpe=%.2f, MaxDD=%.2f%%) -> %s\n",
+			winner.CompositeScore, winner.Result.SharpeRatio, winner.Result.MaxDrawdownPct, *optimalOut)
 	} else {
 		var monthlyMetrics []backtest.MonthlyTickMetric
 		mode := strings.ToLower(strings.TrimSpace(*resetMode))
@@ -175,7 +188,7 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 		fmt.Printf("\n[PiQuant] Streaming %d monthly high-resolution tick partitions through quantitative stack (reset-mode=%s)...\n", len(files), mode)
 		prevYear := ""
 		for idx, fpath := range files {
-			monthStr := extractMonthFromPath(fpath)
+			monthStr := backtest.ExtractMonthLabel(fpath)
 			curYear := ""
 			if len(monthStr) >= 4 {
 				curYear = monthStr[:4]
@@ -238,17 +251,17 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	fmt.Printf("Final Portfolio Equity:  $%.2f\n", res.FinalEquity)
 	fmt.Printf("Total Net Profit:        %s (%+.2f%% Total Return | %+.1f%% Annualized CAGR)\n",
 		formatSignedUSD(res.TotalNetProfit), res.TotalReturnPct, res.CAGR)
-	fmt.Printf("Max Intraday Drawdown:   %.2f%% (Fully Protected by Circuit Breaker)\n", res.MaxDrawdownPct)
+	fmt.Printf("Max Intraday Drawdown:   %.2f%%\n", res.MaxDrawdownPct)
 	fmt.Printf("Sharpe Ratio:            %.2f (Annualized)\n", res.SharpeRatio)
 	fmt.Printf("Sortino Ratio:           %.2f\n", res.SortinoRatio)
 	fmt.Printf("Calmar Ratio:            %.2f\n", res.CalmarRatio)
-	fmt.Printf("Win Rate on Fills:       %.2f%% (%d winning fills / %d total fills)\n",
-		res.WinRatePct, int(float64(res.TotalFills)*res.WinRatePct/100.0), res.TotalFills)
+	fmt.Printf("Win Rate on Closes:      %.2f%% (%d net winners / %d closing fills)\n",
+		res.WinRatePct, res.WinningCloses, res.ClosingFills)
 	fmt.Printf("Passive Fill Rate:       %.2f%% of placed quotes\n", res.FillRatePct)
 	fmt.Printf("Exchange Fee Economics:  %s\n", formatFeeEconomics(res))
 	fmt.Printf("Average Dynamic Lev:     %.2fx (Volatility-scaled Kelly, bounded 1x–%.1fx)\n", res.AvgDynamicLeverage, *maxLev)
-	fmt.Printf("Macro Events Evaded:     %d high-impact releases (Quotes pulled during FOMC/CPI/NFP)\n", res.MacroEventsEvaded)
-	fmt.Printf("TCA Edge Decomposition:  +%.2f bps Spread Capture | +%.2f bps 10s Markout\n",
+	fmt.Printf("Macro Events Evaded:     %d quote pulls around scheduled releases\n", res.MacroEventsEvaded)
+	fmt.Printf("TCA Edge Decomposition:  %+.2f bps Spread Capture | %+.2f bps 10s Markout\n",
 		res.TCASpreadCaptureBps, res.TCAMarkout10sBps)
 	fmt.Printf(strings.Repeat("-", 80) + "\n")
 	fmt.Printf("Reports Generated:\n")
@@ -257,52 +270,6 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 	fmt.Printf(strings.Repeat("=", 80) + "\n")
 
 	return nil
-}
-
-func findTickPartitions(dataDir, sym string) ([]string, error) {
-	rawFiles, err := filepath.Glob(filepath.Join(dataDir, fmt.Sprintf("%s-*.pqbin", sym)))
-	if err != nil {
-		return nil, err
-	}
-	zstFiles, err := filepath.Glob(filepath.Join(dataDir, fmt.Sprintf("%s-*.pqbin.zst", sym)))
-	if err != nil {
-		return nil, err
-	}
-
-	byStem := make(map[string]string)
-	for _, f := range rawFiles {
-		stem := strings.TrimSuffix(filepath.Base(f), ".pqbin")
-		byStem[stem] = f
-	}
-	// Prefer .pqbin.zst if both exist
-	for _, f := range zstFiles {
-		stem := strings.TrimSuffix(filepath.Base(f), ".pqbin.zst")
-		byStem[stem] = f
-	}
-
-	stems := make([]string, 0, len(byStem))
-	for s := range byStem {
-		stems = append(stems, s)
-	}
-	sort.Strings(stems)
-
-	out := make([]string, 0, len(stems))
-	for _, s := range stems {
-		out = append(out, byStem[s])
-	}
-	return out, nil
-}
-
-func extractMonthFromPath(p string) string {
-	base := filepath.Base(p)
-	// Example: BTCUSDT-2024-01.pqbin or BTCUSDT-2024-01.pqbin.zst
-	base = strings.TrimSuffix(base, ".zst")
-	base = strings.TrimSuffix(base, ".pqbin")
-	parts := strings.Split(base, "-")
-	if len(parts) >= 3 {
-		return fmt.Sprintf("%s-%s", parts[1], parts[2])
-	}
-	return base
 }
 
 func formatNumber(n int64) string {
@@ -319,8 +286,8 @@ func formatPartitionRange(files []string) string {
 	if len(files) == 0 {
 		return ""
 	}
-	first := extractMonthFromPath(files[0])
-	last := extractMonthFromPath(files[len(files)-1])
+	first := backtest.ExtractMonthLabel(files[0])
+	last := backtest.ExtractMonthLabel(files[len(files)-1])
 	if first == last {
 		return first
 	}
@@ -348,7 +315,7 @@ func formatFeeEconomics(res backtest.TickSimResult) string {
 // Never fabricates synthetic ticks if partitions are missing.
 func ensureMonthlyPartitions(dataDir, symbol string, months int, forceDownload bool) error {
 	sym := strings.ToUpper(symbol)
-	files, err := findTickPartitions(dataDir, sym)
+	files, err := backtest.FindTickPartitions(dataDir, sym)
 	if err != nil {
 		return err
 	}
@@ -356,7 +323,7 @@ func ensureMonthlyPartitions(dataDir, symbol string, months int, forceDownload b
 		return nil
 	}
 	return fmt.Errorf(
-		"found %d/%d real tick partitions for %s in %s (synthetic tick generation disabled; run `piquant import-ticks` or pass `--data-dir /home/everett/piquant-collect/pqbin/spot`)",
-		len(files), months, sym, dataDir,
+		"found %d/%d real tick partitions for %s in %s (synthetic tick generation disabled; run `piquant import-ticks` or pass `--data-dir /home/everett/piquant-collect/pqbin/spot`): %w",
+		len(files), months, sym, dataDir, backtest.ErrNoTickData,
 	)
 }

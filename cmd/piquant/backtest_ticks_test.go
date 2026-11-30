@@ -31,7 +31,7 @@ func TestFindTickPartitionsAndEnsureFailFast(t *testing.T) {
 	if err := ensureMonthlyPartitions(dir, "BTCUSDT", 2, false); err != nil {
 		t.Fatalf("expected .pqbin.zst partitions to satisfy ensureMonthlyPartitions, got: %v", err)
 	}
-	files, err := findTickPartitions(dir, "BTCUSDT")
+	files, err := backtest.FindTickPartitions(dir, "BTCUSDT")
 	if err != nil || len(files) != 2 {
 		t.Fatalf("expected 2 partitions, got %v err=%v", files, err)
 	}
