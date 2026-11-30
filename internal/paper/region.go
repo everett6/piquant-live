@@ -66,15 +66,15 @@ type VenueLeverageProfile struct {
 	FundingBpsPerHour float64 `json:"funding_bps_per_hour"`
 }
 
-// SupportedVenueProfiles returns the multi-exchange 1.0x and 1.0x..2.5x leverage schedules across US and global venues.
+// SupportedVenueProfiles returns the multi-exchange 1.0x and 1.0x..2.0x leverage schedules across US and global venues.
 func SupportedVenueProfiles() []VenueLeverageProfile {
 	return []VenueLeverageProfile{
 		{Venue: RegionCoinbaseSpot, Endpoint: "https://api.coinbase.com", OptimalCloudAWS: "us-east-1 (N. Virginia)", SpotOnly: true, MinLeverage: 1.0, BaseLeverage: 1.0, MaxLeverage: 1.0, MakerFeeBps: 2.0, TakerFeeBps: 3.0, FundingBpsPerHour: 0.0},
-		{Venue: RegionCoinbaseFutures, Endpoint: "https://api.coinbase.com", OptimalCloudAWS: "us-east-1 (N. Virginia)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.5, MakerFeeBps: 2.0, TakerFeeBps: 6.0, FundingBpsPerHour: 0.1},
+		{Venue: RegionCoinbaseFutures, Endpoint: "https://api.coinbase.com", OptimalCloudAWS: "us-east-1 (N. Virginia)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 2.0, TakerFeeBps: 6.0, FundingBpsPerHour: 0.1},
 		{Venue: RegionKrakenSpot, Endpoint: "https://api.kraken.com", OptimalCloudAWS: "eu-west-1 / us-east-1", SpotOnly: true, MinLeverage: 1.0, BaseLeverage: 1.0, MaxLeverage: 1.0, MakerFeeBps: 2.0, TakerFeeBps: 4.0, FundingBpsPerHour: 0.0},
-		{Venue: RegionKrakenFutures, Endpoint: "https://futures.kraken.com", OptimalCloudAWS: "eu-west-2 (London)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.5, MakerFeeBps: 2.0, TakerFeeBps: 5.0, FundingBpsPerHour: 0.1},
-		{Venue: RegionBybit, Endpoint: "https://api.bybit.com", OptimalCloudAWS: "ap-northeast-1 (Tokyo)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.5, MakerFeeBps: 1.0, TakerFeeBps: 5.5, FundingBpsPerHour: 0.1},
-		{Venue: RegionDeribit, Endpoint: "https://www.deribit.com", OptimalCloudAWS: "eu-west-2 (London)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.5, MakerFeeBps: 0.0, TakerFeeBps: 5.0, FundingBpsPerHour: 0.1},
+		{Venue: RegionKrakenFutures, Endpoint: "https://futures.kraken.com", OptimalCloudAWS: "eu-west-2 (London)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 2.0, TakerFeeBps: 5.0, FundingBpsPerHour: 0.1},
+		{Venue: RegionBybit, Endpoint: "https://api.bybit.com", OptimalCloudAWS: "ap-northeast-1 (Tokyo)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 1.0, TakerFeeBps: 5.5, FundingBpsPerHour: 0.1},
+		{Venue: RegionDeribit, Endpoint: "https://www.deribit.com", OptimalCloudAWS: "eu-west-2 (London)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 0.0, TakerFeeBps: 5.0, FundingBpsPerHour: 0.1},
 		{Venue: RegionUS, Endpoint: "https://api.binance.us", OptimalCloudAWS: "us-east-1 (N. Virginia)", SpotOnly: true, MinLeverage: 1.0, BaseLeverage: 1.0, MaxLeverage: 1.0, MakerFeeBps: USMakerFeeBps, TakerFeeBps: USTakerFeeBps, FundingBpsPerHour: 0.0},
 	}
 }
@@ -88,11 +88,14 @@ func SupportedVenueProfiles() []VenueLeverageProfile {
 //
 // With --feed-venue auto the simulator prices fills on the Coinbase spot feed as a proxy
 // for the futures book (basis and depth differ).
+// MaxUnquarantinedLeverage is the highest leverage any run may use without --allow-quarantined.
+const MaxUnquarantinedLeverage = 2.0
+
 const (
 	USFuturesMakerFeeBps    = 2.0
 	USFuturesTakerFeeBps    = 6.0
-	USFuturesBaseLeverage   = 4.0 // one BTC nano (~$740) must fit a $200 account
-	USFuturesMaxLeverage    = 5.0
+	USFuturesBaseLeverage   = 2.0 // a BTC nano (~$740) does not fit a $200 account at this cap
+	USFuturesMaxLeverage    = 5.0 // venue ceiling, only reachable with --allow-quarantined
 	USFuturesFundingBpsPerH = 1.0
 )
 
@@ -126,7 +129,7 @@ func ApplyRegionProfile(cfg *DryRunConfig, region string) error {
 	case RegionUSFutures:
 		cfg.SpotOnly = false
 		cfg.BaseLeverage = USFuturesBaseLeverage
-		cfg.MaxLeverage = USFuturesMaxLeverage
+		cfg.MaxLeverage = MaxUnquarantinedLeverage
 		cfg.MakerFeeBps = USFuturesMakerFeeBps
 		cfg.TakerFeeBps = USFuturesTakerFeeBps
 		cfg.ZeroFeeMaker = false
@@ -150,19 +153,19 @@ func ApplyRegionProfile(cfg *DryRunConfig, region string) error {
 		applyVenueConfig(cfg, true, 1.0, 1.0, 2.0, 3.0, 0.0, false, nil)
 		return nil
 	case RegionCoinbaseFutures, "coinbase":
-		applyVenueConfig(cfg, false, 1.5, 2.5, 2.0, 6.0, 0.1, false, USFuturesContractSizes)
+		applyVenueConfig(cfg, false, 1.5, 2.0, 2.0, 6.0, 0.1, false, USFuturesContractSizes)
 		return nil
 	case RegionKrakenSpot:
 		applyVenueConfig(cfg, true, 1.0, 1.0, 2.0, 4.0, 0.0, false, nil)
 		return nil
 	case RegionKrakenFutures, "kraken":
-		applyVenueConfig(cfg, false, 1.5, 2.5, 2.0, 5.0, 0.1, false, nil)
+		applyVenueConfig(cfg, false, 1.5, 2.0, 2.0, 5.0, 0.1, false, nil)
 		return nil
 	case RegionBybit:
-		applyVenueConfig(cfg, false, 1.5, 2.5, 1.0, 5.5, 0.1, false, nil)
+		applyVenueConfig(cfg, false, 1.5, 2.0, 1.0, 5.5, 0.1, false, nil)
 		return nil
 	case RegionDeribit:
-		applyVenueConfig(cfg, false, 1.5, 2.5, 0.0, 5.0, 0.1, true, nil)
+		applyVenueConfig(cfg, false, 1.5, 2.0, 0.0, 5.0, 0.1, true, nil)
 		return nil
 	case RegionGlobal:
 		return nil

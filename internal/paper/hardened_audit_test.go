@@ -612,7 +612,7 @@ func TestHoles46Through58(t *testing.T) {
 		ClipFraction:   math.NaN(),
 	}
 	dlc := NewDynamicLeverageController(dynCfg)
-	if dlc.cfg.MinLeverage != 0.5 || dlc.cfg.MaxLeverage != 5.0 || dlc.cfg.BaseLeverage != 2.5 ||
+	if dlc.cfg.MinLeverage != 0.5 || dlc.cfg.MaxLeverage != 2.0 || dlc.cfg.BaseLeverage != 1.0 ||
 		dlc.cfg.TargetVolBps != 15.0 || dlc.cfg.MaxDrawdownPct != 2.0 || dlc.cfg.ClipFraction != 0.20 {
 		t.Fatalf("Hole 57 failed: NewDynamicLeverageController with NaN did not apply default fallbacks: %+v", dlc.cfg)
 	}

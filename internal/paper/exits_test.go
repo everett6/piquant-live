@@ -153,9 +153,13 @@ func TestFuturesSizingContractsAndLeverageCap(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if eng.cfg.SpotOnly || eng.cfg.MaxLeverage != USFuturesMaxLeverage {
-		t.Fatalf("us-futures not leveraged: %+v", eng.cfg)
+	if eng.cfg.SpotOnly || eng.cfg.MaxLeverage != MaxUnquarantinedLeverage {
+		t.Fatalf("us-futures profile must stop at %vx: %+v", MaxUnquarantinedLeverage, eng.cfg)
 	}
+	if clip, _ := eng.applyFuturesSizing("BTCUSDT", 200, 73700, 4, 0); clip != 0 {
+		t.Fatalf("a $737 contract must not fit $200 at the 2x cap: clip=%v", clip)
+	}
+	eng.cfg.MaxLeverage = USFuturesMaxLeverage // research override past the quarantine
 	clip, maxInv := eng.applyFuturesSizing("BTCUSDT", 200, 73700, 4, 0)
 	if clip != 0.01 || maxInv < 0.01 {
 		t.Fatalf("BTC nano sizing: clip=%v maxInv=%v, want one 0.01 contract", clip, maxInv)

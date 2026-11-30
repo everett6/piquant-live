@@ -30,24 +30,27 @@ import (
 
 // DryRunConfig configures the 14-day autonomous paper money dry run.
 type DryRunConfig struct {
-	InitialCapital         float64            // Initial paper money in USDT (default: 100,000.00)
-	TargetDuration         time.Duration      // Target autonomous duration (default: 14 * 24 * time.Hour = 336h)
-	TargetDurationExplicit bool               // Preserve TargetDuration instead of deriving it from WindowPreset
-	Symbols                []string           // Instruments traded (default: BTCUSDT, ETHUSDT)
-	MaxDrawdownPct         float64            // Max allowable drawdown % before circuit breaker halts (default: 2.0%)
-	MakerFeeBps            float64            // Maker fee/rebate in bps (default: 0.0)
-	TakerFeeBps            float64            // Taker fee in bps (default: 4.0)
-	KylesLambda            float64            // Slippage coefficient on taker orders (bps per unit volume, default: 0.25)
-	StateFile              string             // Path to checkpoint state (default: data/paper/dryrun_state.json)
-	JournalFile            string             // Path to trade journal (default: data/paper/dryrun_journal.jsonl)
-	CheckpointFreq         time.Duration      // Interval to save state (default: 5 * time.Second)
-	OrderLatency           time.Duration      // Feed + order placement latency before maker order is active (default: 50ms)
-	EnableAllModels        bool               // Re-enable models disabled by ablation gate in the ensemble (default: false)
-	ExtendOnShutdown       bool               // Automatically extend target end time by offline duration upon shutdown/power-cycle recovery (default: true)
-	FlattenOnShutdown      bool               // Automatically liquidate all open positions to cash at current mark price on shutdown (default: true)
-	WindowPreset           string             // Window preset: "7d" (last week), "30d" (last month), "14d" (2 weeks)
-	BaseLeverage           float64            // Nominal base leverage multiplier (default: 2.5x)
-	MaxLeverage            float64            // Maximum allowable leverage ceiling (default: 5.0x)
+	InitialCapital         float64       // Initial paper money in USDT (default: 100,000.00)
+	TargetDuration         time.Duration // Target autonomous duration (default: 14 * 24 * time.Hour = 336h)
+	TargetDurationExplicit bool          // Preserve TargetDuration instead of deriving it from WindowPreset
+	Symbols                []string      // Instruments traded (default: BTCUSDT, ETHUSDT)
+	MaxDrawdownPct         float64       // Max allowable drawdown % before circuit breaker halts (default: 2.0%)
+	MakerFeeBps            float64       // Maker fee/rebate in bps (default: 0.0)
+	TakerFeeBps            float64       // Taker fee in bps (default: 4.0)
+	KylesLambda            float64       // Slippage coefficient on taker orders (bps per unit volume, default: 0.25)
+	StateFile              string        // Path to checkpoint state (default: data/paper/dryrun_state.json)
+	JournalFile            string        // Path to trade journal (default: data/paper/dryrun_journal.jsonl)
+	CheckpointFreq         time.Duration // Interval to save state (default: 5 * time.Second)
+	OrderLatency           time.Duration // Feed + order placement latency before maker order is active (default: 50ms)
+	EnableAllModels        bool          // Re-enable models disabled by ablation gate in the ensemble (default: false)
+	ExtendOnShutdown       bool          // Automatically extend target end time by offline duration upon shutdown/power-cycle recovery (default: true)
+	FlattenOnShutdown      bool          // Automatically liquidate all open positions to cash at current mark price on shutdown (default: true)
+	WindowPreset           string        // Window preset: "7d" (last week), "30d" (last month), "14d" (2 weeks)
+	BaseLeverage           float64       // Nominal base leverage multiplier (default: 1.0x)
+	MaxLeverage            float64       // Maximum allowable leverage ceiling (default: 2.0x)
+	PinBaseLeverage        bool          // Operator set the value explicitly: hot-reloaded params must not change it
+	PinMaxLeverage         bool
+	PinClipFraction        bool
 	EnableMacroShield      bool               // Zero-cost macro calendar event shield (default: true)
 	MacroSyncURL           string             // Optional custom URL for macro calendar sync (default: ForexFactory free feed)
 	EnableNewsPipeline     bool               // Macro and micro news intelligence pipeline with time-decay & exploit defense (default: true)
@@ -72,7 +75,7 @@ type DryRunConfig struct {
 	ContractSizes          map[string]float64 // Futures contract size per symbol (e.g. BTC nano = 0.01); empty = spot lots
 	VPINBucketUSDK         map[string]float64 // Per-symbol-prefix VPIN bucket in $k (venue-dependent); empty = vpinBucketUSDK
 	FundingBpsPerHour      float64            // Futures funding cost charged on open notional per hour (default: 0)
-	MonthlyTargetPct       float64            // Goal controller monthly return target in % (default: 7)
+	MonthlyTargetPct       float64            // Goal controller monthly return target in % (reporting only, never sizes; default: 0)
 	TargetWinRatePct       float64            // Goal controller win-rate target in % (default: 60)
 	// ExpectancyBreakerMinTrades > 0 stops new entries (exits still run) once at least this many round trips
 	// have closed and the upper 95% bound of mean net bps per trade is below zero. 0 disables it.
@@ -102,8 +105,8 @@ func DefaultDryRunConfig(dataDir string) DryRunConfig {
 		OrderLatency:       120 * time.Millisecond, // Realistic US-to-Tokyo exchange fiber latency (120ms)
 		ExtendOnShutdown:   true,
 		FlattenOnShutdown:  true,
-		BaseLeverage:       2.5,
-		MaxLeverage:        3.5,
+		BaseLeverage:       1.0,
+		MaxLeverage:        2.0,
 		EnableMacroShield:  true,
 		EnableNewsPipeline: true,
 		DataDir:            dataDir,
@@ -121,7 +124,7 @@ func DefaultDryRunConfig(dataDir string) DryRunConfig {
 		EnableTaker:        false,
 		Debug:              false,
 		TargetFloorFrac:    0.80,
-		MonthlyTargetPct:   7.0,
+		MonthlyTargetPct:   0,
 		TargetWinRatePct:   60.0,
 		MaxHoldMinutes:     45,
 	}
@@ -173,6 +176,7 @@ type ActiveMakerOrder struct {
 	ActiveAt        time.Time `json:"active_at"` // PlacedAt + OrderLatency
 	QueueAhead      float64   `json:"queue_ahead"`
 	Strategy        string    `json:"strategy"`
+	PendingFill     float64   `json:"pending_fill,omitempty"` // volume reached but short of a whole contract
 	EdgeBps         float64   `json:"edge_bps"`
 	FairValue       float64   `json:"fair_value,omitempty"`
 	TargetInventory float64   `json:"target_inventory,omitempty"`
@@ -816,7 +820,7 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 	guardCfg.MaxDailyDrawdownPct = cfg.MaxDrawdownPct
 	maxLev := cfg.MaxLeverage
 	if maxLev <= 0 {
-		maxLev = 3.5
+		maxLev = MaxUnquarantinedLeverage
 	}
 	if cfg.InitialCapital > 0 {
 		buyingPower := cfg.InitialCapital * maxLev
@@ -977,9 +981,9 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 		e.state.Goal.TargetWinRatePct = nextGoal.TargetWinRatePct
 		if nextGoal.MonthlyTargetPct <= 0 {
 			e.state.Goal.Status = nextGoal.Status
-			if e.state.Goal.LeverageMultiplier > 1.0 {
-				e.state.Goal.LeverageMultiplier = 1.0
-			}
+		}
+		if e.state.Goal.LeverageMultiplier > 1.0 { // checkpoints written before the target stopped sizing
+			e.state.Goal.LeverageMultiplier = 1.0
 		}
 	}
 	if len(cfg.Symbols) > 0 {
@@ -1591,6 +1595,15 @@ func (e *DryRunEngine) maybeReloadCloudParams() {
 		e.minHalfSpreadFloorBps = mhs
 	}
 	if e.leverageCtrl != nil {
+		if e.cfg.PinBaseLeverage {
+			params.BaseLeverage = 0 // 0 leaves the operator's explicit value in place
+		}
+		if e.cfg.PinMaxLeverage {
+			params.MaxLeverageCap = 0
+		}
+		if e.cfg.PinClipFraction {
+			params.ClipFraction = 0
+		}
 		e.leverageCtrl.UpdateCloudParams(params.BaseLeverage, params.MaxLeverageCap, params.ClipFraction)
 	}
 	e.mu.Unlock()
@@ -2535,6 +2548,8 @@ func (e *DryRunEngine) matchMakerOrders(symbol string, tradePrice float64, trade
 
 	// Filter in place (no per-trade allocation on the Pi); writes never pass the read index.
 	remaining := orders[:0]
+	contract := e.contractSize(symbol)
+	left := tradeSize // at-touch volume our own orders have not yet consumed
 	tick := e.tickSize(symbol)
 	tickTol := tick * 0.51
 	for _, ord := range orders {
@@ -2549,43 +2564,66 @@ func (e *DryRunEngine) matchMakerOrders(symbol string, tradePrice float64, trade
 			continue
 		}
 
-		filled := false
+		fillQty := 0.0
+		atTouch := false
 		// Strict hftbacktest fill realism:
 		// 1. Price-through tolerance is half a tick, calibrated per symbol (e.g. $0.051 for BTCUSDT, $0.0051 for ETHUSDT).
 		// 2. Trade aggressor must be on the opposite side of our resting limit order:
 		//    - Resting BUY bid fills against SELLER-initiated trades (tradeSide == 2, isBuyerMaker == true) or downward price sweep.
 		//    - Resting SELL ask fills against BUYER-initiated trades (tradeSide == 1, isBuyerMaker == false) or upward price sweep.
+		// 3. A print beyond our price means price priority filled us completely. A print at our price only
+		//    gives us the volume left after the queue, so the order may fill in parts.
 		if ord.Side == "BUY" && (tradeSide == 2 || tradePrice < ord.Price-tickTol) {
 			if tradePrice < ord.Price-tickTol {
 				// Market swept completely through our bid price level
-				filled = true
+				fillQty = ord.Size
 			} else if math.Abs(tradePrice-ord.Price) <= tickTol {
-				ord.QueueAhead -= tradeSize
-				if ord.QueueAhead <= 0 {
-					filled = true
-				}
+				atTouch = true
 			}
 		} else if ord.Side == "SELL" && (tradeSide == 1 || tradePrice > ord.Price+tickTol) {
 			if tradePrice > ord.Price+tickTol {
 				// Market swept completely through our ask price level
-				filled = true
+				fillQty = ord.Size
 			} else if math.Abs(tradePrice-ord.Price) <= tickTol {
-				ord.QueueAhead -= tradeSize
-				if ord.QueueAhead <= 0 {
-					filled = true
-				}
+				atTouch = true
 			}
 		}
 
-		if filled {
-			e.executeMakerFillLocked(symbol, ord.Price, ord.Size, ord.Side, ord.EdgeBps, ord.Strategy)
-		} else {
+		if atTouch {
+			if ord.QueueAhead > left {
+				ord.QueueAhead -= left
+			} else {
+				reached := math.Min(ord.Size-ord.PendingFill, left-math.Max(0, ord.QueueAhead))
+				ord.QueueAhead = 0
+				left -= reached
+				ord.PendingFill += reached
+				fillQty = wholeContracts(ord.PendingFill, ord.Size, contract)
+			}
+		}
+		if fillQty > 0 {
+			e.executeMakerFillLocked(symbol, ord.Price, fillQty, ord.Side, ord.EdgeBps, ord.Strategy)
+			ord.Size -= fillQty
+			ord.PendingFill = math.Max(0, ord.PendingFill-fillQty)
+		}
+		if ord.Size > 1e-9 {
 			remaining = append(remaining, ord)
 		}
 	}
 	clear(orders[len(remaining):]) // drop stale pointers so filled orders can be collected
 	e.activeOrders[symbol] = remaining
 	e.mu.Unlock()
+}
+
+// wholeContracts returns how much of an order with pending reached volume can execute now: everything for
+// spot lots (contract 0) or a completed order, else whole contracts only.
+func wholeContracts(pending, size, contract float64) float64 {
+	if pending >= size-1e-9 {
+		return size
+	}
+	if contract <= 0 {
+		return pending
+	}
+	return math.Floor(pending/contract+1e-9) * contract
 }
 
 // evaluateQuotesAndGating calculates order book signals and maintains resting maker quotes.
@@ -2988,7 +3026,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	goalLevMult := e.state.Goal.LeverageMultiplier
 	goalConvAdj := e.state.Goal.ConvictionAdjust
 	e.mu.RUnlock()
-	if goalLevMult <= 0 {
+	if goalLevMult <= 0 || goalLevMult > 1.0 {
 		goalLevMult = 1.0
 	}
 	if e.preTradeGuard != nil {
@@ -4060,7 +4098,7 @@ func (e *DryRunEngine) simulateMakerFill(symbol string, midPrice float64, qd com
 
 	side := "BUY"
 	orderPrice := midPrice - (qd.BidOffsetBps * midPrice * 1e-4)
-	effLev := 2.5
+	effLev := 1.0
 	if e.state.Leverage.EffectiveLeverage > 0 {
 		effLev = e.state.Leverage.EffectiveLeverage
 	}
@@ -4241,7 +4279,7 @@ func (e *DryRunEngine) simulateTakerFillLocked(symbol string, midPrice float64, 
 	if alphaBps < 0 {
 		side = "SELL"
 	}
-	effLev := 2.5
+	effLev := 1.0
 	if e.state.Leverage.EffectiveLeverage > 0 {
 		effLev = e.state.Leverage.EffectiveLeverage
 	}

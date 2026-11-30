@@ -91,8 +91,8 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.StringVar(&f.window, "window", "7d", "evaluation window preset: '7d' (last week), '30d' (last month), '14d' (2 weeks)")
 	fs.Float64Var(&f.durationH, "duration-hours", 0, "target autonomous duration in hours (0 = infer from --window, e.g. 168h for 7d, 720h for 30d)")
 	fs.Float64Var(&f.maxDD, "max-drawdown", 2.0, "maximum allowable drawdown percentage before circuit breaker halts")
-	fs.Float64Var(&f.baseLev, "base-leverage", 2.5, "nominal base leverage multiplier (e.g. 2.5 for 2.5x, 3.5 for 3.5x to reach $20/mo on $200)")
-	fs.Float64Var(&f.maxLev, "max-leverage", 3.5, "maximum allowable leverage ceiling")
+	fs.Float64Var(&f.baseLev, "base-leverage", 1.0, "nominal base leverage multiplier; above 2.0 needs --allow-quarantined")
+	fs.Float64Var(&f.maxLev, "max-leverage", 2.0, "maximum allowable leverage ceiling; above 2.0 needs --allow-quarantined")
 	fs.StringVar(&f.symbols, "symbols", "BTCUSDC,ETHUSDT", "comma-separated trading symbols")
 	fs.Float64Var(&f.targetProfitBps, "target-profit", 35.0, "net take-profit target in bps; decays to 80% of this while holding (default 35 -> 28 bps floor)")
 	fs.Float64Var(&f.entryOffsetBps, "entry-offset", 2.5, "minimum maker entry distance from mid in bps (default: 2.5 bps = 0.025%)")
@@ -122,19 +122,19 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.BoolVar(&f.autoRecalibrate, "auto-recalibrate", false, "QUARANTINED: unregistered in-sample grid search that hot-reloads live params; needs --allow-quarantined")
 	f.clock = addClockFlags(fs)
 	f.alertEnv = addAlertFlag(fs)
-	fs.BoolVar(&f.allowQuarantined, "allow-quarantined", false, "permit quarantined code paths (market making, auto-recalibration, global region) for research only")
+	fs.BoolVar(&f.allowQuarantined, "allow-quarantined", false, "permit quarantined code paths (market making, auto-recalibration, global region, leverage above 2x) for research only")
 	fs.StringVar(&f.trendDir, "trend-dir", "", "trend core ledger directory (default <data dir>/trend)")
 	fs.StringVar(&f.carryDir, "carry-dir", os.Getenv("PIQUANT_CARRY_DIR"), "carry state directory (optional)")
 	fs.StringVar(&f.dtb3Path, "dtb3", os.Getenv("PIQUANT_DTB3_PATH"), "FRED DTB3 CSV path (optional)")
 	fs.IntVar(&f.expBreaker, "expectancy-breaker", 50, "stop new entries after N closed trades if mean net bps/trade is < 0 at the upper 95% bound (0 = off; default 50: round 4 showed the live entry loses ~its cost per trade)")
 	fs.StringVar(&f.feedVenue, "feed-venue", "auto", "primary market feed for fills and flow features: 'auto' (coinbase for us-futures, else binance), 'binance' or 'coinbase'")
-	fs.StringVar(&f.region, "region", paper.RegionUS, "trading region rules: 'us' (Binance.US spot, 1x, long-only), 'us-futures' (US regulated nano futures, up to 5x, long/short) or 'global'")
+	fs.StringVar(&f.region, "region", paper.RegionUS, "trading region rules: 'us' (Binance.US spot, 1x, long-only), 'us-futures' (US regulated nano futures, 2x cap, long/short) or 'global'")
 	fs.Float64Var(&f.makerFeeBps, "maker-fee", -1, "override maker fee in bps (default: region schedule)")
 	fs.Float64Var(&f.takerFeeBps, "taker-fee", -1, "override taker fee in bps (default: region schedule)")
 	fs.Float64Var(&f.orderLatencyMs, "order-latency-ms", 0, "override order placement latency in ms (default: region measurement)")
-	fs.Float64Var(&f.monthlyTarget, "monthly-target", 0, "goal controller monthly return target in % (steers leverage and selectivity; not guaranteed)")
+	fs.Float64Var(&f.monthlyTarget, "monthly-target", 0, "goal controller monthly return target in % (reporting only; never changes position size)")
 	fs.Float64Var(&f.targetWinRate, "target-win-rate", 60.0, "goal controller target win rate in %")
-	fs.BoolVar(&f.cloudParams, "cloud-params", true, "hot-reload optimal_params.json overrides (gamma, leverage, clip) from cloud/backtest tuning")
+	fs.BoolVar(&f.cloudParams, "cloud-params", false, "hot-reload optimal_params.json overrides (gamma, leverage, clip) from cloud/backtest tuning; explicit flags always win (default false)")
 	fs.Float64Var(&f.maxHoldMin, "max-hold-minutes", 45, "time stop: exit a losing position held longer than this many minutes (0 disables)")
 	return f
 }
@@ -211,6 +211,9 @@ func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFla
 		return
 	}
 	regionMax := cfg.MaxLeverage
+	if region == paper.RegionUSFutures {
+		regionMax = paper.USFuturesMaxLeverage // above the 2x profile cap only past checkQuarantine
+	}
 	if setFlags["max-leverage"] && f.maxLev > 0 {
 		if region != paper.RegionGlobal && regionMax > 0 && f.maxLev > regionMax {
 			cfg.MaxLeverage = regionMax
@@ -233,6 +236,21 @@ func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFla
 	}
 }
 
+// applyFeeOverrides applies explicit fee flags after the region profile. A stated maker fee replaces the
+// zero-fee tier, which would otherwise hide it, unless --zero-fee-btc is stated as well.
+func applyFeeOverrides(cfg *paper.DryRunConfig, f *dryRunFlags, setFlags map[string]bool) {
+	if f.makerFeeBps >= 0 {
+		cfg.MakerFeeBps = f.makerFeeBps
+		cfg.ZeroFeeMaker = false
+	}
+	if f.takerFeeBps >= 0 {
+		cfg.TakerFeeBps = f.takerFeeBps
+	}
+	if setFlags["zero-fee-btc"] {
+		cfg.ZeroFeeMaker = f.zeroFeeMaker
+	}
+}
+
 func runDryRun(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("dry-run", flag.ContinueOnError)
 	f := addDryRunFlags(fs)
@@ -243,6 +261,10 @@ func runDryRun(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// Every background goroutine runs on this context so any return path, including a failed
+	// dashboard start, can stop them before waiting.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var bgWG sync.WaitGroup
 
 	dDir := f.dataDir
@@ -416,20 +438,18 @@ func runDryRun(ctx context.Context, args []string) error {
 	setFlags := make(map[string]bool)
 	fs.Visit(func(fl *flag.Flag) { setFlags[fl.Name] = true })
 	applyLeverageOverrides(&paperCfg, region, f, setFlags)
-	if f.makerFeeBps >= 0 {
-		paperCfg.MakerFeeBps = f.makerFeeBps
-	}
-	if f.takerFeeBps >= 0 {
-		paperCfg.TakerFeeBps = f.takerFeeBps
-	}
+	applyFeeOverrides(&paperCfg, f, setFlags)
+	paperCfg.PinBaseLeverage = setFlags["base-leverage"]
+	paperCfg.PinMaxLeverage = setFlags["max-leverage"]
+	paperCfg.PinClipFraction = setFlags["clip-fraction"]
 	paperCfg.MaxHoldMinutes = f.maxHoldMin
 	paperCfg.MonthlyTargetPct = f.monthlyTarget
 	paperCfg.TargetWinRatePct = f.targetWinRate
-	paperCfg.DisableCloudParams = !f.cloudParams
+	// Recalibration publishes through the hot-reload file, so it implies reading it unless refused explicitly.
+	paperCfg.DisableCloudParams = !(f.cloudParams || (f.autoRecalibrate && !setFlags["cloud-params"]))
 	if f.orderLatencyMs > 0 {
 		paperCfg.OrderLatency = time.Duration(f.orderLatencyMs * float64(time.Millisecond))
 	}
-
 
 	dryRunEngine, err := paper.NewDryRunEngine(paperCfg, ring, ingestor)
 	if err != nil {
@@ -523,7 +543,10 @@ func runDryRun(ctx context.Context, args []string) error {
 
 	dryRunEngine.Start(ctx)
 	defer dryRunEngine.Stop()
-	defer bgWG.Wait()
+	defer func() {
+		cancel()
+		bgWG.Wait()
+	}()
 
 	// Start Announcer and Browser for zero-config peering
 	var browser *discovery.Browser
@@ -541,7 +564,6 @@ func runDryRun(ctx context.Context, args []string) error {
 
 	// Initialize local experiment manager so research engine endpoints work co-located
 	_ = os.MkdirAll(dDir, 0o755)
-	_ = experiment.GenerateStandardDatasets(dDir)
 
 	expCfg, err := config.Load("configs/production.yaml")
 	if err != nil {
@@ -859,6 +881,9 @@ func checkQuarantine(f *dryRunFlags, region string) error {
 		return fmt.Errorf("--mft-entries is quarantined (market making failed PREREG8-10); add --allow-quarantined for research")
 	case f.autoRecalibrate:
 		return fmt.Errorf("--auto-recalibrate is quarantined (unregistered parameter search); add --allow-quarantined for research")
+	case region != paper.RegionUS && math.Max(f.baseLev, f.maxLev) > paper.MaxUnquarantinedLeverage: // region us is locked to 1x
+		return fmt.Errorf("leverage above %.1fx is quarantined (requested base %.2fx, max %.2fx); add --allow-quarantined for research",
+			paper.MaxUnquarantinedLeverage, f.baseLev, f.maxLev)
 	case region == paper.RegionGlobal:
 		return fmt.Errorf("--region global is quarantined (not a US venue); add --allow-quarantined for research")
 	}

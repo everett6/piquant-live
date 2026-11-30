@@ -36,18 +36,17 @@ type GoalState struct {
 // Goal controller limits.
 const (
 	goalWindow          = 40
-	goalMinTradesLev    = 20 // trades needed before leverage may be raised
+	goalMinTradesLev    = 20 // trades needed before the edge estimate is trusted
 	goalMinTradesSelect = 10 // trades needed before selectivity is tuned
 	goalEvalEvery       = 15 * time.Minute
 	goalMinLevMult      = 0.25
-	goalMaxLevMult      = 1.5
 	goalMaxConvAdjust   = 0.12
 	goalMinEdgeWinRate  = 55.0
 )
 
 func newGoalState(monthlyTargetPct, targetWinRatePct float64) GoalState {
 	if monthlyTargetPct < 0 {
-		monthlyTargetPct = 7.0
+		monthlyTargetPct = 0
 	}
 	if targetWinRatePct < 0 {
 		targetWinRatePct = 60.0
@@ -98,7 +97,9 @@ func (g *GoalState) refreshRolling() {
 	}
 }
 
-// evaluate updates pace, benchmark and the leverage / selectivity adjustments.
+// evaluate updates pace, benchmark and the leverage / selectivity adjustments. The monthly target only
+// sets the reported pace and status: size depends on drawdown and realized edge alone, and the
+// multiplier never exceeds 1.0.
 // daysElapsed is fractional days since start; currentDDPct is the drawdown from peak;
 // ddLimitPct is the circuit-breaker limit; tradesPerDay is the recent close rate.
 func (g *GoalState) evaluate(now time.Time, returnPct, daysElapsed, currentDDPct, ddLimitPct, benchPrice, tradesPerDay float64) {
@@ -128,7 +129,7 @@ func (g *GoalState) evaluate(now time.Time, returnPct, daysElapsed, currentDDPct
 	}
 	g.refreshRolling()
 
-	if g.LeverageMultiplier <= 0 {
+	if g.LeverageMultiplier <= 0 || g.LeverageMultiplier > 1.0 {
 		g.LeverageMultiplier = 1.0
 	}
 	prevLev, prevConv := g.LeverageMultiplier, g.ConvictionAdjust
@@ -150,13 +151,11 @@ func (g *GoalState) evaluate(now time.Time, returnPct, daysElapsed, currentDDPct
 		g.Status = "INDEPENDENT_SIZING"
 		g.recoverTowardNeutral()
 	case returnPct >= g.MonthlyTargetPct:
-		if g.LeverageMultiplier > 0.75 { // only ever lower here, never re-risk after a de-risk
-			g.LeverageMultiplier = math.Max(0.75, g.LeverageMultiplier-0.10)
-		}
-		g.Status = "TARGET_MET_PRESERVING"
+		g.Status = "TARGET_MET"
+		g.recoverTowardNeutral()
 	case behind && edgePositive:
-		g.LeverageMultiplier = math.Min(goalMaxLevMult, g.LeverageMultiplier+0.10)
-		g.Status = "BEHIND_PACE_SCALING_UP"
+		g.Status = "BEHIND_PACE_HOLDING_SIZE"
+		g.recoverTowardNeutral()
 	case behind && !edgeKnown:
 		g.Status = "BEHIND_PACE_GATHERING_EVIDENCE"
 		g.recoverTowardNeutral()

@@ -93,3 +93,45 @@ func TestCoinbaseProductAndFallbackConfig(t *testing.T) {
 		t.Fatalf("unexpected coinbase fallback targets: %+v", cbExp.Targets)
 	}
 }
+
+func TestExplicitFeeFlagsWin(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		region    string
+		f         dryRunFlags
+		set       map[string]bool
+		wantZero  bool
+		wantMaker float64
+	}{
+		{"maker fee beats the default zero tier", paper.RegionUS, dryRunFlags{makerFeeBps: 5, takerFeeBps: -1, zeroFeeMaker: true}, map[string]bool{"maker-fee": true}, false, 5},
+		{"both stated", paper.RegionUS, dryRunFlags{makerFeeBps: 5, takerFeeBps: -1, zeroFeeMaker: true}, map[string]bool{"maker-fee": true, "zero-fee-btc": true}, true, 5},
+		{"zero tier stated on us-futures", paper.RegionUSFutures, dryRunFlags{makerFeeBps: -1, takerFeeBps: -1, zeroFeeMaker: true}, map[string]bool{"zero-fee-btc": true}, true, paper.USFuturesMakerFeeBps},
+		{"nothing stated on us-futures", paper.RegionUSFutures, dryRunFlags{makerFeeBps: -1, takerFeeBps: -1, zeroFeeMaker: true}, nil, false, paper.USFuturesMakerFeeBps},
+	} {
+		cfg := paper.DefaultDryRunConfig(t.TempDir())
+		cfg.ZeroFeeMaker = c.f.zeroFeeMaker
+		if err := paper.ApplyRegionProfile(&cfg, c.region); err != nil {
+			t.Fatal(err)
+		}
+		applyFeeOverrides(&cfg, &c.f, c.set)
+		if cfg.ZeroFeeMaker != c.wantZero || cfg.MakerFeeBps != c.wantMaker {
+			t.Fatalf("%s: zero=%v maker=%v", c.name, cfg.ZeroFeeMaker, cfg.MakerFeeBps)
+		}
+	}
+}
+
+func TestDefaultsStayWithinTheLeverageCap(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	f := addDryRunFlags(fs)
+	if f.baseLev != 1 || f.maxLev != 2 || f.cloudParams || f.monthlyTarget != 0 {
+		t.Fatalf("unsafe defaults: %+v", f)
+	}
+	if c := paper.DefaultDryRunConfig(t.TempDir()); c.MaxLeverage > 2 || c.MonthlyTargetPct != 0 {
+		t.Fatalf("unsafe engine defaults: %+v", c)
+	}
+	for _, p := range paper.SupportedVenueProfiles() {
+		if p.MaxLeverage > paper.MaxUnquarantinedLeverage {
+			t.Fatalf("%s allows %vx", p.Venue, p.MaxLeverage)
+		}
+	}
+}

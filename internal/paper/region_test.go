@@ -59,11 +59,11 @@ func TestApplyRegionProfileGlobalAndUnknown(t *testing.T) {
 		endpoint string
 	}{
 		{RegionCoinbaseSpot, true, 1.0, "https://api.coinbase.com"},
-		{RegionCoinbaseFutures, false, 2.5, "https://api.coinbase.com"},
+		{RegionCoinbaseFutures, false, 2.0, "https://api.coinbase.com"},
 		{RegionKrakenSpot, true, 1.0, "https://api.kraken.com"},
-		{RegionKrakenFutures, false, 2.5, "https://futures.kraken.com"},
-		{RegionBybit, false, 2.5, "https://api.bybit.com"},
-		{RegionDeribit, false, 2.5, "https://www.deribit.com"},
+		{RegionKrakenFutures, false, 2.0, "https://futures.kraken.com"},
+		{RegionBybit, false, 2.0, "https://api.bybit.com"},
+		{RegionDeribit, false, 2.0, "https://www.deribit.com"},
 	} {
 		c := DefaultDryRunConfig(t.TempDir())
 		if err := ApplyRegionProfile(&c, tc.venue); err != nil {

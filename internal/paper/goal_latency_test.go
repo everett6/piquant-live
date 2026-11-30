@@ -27,17 +27,17 @@ func goalWithTrades(winPct float64, n int, winBps, lossBps float64) GoalState {
 
 var t0 = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 
-func TestGoalScalesUpOnlyWithEdgeWhenBehind(t *testing.T) {
+func TestGoalNeverScalesUpEvenWithEdgeWhenBehind(t *testing.T) {
 	g := goalWithTrades(70, 25, 10, -8) // positive expectancy, 70% wins
 	g.evaluate(t0, 0.5, 10, 0, 8, 0, 3) // behind 7%/mo pace (expected ~2.28% at day 10)
-	if g.Status != "BEHIND_PACE_SCALING_UP" || math.Abs(g.LeverageMultiplier-1.1) > 1e-9 {
-		t.Fatalf("want scale-up to 1.1, got %s x%.2f", g.Status, g.LeverageMultiplier)
+	if g.Status != "BEHIND_PACE_HOLDING_SIZE" || g.LeverageMultiplier != 1.0 {
+		t.Fatalf("want size held at 1.0, got %s x%.2f", g.Status, g.LeverageMultiplier)
 	}
 	for i := 0; i < 20; i++ {
 		g.evaluate(t0, 0.5, 10, 0, 8, 0, 3)
 	}
-	if g.LeverageMultiplier > goalMaxLevMult+1e-9 {
-		t.Fatalf("leverage multiplier exceeded cap: %v", g.LeverageMultiplier)
+	if g.LeverageMultiplier != 1.0 {
+		t.Fatalf("target gap changed the multiplier: %v", g.LeverageMultiplier)
 	}
 }
 
@@ -57,15 +57,15 @@ func TestGoalDeRisksOnDrawdownEvenWithEdge(t *testing.T) {
 	}
 }
 
-func TestGoalWaitsForEvidenceAndPreservesWhenMet(t *testing.T) {
+func TestGoalWaitsForEvidenceAndIgnoresTargetMet(t *testing.T) {
 	g := goalWithTrades(100, 5, 10, 0)
 	g.evaluate(t0, 0.1, 10, 0, 8, 0, 1)
 	if g.Status != "BEHIND_PACE_GATHERING_EVIDENCE" || g.LeverageMultiplier != 1.0 {
 		t.Fatalf("want no change before evidence, got %s x%.2f", g.Status, g.LeverageMultiplier)
 	}
 	g.evaluate(t0, 7.5, 20, 0, 8, 0, 1)
-	if g.Status != "TARGET_MET_PRESERVING" || g.LeverageMultiplier >= 1.0 {
-		t.Fatalf("want preservation after target, got %s x%.2f", g.Status, g.LeverageMultiplier)
+	if g.Status != "TARGET_MET" || g.LeverageMultiplier != 1.0 {
+		t.Fatalf("meeting the target must not change size, got %s x%.2f", g.Status, g.LeverageMultiplier)
 	}
 }
 
@@ -172,8 +172,8 @@ func TestGoalStatePersistsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := eng2.State().Goal
-	if g.LeverageMultiplier != 1.3 || g.ConvictionAdjust != 0.04 || g.MonthlyTargetPct != 8 {
-		t.Fatalf("goal state not restored: %+v", g)
+	if g.LeverageMultiplier != 1.0 || g.ConvictionAdjust != 0.04 || g.MonthlyTargetPct != 8 {
+		t.Fatalf("goal state not restored (multiplier must be capped at 1.0): %+v", g)
 	}
 }
 
@@ -181,12 +181,12 @@ func TestGoalNoReRiskAfterDeRiskAndGradualRecovery(t *testing.T) {
 	g := newGoalState(7, 60)
 	g.LeverageMultiplier = 0.25
 	g.evaluate(t0, 8, 20, 0, 8, 0, 1) // target met right after a de-risk
-	if g.LeverageMultiplier != 0.25 {
-		t.Fatalf("target-met must not raise leverage after de-risk, got %v", g.LeverageMultiplier)
+	if math.Abs(g.LeverageMultiplier-0.30) > 1e-9 {
+		t.Fatalf("recovery must be the same whether or not the target is met, got %v", g.LeverageMultiplier)
 	}
 	g.evaluate(t0, 0.1, 10, 0, 8, 0, 1) // behind, no evidence: recover slowly
-	if math.Abs(g.LeverageMultiplier-0.30) > 1e-9 {
-		t.Fatalf("want gradual recovery to 0.30, got %v", g.LeverageMultiplier)
+	if math.Abs(g.LeverageMultiplier-0.35) > 1e-9 {
+		t.Fatalf("want gradual recovery to 0.35, got %v", g.LeverageMultiplier)
 	}
 	g2 := newGoalState(7, 60)
 	g2.evaluate(t0, 0.1, 1.0/24, 0, 8, 0, 1)
@@ -231,6 +231,27 @@ func TestReactionLatencyCombinesFeedAndOrderPaths(t *testing.T) {
 	}
 	if OrderEntryEndpoint(RegionUSFutures) != "https://api.coinbase.com" || OrderEntryEndpoint(RegionUS) != "https://api.binance.us" {
 		t.Fatal("unexpected order-entry endpoints")
+	}
+}
+
+// Two runs that differ only in the monthly target must size identically.
+func TestGoalTargetNeverAffectsSize(t *testing.T) {
+	a, b, c := newGoalState(0, 60), newGoalState(7, 60), newGoalState(-3, 60)
+	if c.MonthlyTargetPct != 0 {
+		t.Fatalf("negative target must mean none, got %v", c.MonthlyTargetPct)
+	}
+	for i, st := range []struct{ ret, dd, pnl float64 }{
+		{-1, 0.5, 2}, {-5, 5, -1}, {-5, 6, 2}, {0.2, 0, 2}, {9, 0, 2}, {9, 0, -3}, {1, 0, 3}, {12, 0, 3},
+	} {
+		for _, g := range []*GoalState{&a, &b} {
+			for j := 0; j < goalWindow; j++ {
+				g.recordTrade(st.pnl, 200)
+			}
+			g.evaluate(t0, st.ret, float64(i+1), st.dd, 8, 0, 3)
+		}
+		if a.LeverageMultiplier != b.LeverageMultiplier || a.LeverageMultiplier > 1 {
+			t.Fatalf("step %d: target changed size: %v vs %v", i, a.LeverageMultiplier, b.LeverageMultiplier)
+		}
 	}
 }
 

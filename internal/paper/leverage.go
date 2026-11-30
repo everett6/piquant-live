@@ -10,8 +10,8 @@ import (
 // DynamicLeverageConfig defines risk parameters for automated leverage scaling.
 type DynamicLeverageConfig struct {
 	MinLeverage    float64 `json:"min_leverage"`     // Minimum allowable leverage (default: 0.5x, 0.0x on halt)
-	MaxLeverage    float64 `json:"max_leverage"`     // Maximum leverage ceiling (default: 5.0x for $1k capital)
-	BaseLeverage   float64 `json:"base_leverage"`    // Nominal leverage under calm market making (default: 2.5x)
+	MaxLeverage    float64 `json:"max_leverage"`     // Maximum leverage ceiling (default: 2.0x)
+	BaseLeverage   float64 `json:"base_leverage"`    // Nominal leverage under calm market making (default: 1.0x)
 	TargetVolBps   float64 `json:"target_vol_bps"`   // Target tick volatility in basis points (default: 15.0 bps)
 	MaxDrawdownPct float64 `json:"max_drawdown_pct"` // Circuit breaker drawdown threshold (default: 2.0%)
 	ClipFraction   float64 `json:"clip_fraction"`    // Fraction of max symbol allocation per quote clip (default: 0.20)
@@ -21,8 +21,8 @@ type DynamicLeverageConfig struct {
 func DefaultDynamicLeverageConfig() DynamicLeverageConfig {
 	return DynamicLeverageConfig{
 		MinLeverage:    0.5,
-		MaxLeverage:    3.5,
-		BaseLeverage:   2.5,
+		MaxLeverage:    2.0,
+		BaseLeverage:   1.0,
 		TargetVolBps:   15.0,
 		MaxDrawdownPct: 2.0,
 		ClipFraction:   0.35,
@@ -47,6 +47,8 @@ type DynamicLeverageState struct {
 type DynamicLeverageController struct {
 	mu  sync.RWMutex
 	cfg DynamicLeverageConfig
+	// ceiling is the configured MaxLeverage; hot-reloaded params may lower the cap but never exceed it.
+	ceiling float64
 }
 
 // NewDynamicLeverageController constructs an automated leverage controller.
@@ -55,10 +57,10 @@ func NewDynamicLeverageController(cfg DynamicLeverageConfig) *DynamicLeverageCon
 		cfg.MinLeverage = 0.5
 	}
 	if math.IsNaN(cfg.MaxLeverage) || math.IsInf(cfg.MaxLeverage, 0) || cfg.MaxLeverage <= 0 {
-		cfg.MaxLeverage = 5.0
+		cfg.MaxLeverage = 2.0
 	}
 	if math.IsNaN(cfg.BaseLeverage) || math.IsInf(cfg.BaseLeverage, 0) || cfg.BaseLeverage <= 0 {
-		cfg.BaseLeverage = 2.5
+		cfg.BaseLeverage = math.Min(1.0, cfg.MaxLeverage)
 	}
 	if math.IsNaN(cfg.TargetVolBps) || math.IsInf(cfg.TargetVolBps, 0) || cfg.TargetVolBps <= 0 {
 		cfg.TargetVolBps = 15.0
@@ -69,18 +71,19 @@ func NewDynamicLeverageController(cfg DynamicLeverageConfig) *DynamicLeverageCon
 	if math.IsNaN(cfg.ClipFraction) || math.IsInf(cfg.ClipFraction, 0) || cfg.ClipFraction <= 0 || cfg.ClipFraction > 1.0 {
 		cfg.ClipFraction = 0.20
 	}
-	return &DynamicLeverageController{cfg: cfg}
+	return &DynamicLeverageController{cfg: cfg, ceiling: cfg.MaxLeverage}
 }
 
-// UpdateCloudParams safely updates leverage and clip sizing parameters from hot-reloaded cloud configurations.
+// UpdateCloudParams updates leverage and clip sizing from a hot-reloaded configuration. Zero leaves a
+// value unchanged, and the leverage cap never rises above the one the operator configured.
 func (c *DynamicLeverageController) UpdateCloudParams(baseLev, maxLev, clipFrac float64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !math.IsNaN(maxLev) && !math.IsInf(maxLev, 0) && maxLev >= 1.0 {
-		if maxLev > 5.0 {
-			maxLev = 5.0
+		c.cfg.MaxLeverage = math.Min(maxLev, c.ceiling)
+		if c.cfg.BaseLeverage > c.cfg.MaxLeverage {
+			c.cfg.BaseLeverage = c.cfg.MaxLeverage
 		}
-		c.cfg.MaxLeverage = maxLev
 	}
 	if !math.IsNaN(baseLev) && !math.IsInf(baseLev, 0) && baseLev >= 1.0 {
 		if baseLev > c.cfg.MaxLeverage {

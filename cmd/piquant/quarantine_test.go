@@ -26,6 +26,8 @@ func TestQuarantineDefaultsOffAndNeedsOverride(t *testing.T) {
 		{[]string{"--mft-entries"}, "us-futures", "mft-entries"},
 		{[]string{"--auto-recalibrate"}, "us-futures", "auto-recalibrate"},
 		{nil, "global", "global"},
+		{[]string{"--max-leverage", "2.5"}, "us-futures", "leverage"},
+		{[]string{"--base-leverage", "3"}, "us-futures", "leverage"},
 	} {
 		f := parse(c.args...)
 		if err := checkQuarantine(f, c.region); err == nil || !strings.Contains(err.Error(), c.want) {
