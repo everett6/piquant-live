@@ -372,8 +372,8 @@ type CoinbaseStreamIngestor struct {
 	symNames []string // engine symbol per SymbolID
 	booksMu  sync.RWMutex
 	books    map[string]*marketdata.L2OrderBook // L2 (or L1 fallback) book, keyed by engine symbol
-	l2Books  map[string]*cbL2Book             // full depth maps for Coinbase level2_batch snapshot/l2update
-	noLevel2 atomic.Bool                      // set if server rejects level2_batch so reconnect falls back to ticker-only
+	l2Books  map[string]*cbL2Book               // full depth maps for Coinbase level2_batch snapshot/l2update
+	noLevel2 atomic.Bool                        // set if server rejects level2_batch so reconnect falls back to ticker-only
 
 	stats StreamStats
 
@@ -381,10 +381,83 @@ type CoinbaseStreamIngestor struct {
 	wg     sync.WaitGroup
 }
 
+// cbL2Book is one product's full depth. Each side is sorted with its best price last: updates cluster near the top
+// of the book, so an insert or delete only shifts the few levels above it.
 type cbL2Book struct {
-	bids  map[float64]float64
-	asks  map[float64]float64
+	bids  []marketdata.PriceLevel // ascending price
+	asks  []marketdata.PriceLevel // descending price
 	ready bool
+}
+
+// searchLevel returns the index of price in a side sorted best-last, or where it belongs.
+func searchLevel(side []marketdata.PriceLevel, price float64, isBid bool) int {
+	lo, hi := 0, len(side)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if (isBid && side[mid].Price < price) || (!isBid && side[mid].Price > price) {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// setLevel sets one price level of a side; size <= 0 removes it.
+func setLevel(side []marketdata.PriceLevel, price, size float64, isBid bool) []marketdata.PriceLevel {
+	i := searchLevel(side, price, isBid)
+	found := i < len(side) && side[i].Price == price
+	switch {
+	case size <= 0 && found:
+		return append(side[:i], side[i+1:]...)
+	case size <= 0:
+		return side
+	case found:
+		side[i].Size = size
+		return side
+	}
+	side = append(side, marketdata.PriceLevel{})
+	copy(side[i+1:], side[i:])
+	side[i] = marketdata.PriceLevel{Price: price, Size: size}
+	return side
+}
+
+// parseLevel parses a price level; ok is false for a price or size that is not a usable number.
+func parseLevel(price, size string) (marketdata.PriceLevel, bool) {
+	p, err1 := strconv.ParseFloat(price, 64)
+	s, err2 := strconv.ParseFloat(size, 64)
+	ok := err1 == nil && err2 == nil && p > 0 && !math.IsInf(p, 0) && !math.IsNaN(s) && !math.IsInf(s, 0)
+	return marketdata.PriceLevel{Price: p, Size: s}, ok
+}
+
+// snapshotSide builds one side from a snapshot: sorted best-last, the last entry winning for a repeated price.
+func snapshotSide(raw [][2]string, isBid bool) []marketdata.PriceLevel {
+	side := make([]marketdata.PriceLevel, 0, len(raw)+64)
+	for _, r := range raw {
+		if lvl, ok := parseLevel(r[0], r[1]); ok && lvl.Size > 0 {
+			side = append(side, lvl)
+		}
+	}
+	sort.SliceStable(side, func(i, j int) bool { return (side[i].Price < side[j].Price) == isBid && side[i].Price != side[j].Price })
+	out := side[:0]
+	for _, lvl := range side {
+		if n := len(out); n > 0 && out[n-1].Price == lvl.Price {
+			out[n-1] = lvl
+			continue
+		}
+		out = append(out, lvl)
+	}
+	return out
+}
+
+// topLevels copies the best levels of a side into dst, best first.
+func topLevels(dst *[marketdata.BookDepth]marketdata.PriceLevel, side []marketdata.PriceLevel) []marketdata.PriceLevel {
+	n := 0
+	for i := len(side) - 1; i >= 0 && n < len(dst); i-- {
+		dst[n] = side[i]
+		n++
+	}
+	return dst[:n]
 }
 
 // NewCoinbaseStreamIngestor instantiates the Coinbase WebSocket ingestor.
@@ -764,8 +837,7 @@ func (c *CoinbaseStreamIngestor) invalidateBooks() {
 	}
 	for _, l2 := range c.l2Books {
 		l2.ready = false
-		clear(l2.bids)
-		clear(l2.asks)
+		l2.bids, l2.asks = l2.bids[:0], l2.asks[:0]
 	}
 	c.booksMu.Unlock()
 }
@@ -954,28 +1026,10 @@ func (c *CoinbaseStreamIngestor) handleL2Snapshot(payload []byte, nowNs int64) {
 		return
 	}
 
+	l2 := &cbL2Book{bids: snapshotSide(msg.Bids, true), asks: snapshotSide(msg.Asks, false), ready: true}
 	c.booksMu.Lock()
 	if c.l2Books == nil {
 		c.l2Books = make(map[string]*cbL2Book)
-	}
-	l2 := &cbL2Book{
-		bids:  make(map[float64]float64, len(msg.Bids)),
-		asks:  make(map[float64]float64, len(msg.Asks)),
-		ready: true,
-	}
-	for _, lvl := range msg.Bids {
-		p, err1 := strconv.ParseFloat(lvl[0], 64)
-		s, err2 := strconv.ParseFloat(lvl[1], 64)
-		if err1 == nil && err2 == nil && p > 0 && s > 0 && !math.IsNaN(p) && !math.IsNaN(s) {
-			l2.bids[p] = s
-		}
-	}
-	for _, lvl := range msg.Asks {
-		p, err1 := strconv.ParseFloat(lvl[0], 64)
-		s, err2 := strconv.ParseFloat(lvl[1], 64)
-		if err1 == nil && err2 == nil && p > 0 && s > 0 && !math.IsNaN(p) && !math.IsNaN(s) {
-			l2.asks[p] = s
-		}
 	}
 	c.l2Books[engSym] = l2
 	mid, hasMid := c.projectL2BookLocked(engSym, l2, nowNs)
@@ -1019,19 +1073,14 @@ func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) {
 		return
 	}
 	for _, ch := range msg.Changes {
-		p, err1 := strconv.ParseFloat(ch[1], 64)
-		s, err2 := strconv.ParseFloat(ch[2], 64)
-		if err1 != nil || err2 != nil || p <= 0 || math.IsNaN(p) || math.IsNaN(s) {
+		lvl, ok := parseLevel(ch[1], ch[2])
+		if !ok {
 			continue
 		}
-		sideMap := l2.asks
 		if strings.EqualFold(ch[0], "buy") {
-			sideMap = l2.bids
-		}
-		if s <= 0 {
-			delete(sideMap, p)
+			l2.bids = setLevel(l2.bids, lvl.Price, lvl.Size, true)
 		} else {
-			sideMap[p] = s
+			l2.asks = setLevel(l2.asks, lvl.Price, lvl.Size, false)
 		}
 	}
 	mid, hasMid := c.projectL2BookLocked(engSym, l2, nowNs)
@@ -1062,24 +1111,8 @@ func (c *CoinbaseStreamIngestor) projectL2BookLocked(engSym string, l2 *cbL2Book
 		b = &marketdata.L2OrderBook{Symbol: engSym}
 		c.books[engSym] = b
 	}
-	bids := make([]marketdata.PriceLevel, 0, len(l2.bids))
-	for p, s := range l2.bids {
-		bids = append(bids, marketdata.PriceLevel{Price: p, Size: s})
-	}
-	sort.Slice(bids, func(i, j int) bool { return bids[i].Price > bids[j].Price })
-	if len(bids) > marketdata.BookDepth {
-		bids = bids[:marketdata.BookDepth]
-	}
-
-	asks := make([]marketdata.PriceLevel, 0, len(l2.asks))
-	for p, s := range l2.asks {
-		asks = append(asks, marketdata.PriceLevel{Price: p, Size: s})
-	}
-	sort.Slice(asks, func(i, j int) bool { return asks[i].Price < asks[j].Price })
-	if len(asks) > marketdata.BookDepth {
-		asks = asks[:marketdata.BookDepth]
-	}
-
+	var bidBuf, askBuf [marketdata.BookDepth]marketdata.PriceLevel
+	bids, asks := topLevels(&bidBuf, l2.bids), topLevels(&askBuf, l2.asks)
 	b.SetSnapshot(uint64(nowNs), bids, asks)
 	return b.MidPrice()
 }
