@@ -49,3 +49,27 @@ K beats RV20 (HAR will too) but not HAR: FAIL. HARK about equal to HAR, gain und
 A pass only earns a separate pre-registered test of Q51 sizing with the new forecast, and reports the size of
 the gain. Fail: no other Kronos size, horizon, context, temperature, sample count or fine-tune, and no other
 foundation model for volatility. Result from `run_round63.py` to `results/round63.json`, appended here.
+
+## Result (2026-11-29, `results/round63.json`; raw forecasts in `results/round63_kronos.csv`): **both FAIL**
+
+473 test days, 2025-07-01 .. 2026-11-28, 3,571 s. The first start was cut off by a session restart with an empty log
+and no files; the same committed code was then started again, so this is the only result seen. 838 days per coin
+were forecast; days with incomplete 5-minute data or input gaps were skipped as registered.
+
+| Mean QLIKE (lower is better) | Pooled | BTC | ETH | Last 6 months |
+|---|---|---|---|---|
+| RV20 (Q51's measure) | 0.3222 | 0.3311 | 0.3133 | 0.3597 |
+| HAR | **0.2440** | 0.2470 | 0.2410 | 0.2685 |
+| K (Kronos) | 0.3338 | 0.3596 | 0.3080 | 0.3639 |
+| HARK (HAR + Kronos) | 0.2454 | 0.2471 | 0.2437 | 0.2714 |
+
+- **K:** 3.6% worse than RV20 (DM t +0.9, not significant) and 37% worse than HAR (t +5.6). It beat RV20 on ETH only.
+  All six checks fail.
+- **HARK:** 24% better than RV20 (t -4.0), but 0.6% worse than HAR alone (t +1.2): Kronos adds nothing to HAR.
+  All three HAR checks fail.
+- Spearman with RV, BTC / ETH: RV20 0.48 / 0.43, HAR 0.64 / 0.62, K 0.37 / 0.46, HARK 0.64 / 0.62. Kronos's raw level is
+  12% (BTC) and 4% (ETH) low.
+
+Predictions: both FAIL (right); K beats RV20 (wrong). Closed as registered: no other Kronos size or setting, no
+fine-tune, no other foundation model for volatility. Unjudged observation: HAR's QLIKE is 24% below RV20's. Whether
+that helps Q51's coin weights is a separate question that needs its own pre-registration.
