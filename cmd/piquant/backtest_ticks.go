@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -173,11 +174,16 @@ func runBacktestTicks(ctx context.Context, args []string) error {
 
 		winner := leaderboard[0]
 		res = winner.Result
-		if err := backtest.SaveOptimalParams(*optimalOut, winner); err != nil {
+		err = backtest.SaveOptimalParams(*optimalOut, winner)
+		switch {
+		case errors.Is(err, backtest.ErrNoQualifyingParams):
+			fmt.Printf("[PiQuant] Nothing saved: %v\n", err)
+		case err != nil:
 			return fmt.Errorf("saving optimal params to %s: %w", *optimalOut, err)
+		default:
+			fmt.Printf("[PiQuant] Saved winning configuration (#1 Score=%.3f, Sharpe=%.2f, MaxDD=%.2f%%) -> %s\n",
+				winner.CompositeScore, winner.Result.SharpeRatio, winner.Result.MaxDrawdownPct, *optimalOut)
 		}
-		fmt.Printf("[PiQuant] Saved winning configuration (#1 Score=%.3f, Sharpe=%.2f, MaxDD=%.2f%%) -> %s\n",
-			winner.CompositeScore, winner.Result.SharpeRatio, winner.Result.MaxDrawdownPct, *optimalOut)
 	} else {
 		var monthlyMetrics []backtest.MonthlyTickMetric
 		mode := strings.ToLower(strings.TrimSpace(*resetMode))

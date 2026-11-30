@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -477,17 +478,19 @@ func (s *TickSimulator) closeDay() {
 
 // recordClose counts a fill or exit that reduced the position by closeQty. grossPnL and fee cover only that
 // part; its share of the entry fees is taken off here.
-func (s *TickSimulator) recordClose(closeQty, grossPnL, fee float64) {
+func (s *TickSimulator) recordClose(closeQty, grossPnL, fee float64) float64 {
 	held := math.Abs(s.inventoryBase)
 	if closeQty <= 0 || held <= 0 {
-		return
+		return 0
 	}
 	entryFees := s.openFeesUSD * math.Min(1.0, closeQty/held)
 	s.openFeesUSD -= entryFees
 	s.closingFillsCount++
-	if grossPnL-fee-entryFees > 0 {
+	net := grossPnL - fee - entryFees
+	if net > 0 {
 		s.winningFillsCount++
 	}
+	return net
 }
 
 // pullQuotes sends cancels for both resting quotes.
@@ -545,6 +548,7 @@ func (s *TickSimulator) executeFillCore(fillPrice, fillQty float64, isBid, isSta
 			return
 		}
 	}
+	realizedUSD := 0.0 // net of both legs; the breaker counts losing closes
 	tradeNotional := fillQty * fillPrice
 	makerRebateUSD := tradeNotional * (-s.cfg.MakerFeeBps / 10000.0)
 
@@ -557,7 +561,7 @@ func (s *TickSimulator) executeFillCore(fillPrice, fillQty float64, isBid, isSta
 		if s.inventoryBase < 0 {
 			// Covering short
 			coveredQty := math.Min(fillQty, -s.inventoryBase)
-			s.recordClose(coveredQty, (s.avgEntryPrice-fillPrice)*coveredQty, -makerRebateUSD*coveredQty/fillQty)
+			realizedUSD = s.recordClose(coveredQty, (s.avgEntryPrice-fillPrice)*coveredQty, -makerRebateUSD*coveredQty/fillQty)
 			s.openFeesUSD -= makerRebateUSD * (fillQty - coveredQty) / fillQty
 		} else {
 			s.openFeesUSD -= makerRebateUSD
@@ -603,7 +607,7 @@ func (s *TickSimulator) executeFillCore(fillPrice, fillQty float64, isBid, isSta
 		if s.inventoryBase > 0 {
 			// Closing long: realize profit!
 			closedQty := math.Min(fillQty, s.inventoryBase)
-			s.recordClose(closedQty, (fillPrice-s.avgEntryPrice)*closedQty, -makerRebateUSD*closedQty/fillQty)
+			realizedUSD = s.recordClose(closedQty, (fillPrice-s.avgEntryPrice)*closedQty, -makerRebateUSD*closedQty/fillQty)
 			s.openFeesUSD -= makerRebateUSD * (fillQty - closedQty) / fillQty
 		} else {
 			s.openFeesUSD -= makerRebateUSD
@@ -656,7 +660,7 @@ func (s *TickSimulator) executeFillCore(fillPrice, fillQty float64, isBid, isSta
 		midAtFill = fillPrice
 	}
 	s.tca.RecordFill(fillID, s.cfg.Symbol, sideSign, fillPrice, midAtFill, tNs)
-	s.circuitBreaker.OnFill(0, s.inventoryBase)
+	s.circuitBreaker.OnFill(realizedUSD, s.inventoryBase)
 }
 
 // evaluateFill matches incoming aggressive volume against resting limit orders and in-flight stale cancels.
@@ -1736,8 +1740,16 @@ func RunParallelGridSearch(partitions []MonthlyTickPartition, candidates []TickS
 	return results
 }
 
+// ErrNoQualifyingParams is returned when the best configuration fails the drawdown cap or has no positive
+// out-of-sample Sharpe. Its leverage must never reach an engine, so nothing is written.
+var ErrNoQualifyingParams = errors.New("no configuration passes the drawdown cap with a positive out-of-sample Sharpe")
+
 // SaveOptimalParams writes the winning grid search configuration to JSON for hot-reload by live/paper engines.
+// It refuses a configuration that did not pass, leaving any earlier file untouched.
 func SaveOptimalParams(outPath string, winner GridSearchCandidate) error {
+	if !winner.PassesDrawdownCap {
+		return ErrNoQualifyingParams
+	}
 	if outPath == "" {
 		return nil
 	}
