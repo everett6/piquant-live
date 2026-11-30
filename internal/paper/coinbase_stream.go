@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net"
 	"net/url"
@@ -373,6 +372,7 @@ type CoinbaseStreamIngestor struct {
 	booksMu  sync.RWMutex
 	books    map[string]*marketdata.L2OrderBook // L2 (or L1 fallback) book, keyed by engine symbol
 	l2Books  map[string]*cbL2Book               // full depth maps for Coinbase level2_batch snapshot/l2update
+	changes  []cbL2Change                       // scratch for handleL2Update (feed goroutine only)
 	noLevel2 atomic.Bool                        // set if server rejects level2_batch so reconnect falls back to ticker-only
 
 	stats StreamStats
@@ -765,67 +765,24 @@ func (c *CoinbaseStreamIngestor) connectAndStream(ctx context.Context) error {
 		readTimeout = 30 * time.Second
 	}
 
-	// Frame read loop - handle fragmented messages (continuation frames)
-	var reassemblyBuf []byte
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-		}
-
+	// Read loop. One buffer is reused for every message, so the feed itself allocates nothing.
+	ws := wsReader{r: br, onPing: func(p []byte) {
+		writeMu.Lock()
+		_ = sendWSPong(conn, p)
+		writeMu.Unlock()
+	}}
+	for ctx.Err() == nil {
 		_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
-		payload, op, fin, err := readWSFrame(br)
+		payload, err := ws.next()
 		if err != nil {
 			c.invalidateBooks()
 			return err
 		}
-
-		if op == 0x8 {
-			c.invalidateBooks()
-			return io.EOF
-		}
-		if op == 0x9 { // Ping from Coinbase
-			writeMu.Lock()
-			_ = sendWSPong(conn, payload)
-			writeMu.Unlock()
-			continue
-		}
-		if op == 0xA { // Pong in reply to our ping
-			continue
-		}
-
-		// Handle fragmented messages per RFC 6455
-		if op == 0x0 { // Continuation frame
-			if reassemblyBuf == nil {
-				continue
-			}
-			reassemblyBuf = append(reassemblyBuf, payload...)
-			if fin {
-				if herr := c.handleStreamPayload(reassemblyBuf); herr != nil {
-					return herr
-				}
-				reassemblyBuf = nil
-			}
-			continue
-		}
-
-		// New message frame (text=0x1, binary=0x2)
-		if op == 0x1 || op == 0x2 {
-			if reassemblyBuf != nil {
-				reassemblyBuf = nil
-			}
-			if fin {
-				if herr := c.handleStreamPayload(payload); herr != nil {
-					return herr
-				}
-			} else {
-				reassemblyBuf = payload
-			}
-			continue
+		if err := c.handleStreamPayload(payload); err != nil {
+			return err
 		}
 	}
-
+	return nil
 }
 
 func (c *CoinbaseStreamIngestor) invalidateBooks() {
@@ -890,6 +847,12 @@ func (c *CoinbaseStreamIngestor) handleStreamPayload(payload []byte) error {
 	now := time.Now()
 	nowNs := now.UnixNano()
 	c.stats.LastEventNs.Store(nowNs)
+
+	// The feed puts "type" first, and book updates are most of the traffic: take them before any whole-payload scan.
+	if bytes.HasPrefix(payload, cbL2UpdatePrefix) {
+		c.handleL2Update(payload, nowNs)
+		return nil
+	}
 
 	// Check for error messages from Coinbase
 	if bytes.Contains(payload, cbErrorTypeKey) {
@@ -1052,11 +1015,15 @@ func (c *CoinbaseStreamIngestor) handleL2Snapshot(payload []byte, nowNs int64) {
 }
 
 func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) {
-	var msg cbL2UpdateMsg
-	if err := json.Unmarshal(payload, &msg); err != nil || msg.ProductID == "" {
+	product, changes, ok := parseL2Update(payload, c.changes[:0])
+	if !ok {
+		product, changes, ok = decodeL2Update(payload, changes[:0])
+	}
+	c.changes = changes // keep the grown buffer
+	if !ok {
 		return
 	}
-	normSym := normalizeUniverseSymbolBytes([]byte(msg.ProductID))
+	normSym := normalizeUniverseSymbolBytes(product)
 	symID, engSym, known := c.resolveEngineSymbol(normSym)
 	if !known {
 		return
@@ -1072,15 +1039,11 @@ func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) {
 		c.booksMu.Unlock()
 		return
 	}
-	for _, ch := range msg.Changes {
-		lvl, ok := parseLevel(ch[1], ch[2])
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(ch[0], "buy") {
-			l2.bids = setLevel(l2.bids, lvl.Price, lvl.Size, true)
+	for _, ch := range changes {
+		if ch.bid {
+			l2.bids = setLevel(l2.bids, ch.lvl.Price, ch.lvl.Size, true)
 		} else {
-			l2.asks = setLevel(l2.asks, lvl.Price, lvl.Size, false)
+			l2.asks = setLevel(l2.asks, ch.lvl.Price, ch.lvl.Size, false)
 		}
 	}
 	mid, hasMid := c.projectL2BookLocked(engSym, l2, nowNs)

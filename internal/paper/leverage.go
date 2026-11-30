@@ -176,21 +176,23 @@ func (c *DynamicLeverageController) Compute(volBps float64, vpin float64, hawkes
 	}
 
 	// Determine descriptive regime
-	regime := "CALM_MAKER"
-	detail := fmt.Sprintf("Optimal spread capture (%.1fx Kelly vol-parity)", effectiveLev)
-
-	if cascFct < 0.5 {
+	var regime, detail string
+	switch {
+	case cascFct < 0.5:
 		regime = "CASCADE_ALERT"
 		detail = fmt.Sprintf("Hawkes cascade spike (branching %.2f): leverage cut to %.1fx", hawkesBranching, effectiveLev)
-	} else if toxFct < 0.6 {
+	case toxFct < 0.6:
 		regime = "TOXIC_DEFENSE"
 		detail = fmt.Sprintf("Informed toxic flow (VPIN %.2f): leverage dialed down to %.1fx", vpin, effectiveLev)
-	} else if volFactor < 0.7 {
+	case volFactor < 0.7:
 		regime = "HIGH_VOLATILITY"
 		detail = fmt.Sprintf("Elevated volatility (%.1f bps): leverage scaled to %.1fx", volBps, effectiveLev)
-	} else if ddFct < 0.6 {
+	case ddFct < 0.6:
 		regime = "DRAWDOWN_TAPER"
 		detail = fmt.Sprintf("Capital preservation taper (DD: %.2f%%): leverage reduced to %.1fx", currentDDPct, effectiveLev)
+	default:
+		regime = "CALM_MAKER"
+		detail = fmt.Sprintf("Optimal spread capture (%.1fx Kelly vol-parity)", effectiveLev)
 	}
 
 	return DynamicLeverageState{

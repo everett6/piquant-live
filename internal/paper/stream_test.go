@@ -3,6 +3,7 @@ package paper
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"testing"
 )
 
@@ -44,25 +45,65 @@ func TestReadWSFrameUnmaskedServerFrames(t *testing.T) {
 	// Per RFC 6455, server-to-client data frames are unmasked (MASK bit = 0).
 	msg := []byte(`{"type":"ticker"}`)
 	frame := append([]byte{0x81, byte(len(msg))}, msg...)
-	payload, op, fin, err := readWSFrame(bytes.NewReader(frame))
-	if err != nil {
-		t.Fatalf("readWSFrame failed on unmasked server frame: %v", err)
-	}
-	if op != 0x1 || !fin || string(payload) != string(msg) {
-		t.Fatalf("unexpected frame result: op=%d fin=%v payload=%q", op, fin, string(payload))
+	ws := wsReader{r: bytes.NewReader(frame)}
+	payload, err := ws.next()
+	if err != nil || string(payload) != string(msg) {
+		t.Fatalf("unmasked server frame: %q %v", payload, err)
 	}
 
-	// Fragmented unmasked server message: FIN=0 text followed by FIN=1 continuation.
-	f1 := append([]byte{0x01, 5}, []byte("hello")...)
-	f2 := append([]byte{0x80, 6}, []byte(" world")...)
-	r := bytes.NewReader(append(f1, f2...))
-	p1, op1, fin1, err := readWSFrame(r)
-	if err != nil || op1 != 0x1 || fin1 || string(p1) != "hello" {
-		t.Fatalf("fragment 1 mismatch: op=%d fin=%v p=%q err=%v", op1, fin1, string(p1), err)
+	// A fragmented message with a ping and a pong in the middle, an orphan continuation before it, and a masked frame.
+	var in []byte
+	in = append(in, 0x80, 3, 'x', 'y', 'z')                 // orphan continuation: ignored
+	in = append(in, append([]byte{0x01, 5}, "hello"...)...) // fragment 1
+	in = append(in, 0x89, 2, 'p', 'g')                      // ping
+	in = append(in, 0x8A, 0)                                // pong
+	in = append(in, append([]byte{0x80, 6}, " world"...)...)
+	in = append(in, 0x81, 0x82, 1, 2, 3, 4, 'o'^1, 'k'^2) // masked
+	in = append(in, 0x01, 1, 'q', 0x81, 1, 'r')           // unfinished message dropped by a new one
+	in = append(in, 0x88, 0)
+	var pings []string
+	ws = wsReader{r: bytes.NewReader(in), onPing: func(p []byte) { pings = append(pings, string(p)) }}
+	for _, want := range []string{"hello world", "ok", "r"} {
+		if got, err := ws.next(); err != nil || string(got) != want {
+			t.Fatalf("want %q got %q %v", want, got, err)
+		}
 	}
-	p2, op2, fin2, err := readWSFrame(r)
-	if err != nil || op2 != 0x0 || !fin2 || string(p2) != " world" {
-		t.Fatalf("fragment 2 mismatch: op=%d fin=%v p=%q err=%v", op2, fin2, string(p2), err)
+	if _, err := ws.next(); err != io.EOF {
+		t.Fatalf("close frame: %v", err)
+	}
+	if len(pings) != 1 || pings[0] != "pg" {
+		t.Fatalf("pings %q", pings)
+	}
+
+	for name, bad := range map[string][]byte{
+		"rsv": {0xC1, 0}, "opcode": {0x83, 0}, "fragmented ping": {0x09, 0}, "long ping": {0x89, 126, 0, 200},
+		"huge": {0x81, 127, 0xFF, 0, 0, 0, 0, 0, 0, 0}, "short": {0x81, 9, 'a'},
+	} {
+		ws = wsReader{r: bytes.NewReader(bad)}
+		if _, err := ws.next(); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestWSReaderCapsFragmentedMessagesAndReusesItsBuffer(t *testing.T) {
+	frag := append([]byte{0x00, 127, 0, 0, 0, 0, 0, 0x60, 0, 0}, make([]byte, 6<<20)...)
+	first := append([]byte{0x01}, frag[1:]...)
+	ws := wsReader{r: io.MultiReader(bytes.NewReader(first), bytes.NewReader(frag), bytes.NewReader(frag))}
+	if _, err := ws.next(); err == nil {
+		t.Fatal("an endless fragmented message must be refused")
+	}
+
+	frame := append([]byte{0x81, 126, 0x03, 0xE8}, make([]byte, 1000)...)
+	src := bytes.NewReader(frame)
+	ws = wsReader{r: src}
+	if n := testing.AllocsPerRun(100, func() {
+		src.Reset(frame)
+		if _, err := ws.next(); err != nil {
+			t.Fatal(err)
+		}
+	}); n != 0 {
+		t.Fatalf("%v allocs per frame", n)
 	}
 }
 

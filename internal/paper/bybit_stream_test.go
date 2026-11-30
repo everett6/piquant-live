@@ -9,7 +9,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -270,7 +272,7 @@ func TestBybitStreamFragmentedFrame(t *testing.T) {
 			return
 		}
 		// Consume client subscribe frame
-		if _, _, _, err := readWSFrame(br); err != nil {
+		if _, err := (&wsReader{r: br}).next(); err != nil {
 			srvErr <- err
 			return
 		}
@@ -307,5 +309,58 @@ func TestBybitStreamFragmentedFrame(t *testing.T) {
 	}
 	if ev.Kind != 2 || ev.Price != 65000.25 {
 		t.Fatalf("unexpected event: %+v", ev)
+	}
+}
+
+// Deltas must move the book, keep levels beyond the reported depth, and drop the book on a gap.
+func TestBybitDeltasApplyAndGapsDropTheBook(t *testing.T) {
+	ring := engine.NewSPSCRing(64)
+	b := NewBybitStreamIngestor(DefaultBybitStreamConfig(), ring)
+	msg := func(typ string, u int, bids, asks string) {
+		b.HandleStreamPayload([]byte(fmt.Sprintf(`{"topic":"orderbook.50.BTCUSDT","type":"%s","data":{"s":"BTCUSDT","b":[%s],"a":[%s],"u":%d}}`, typ, bids, asks, u)))
+	}
+	var bids []string
+	for i := 0; i < 50; i++ {
+		bids = append(bids, fmt.Sprintf(`["%d","1"]`, 1000-i))
+	}
+	msg("delta", 9, `["1000","5"]`, ``) // before any snapshot: ignored
+	msg("snapshot", 10, strings.Join(bids, ","), `["1001","1"]`)
+	var dels []string
+	for i := 0; i < 25; i++ {
+		dels = append(dels, fmt.Sprintf(`["%d","0"]`, 1000-i))
+	}
+	msg("delta", 11, strings.Join(dels, ","), ``)
+	book, _ := b.GetL2Book("BTCUSDT")
+	if book.Bids[0].Price != 975 || book.NumBids != marketdata.BookDepth {
+		t.Fatalf("best bid %v, %d levels", book.Bids[0], book.NumBids)
+	}
+	ring.Pop()
+	if ev, ok := ring.Pop(); !ok || ev.Price != (975+1001)/2.0 {
+		t.Fatalf("event %+v %v", ev, ok)
+	}
+	msg("delta", 11, `["999","9"]`, ``) // repeat: ignored
+	msg("delta", 13, `["998","9"]`, ``) // 12 was lost
+	if book, _ = b.GetL2Book("BTCUSDT"); book.NumBids != 0 || b.stats.GapsDetected.Load() != 1 {
+		t.Fatalf("%d bids after a gap, %d gaps", book.NumBids, b.stats.GapsDetected.Load())
+	}
+	if _, ok := ring.Pop(); ok {
+		t.Fatal("no event may be sent from a broken book")
+	}
+	msg("snapshot", 1, `["5","1"]`, `["6","1"]`)
+	if book, _ = b.GetL2Book("BTCUSDT"); book.Bids[0].Price != 5 {
+		t.Fatal("a snapshot must restore the book, whatever its id")
+	}
+}
+
+func TestBybitStopDuringBackoffIsPrompt(t *testing.T) {
+	cfg := DefaultBybitStreamConfig()
+	cfg.Endpoint, cfg.ReconnectBase, cfg.ReconnectMax = "ws://127.0.0.1:1", 10*time.Second, 10*time.Second
+	b := NewBybitStreamIngestor(cfg, engine.NewSPSCRing(64))
+	b.Start(context.Background())
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	b.Stop()
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Stop took %v", d)
 	}
 }

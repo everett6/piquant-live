@@ -67,7 +67,9 @@ type BybitStreamIngestor struct {
 	ring      *engine.SPSCRing
 	booksMu   sync.RWMutex
 	books     map[string]*marketdata.L2OrderBook
+	full      map[string]*cbL2Book // every subscribed level; books holds the top of it
 	symbolIDs map[string]uint16
+	levels    []marketdata.PriceLevel // scratch for handleOrderbookPayload (feed goroutine only)
 
 	connected atomic.Bool
 	stats     StreamStats
@@ -106,6 +108,7 @@ func NewBybitStreamIngestor(cfg BybitStreamConfig, ring *engine.SPSCRing) *Bybit
 		cfg:       cfg,
 		ring:      ring,
 		books:     books,
+		full:      make(map[string]*cbL2Book, len(books)),
 		symbolIDs: symIDs,
 	}
 }
@@ -189,14 +192,23 @@ func (b *BybitStreamIngestor) runLoop(ctx context.Context) {
 		default:
 		}
 
+		start := time.Now()
 		_ = b.connectAndStream(ctx)
 		b.connected.Store(false)
+		b.invalidateBooks()
 		if ctx.Err() != nil {
 			return
 		}
 
 		b.stats.Reconnects.Add(1)
-		time.Sleep(backoff)
+		if time.Since(start) > 15*time.Second {
+			backoff = b.cfg.ReconnectBase // that connection worked
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
 		backoff *= 2
 		if backoff > b.cfg.ReconnectMax {
 			backoff = b.cfg.ReconnectMax
@@ -225,9 +237,8 @@ func (b *BybitStreamIngestor) connectAndStream(ctx context.Context) error {
 
 	var conn net.Conn
 	if u.Scheme == "wss" {
-		conn, err = tls.DialWithDialer(&d, "tcp", host, &tls.Config{
-			ServerName: strings.Split(u.Host, ":")[0],
-		})
+		td := tls.Dialer{NetDialer: &d, Config: &tls.Config{ServerName: u.Hostname()}}
+		conn, err = td.DialContext(dialCtx, "tcp", host)
 	} else {
 		conn, err = d.DialContext(dialCtx, "tcp", host)
 	}
@@ -235,6 +246,9 @@ func (b *BybitStreamIngestor) connectAndStream(ctx context.Context) error {
 		return fmt.Errorf("Bybit dial failed to %s: %w", host, err)
 	}
 	defer conn.Close()
+	// Closing the connection is what unblocks a pending read when Stop is called.
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 
 	// WebSocket RFC 6455 handshake
 	wsKey := make([]byte, 16)
@@ -292,6 +306,7 @@ func (b *BybitStreamIngestor) connectAndStream(ctx context.Context) error {
 		return fmt.Errorf("Bybit subscription failed: %w", err)
 	}
 
+	_ = conn.SetDeadline(time.Time{})
 	b.connected.Store(true)
 
 	var writeMu sync.Mutex
@@ -318,55 +333,21 @@ func (b *BybitStreamIngestor) connectAndStream(ctx context.Context) error {
 		}
 	}()
 
-	// Frame read loop
-	var reassemblyBuf []byte
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-		}
-
-		payload, op, fin, err := readWSFrame(br)
+	// Read loop. One buffer is reused for every message, so the feed itself allocates nothing.
+	ws := wsReader{r: br, onPing: func(p []byte) {
+		writeMu.Lock()
+		_ = sendWSPong(conn, p)
+		writeMu.Unlock()
+	}}
+	for ctx.Err() == nil {
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		payload, err := ws.next()
 		if err != nil {
 			return err
 		}
-
-		if op == 0x8 { // Close frame
-			return io.EOF
-		}
-		if op == 0x9 { // Ping frame -> send Pong
-			writeMu.Lock()
-			_ = sendWSPong(conn, payload)
-			writeMu.Unlock()
-			continue
-		}
-		if op == 0xA { // Pong frame
-			continue
-		}
-		if op == 0x0 { // Continuation frame
-			if reassemblyBuf == nil {
-				continue
-			}
-			reassemblyBuf = append(reassemblyBuf, payload...)
-			if fin {
-				b.HandleStreamPayload(reassemblyBuf)
-				reassemblyBuf = nil
-			}
-			continue
-		}
-		if op == 0x1 || op == 0x2 { // Text or binary
-			if reassemblyBuf != nil {
-				reassemblyBuf = nil
-			}
-			if fin {
-				b.HandleStreamPayload(payload)
-			} else {
-				reassemblyBuf = payload
-			}
-			continue
-		}
+		b.HandleStreamPayload(payload)
 	}
+	return nil
 }
 
 // HandleStreamPayload processes raw Bybit V5 JSON bytes and routes to SPSCRing.
@@ -388,12 +369,11 @@ func (b *BybitStreamIngestor) HandleStreamPayload(payload []byte) {
 }
 
 func (b *BybitStreamIngestor) handleOrderbookPayload(payload []byte, nowNs int64) {
-	var delta marketdata.OrderBookDelta
-	var isSnapshot bool
-	if !FastParseBybitOrderbook(payload, &delta, &isSnapshot) {
+	isSnapshot := bytes.Contains(payload, []byte(`"type":"snapshot"`))
+	updateID, ok := bybitUpdateID(payload)
+	if !ok {
 		return
 	}
-
 	symbol := FastExtractBybitSymbol(payload)
 
 	b.booksMu.Lock()
@@ -404,36 +384,53 @@ func (b *BybitStreamIngestor) handleOrderbookPayload(payload []byte, nowNs int64
 		b.symbolIDs[symbol] = uint16(len(b.symbolIDs))
 	}
 	symID := b.symbolIDs[symbol]
-
-	if isSnapshot {
-		book.SetSnapshot(delta.FinalUpdateID(), delta.Bids, delta.Asks)
-	} else {
-		// Delta update
-		book.ApplyDelta(delta)
+	full := b.full[symbol]
+	if full == nil {
+		full = &cbL2Book{}
+		b.full[symbol] = full
 	}
+
+	// Bybit numbers a topic's messages consecutively and sends a fresh snapshot after a service restart.
+	switch {
+	case isSnapshot:
+		full.bids, full.asks, full.ready = full.bids[:0], full.asks[:0], true
+	case !full.ready || updateID <= book.LastUpdateID:
+		b.booksMu.Unlock()
+		return
+	case updateID != book.LastUpdateID+1:
+		full.ready = false // a missed delta: show no book until the next snapshot
+		b.stats.GapsDetected.Add(1)
+		*book = *marketdata.NewL2OrderBook(symbol)
+		b.booksMu.Unlock()
+		return
+	}
+	bids := parseBybitSide(payload, []byte(`"b":[`), b.levels[:0])
+	for _, l := range bids {
+		full.bids = setLevel(full.bids, l.Price, l.Size, true)
+	}
+	topBid := firstSize(bids)
+	asks := parseBybitSide(payload, []byte(`"a":[`), bids[:0])
+	for _, l := range asks {
+		full.asks = setLevel(full.asks, l.Price, l.Size, false)
+	}
+	size := topBid + firstSize(asks)
+	b.levels = asks
+
+	var top [2][marketdata.BookDepth]marketdata.PriceLevel
+	book.SetSnapshot(updateID, topLevels(&top[0], full.bids), topLevels(&top[1], full.asks))
 	mid, hasMid := book.MidPrice()
 	b.booksMu.Unlock()
 
-	if !hasMid && len(delta.Bids) > 0 && len(delta.Asks) > 0 {
-		mid = (delta.Bids[0].Price + delta.Asks[0].Price) * 0.5
+	if !hasMid {
+		return // a one-sided book has no price to report
 	}
-
-	var size float64
-	if len(delta.Bids) > 0 {
-		size += delta.Bids[0].Size
-	}
-	if len(delta.Asks) > 0 {
-		size += delta.Asks[0].Size
-	}
-
 	kind := uint8(1) // Depth
 	if isSnapshot {
 		kind = 2 // Snapshot
 	}
-
-	b.ring.Push(engine.MarketEvent{
+	b.push(engine.MarketEvent{
 		Timestamp: nowNs,
-		Sequence:  delta.FinalUpdateID(),
+		Sequence:  updateID,
 		Price:     mid,
 		Size:      size,
 		Side:      0,
@@ -445,6 +442,60 @@ func (b *BybitStreamIngestor) handleOrderbookPayload(payload []byte, nowNs int64
 	b.stats.DepthUpdates.Add(1)
 	b.stats.TotalEvents.Add(1)
 	b.stats.LastRealEventNs.Store(nowNs)
+}
+
+func (b *BybitStreamIngestor) push(ev engine.MarketEvent) {
+	if !b.ring.Push(ev) {
+		b.stats.RingDrops.Add(1)
+	}
+}
+
+// invalidateBooks drops every book, so nothing reads stale prices until the next snapshot.
+func (b *BybitStreamIngestor) invalidateBooks() {
+	b.booksMu.Lock()
+	for sym, book := range b.books {
+		*book = *marketdata.NewL2OrderBook(sym)
+	}
+	for _, l2 := range b.full {
+		l2.ready = false
+	}
+	b.booksMu.Unlock()
+}
+
+func firstSize(levels []marketdata.PriceLevel) float64 {
+	if len(levels) == 0 {
+		return 0
+	}
+	return levels[0].Size
+}
+
+// bybitUpdateID extracts the "u" update id.
+func bybitUpdateID(payload []byte) (uint64, bool) {
+	key := []byte(`"u":`)
+	idx := bytes.Index(payload, key)
+	if idx < 0 {
+		return 0, false
+	}
+	rest := bytes.TrimLeft(payload[idx+len(key):], " \t\r\n")
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	return marketdata.ParseFastUint(rest[:end])
+}
+
+// parseBybitSide appends every usable level of one side to dst.
+func parseBybitSide(payload, key []byte, dst []marketdata.PriceLevel) []marketdata.PriceLevel {
+	if idx := bytes.Index(payload, key); idx >= 0 {
+		eachLevel(payload[idx+len(key):], func(l marketdata.PriceLevel) bool {
+			dst = append(dst, l)
+			return true
+		})
+	}
+	return dst
 }
 
 func (b *BybitStreamIngestor) handleTradePayload(payload []byte, nowNs int64) {
@@ -470,7 +521,7 @@ func (b *BybitStreamIngestor) handleTradePayload(payload []byte, nowNs int64) {
 			ts = tradeTimeMs * 1_000_000
 		}
 
-		b.ring.Push(engine.MarketEvent{
+		b.push(engine.MarketEvent{
 			Timestamp: ts,
 			Sequence:  uint64(tradeTimeMs),
 			Price:     price,
@@ -562,22 +613,8 @@ func FastParseBybitOrderbook(payload []byte, out *marketdata.OrderBookDelta, isS
 		*isSnapshot = false
 	}
 
-	// Find update id "u":
-	uKey := []byte(`"u":`)
-	if idx := bytes.Index(payload, uKey); idx >= 0 {
-		rest := payload[idx+len(uKey):]
-		for len(rest) > 0 && rest[0] <= ' ' {
-			rest = rest[1:]
-		}
-		end := 0
-		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-			end++
-		}
-		if end > 0 {
-			if uVal, ok := marketdata.ParseFastUint(rest[:end]); ok {
-				out.SetUpdateIDs(0, uVal, 0)
-			}
-		}
+	if u, ok := bybitUpdateID(payload); ok {
+		out.SetUpdateIDs(0, u, 0)
 	}
 
 	// Parse Bids "b":[
@@ -601,11 +638,20 @@ func FastParseBybitOrderbook(payload []byte, out *marketdata.OrderBookDelta, isS
 
 // parseLevels parses ["<price>","<size>"] levels into storage without heap allocations.
 func parseLevels(data []byte, storage *[marketdata.BookDepth]marketdata.PriceLevel, count *int) {
+	*count = 0
+	eachLevel(data, func(l marketdata.PriceLevel) bool {
+		storage[*count] = l
+		*count++
+		return *count < marketdata.BookDepth
+	})
+}
+
+// eachLevel calls fn for every ["<price>","<size>"] level up to the closing bracket, until fn returns false.
+func eachLevel(data []byte, fn func(marketdata.PriceLevel) bool) {
 	n := len(data)
 	i := 0
-	*count = 0
 
-	for i < n && *count < marketdata.BookDepth {
+	for i < n {
 		for i < n && (data[i] <= ' ' || data[i] == ',') {
 			i++
 		}
@@ -654,9 +700,8 @@ func parseLevels(data []byte, storage *[marketdata.BookDepth]marketdata.PriceLev
 
 		price, pOK := marketdata.ParseFastFloat(pBytes)
 		size, sOK := marketdata.ParseFastFloat(sBytes)
-		if pOK && sOK && price > 0 {
-			storage[*count] = marketdata.PriceLevel{Price: price, Size: size}
-			*count++
+		if pOK && sOK && price > 0 && !fn(marketdata.PriceLevel{Price: price, Size: size}) {
+			return
 		}
 	}
 }
@@ -763,21 +808,28 @@ func FastParseBybitTrades(payload []byte, onTrade func(price, qty float64, side 
 }
 
 // DualVenueIngestor coordinates both Binance and Bybit stream ingestors,
-// pushing synchronized market events into an engine.SPSCRing.
+// each pushing market events into its own engine.SPSCRing: that ring allows one producer, so the venues cannot share.
 type DualVenueIngestor struct {
 	binance *MarketStreamIngestor
 	bybit   *BybitStreamIngestor
 	ring    *engine.SPSCRing
+	bybitRg *engine.SPSCRing
 }
 
-// NewDualVenueIngestor instantiates the coordinated dual-venue market ingestor.
+// NewDualVenueIngestor instantiates the coordinated dual-venue market ingestor. Binance events go to ring and Bybit
+// events to BybitRing.
 func NewDualVenueIngestor(binanceCfg StreamConfig, bybitCfg BybitStreamConfig, ring *engine.SPSCRing) *DualVenueIngestor {
+	bybitRg := engine.NewSPSCRing(ring.Cap())
 	return &DualVenueIngestor{
 		binance: NewMarketStreamIngestor(binanceCfg, ring),
-		bybit:   NewBybitStreamIngestor(bybitCfg, ring),
+		bybit:   NewBybitStreamIngestor(bybitCfg, bybitRg),
 		ring:    ring,
+		bybitRg: bybitRg,
 	}
 }
+
+// BybitRing is the ring holding the Bybit events.
+func (d *DualVenueIngestor) BybitRing() *engine.SPSCRing { return d.bybitRg }
 
 // Start starts both Binance and Bybit streaming ingestors.
 func (d *DualVenueIngestor) Start(ctx context.Context) {

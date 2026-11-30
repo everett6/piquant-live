@@ -132,3 +132,74 @@ func TestCoinbaseL2IgnoresBadLevelsAndDropsBookOnInvalidate(t *testing.T) {
 		t.Fatalf("stale levels survived: %+v", b)
 	}
 }
+
+// The fast parser may only ever say what encoding/json says, or decline.
+func checkL2Parse(t *testing.T, p []byte) bool {
+	t.Helper()
+	prod, ch, ok := parseL2Update(p, nil)
+	if !ok {
+		return false
+	}
+	wantProd, want, wantOK := decodeL2Update(p, nil)
+	if !wantOK || string(prod) != string(wantProd) || fmt.Sprint(ch) != fmt.Sprint(want) {
+		t.Fatalf("%q\nfast %s %v\njson %s %v %v", p, prod, ch, wantProd, want, wantOK)
+	}
+	return true
+}
+
+func TestCoinbaseL2FastParseMatchesJSON(t *testing.T) {
+	real := `{"type":"l2update","product_id":"SOL-USD","changes":[["buy","72.390","721.57248383"],["sell","63.370","0.00000000"]],"time":"2026-11-30T23:34:22.482584Z"}`
+	for _, s := range []string{real, `{"type":"l2update","product_id":"BTC-USD","changes":[]}`,
+		`{"type":"l2update","product_id":"BTC-USD","changes":[["buy","0","1"],["buy","1","0"]]}`} {
+		if !checkL2Parse(t, []byte(s)) {
+			t.Fatalf("fast path must take %s", s)
+		}
+	}
+	rng := rand.New(rand.NewSource(3))
+	taken := 0
+	for i := 0; i < 200000; i++ { // mutate a real message
+		b := []byte(real)
+		for k := 1 + rng.Intn(3); k > 0 && len(b) > 0; k-- {
+			j := rng.Intn(len(b))
+			switch rng.Intn(4) {
+			case 0:
+				b[j] = `0123456789.,"[]{}:-eE buysl\`[rng.Intn(28)]
+			case 1:
+				b = append(b[:j], b[j+1:]...)
+			case 2:
+				b = append(b[:j], append([]byte{b[j]}, b[j:]...)...)
+			case 3:
+				b = b[:j+1]
+			}
+		}
+		if checkL2Parse(t, b) {
+			taken++
+		}
+	}
+	if taken < 1000 {
+		t.Fatalf("only %d mutants reached the fast path", taken)
+	}
+	if _, _, ok := parseL2Update([]byte(strings.Replace(real, `","`, `", "`, 1)), nil); ok {
+		t.Fatal("another layout must go to encoding/json")
+	}
+}
+
+func TestCoinbaseL2UpdateDoesNotAllocate(t *testing.T) {
+	c := l2Ingestor()
+	c.HandleStreamPayload(l2SnapshotPayload(50))
+	up := []byte(`{"type":"l2update","product_id":"BTC-USD","changes":[["buy","60000.00","2.5"],["sell","60001.00","3"]],"time":"2026-11-30T23:34:22.482584Z"}`)
+	c.HandleStreamPayload(up)
+	if n := testing.AllocsPerRun(200, func() { c.HandleStreamPayload(up); c.ring.Pop() }); n > 0 {
+		t.Fatalf("%v allocs", n)
+	}
+}
+
+// A layout the fast parser declines must still update the book.
+func TestCoinbaseL2UpdateFallsBackToJSON(t *testing.T) {
+	c := l2Ingestor()
+	c.HandleStreamPayload(l2SnapshotPayload(3))
+	c.HandleStreamPayload([]byte(`{"product_id":"BTC-USD", "changes":[["buy","60000.50","7"]], "type":"l2update"}`))
+	if b, _ := c.GetL2Book("BTCUSDT"); b.Bids[0].Price != 60000.5 || b.Bids[0].Size != 7 {
+		t.Fatalf("%+v", b.Bids[0])
+	}
+}

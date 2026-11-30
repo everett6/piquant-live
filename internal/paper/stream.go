@@ -7,9 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -448,67 +446,21 @@ func (m *MarketStreamIngestor) dialAndStreamEndpoint(ctx context.Context, endpoi
 		}
 	}()
 
-	// Stream frames - handle fragmented messages (continuation frames)
-	var reassemblyBuf []byte
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-		}
-
+	// Read loop. One buffer is reused for every message, so the feed itself allocates nothing.
+	ws := wsReader{r: br, onPing: func(p []byte) {
+		writeMu.Lock()
+		_ = sendWSPong(conn, p)
+		writeMu.Unlock()
+	}}
+	for ctx.Err() == nil {
 		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-		payload, op, fin, err := readWSFrame(br)
+		payload, err := ws.next()
 		if err != nil {
 			return err
 		}
-
-		if op == 0x8 { // Close frame
-			return io.EOF
-		}
-		if op == 0x9 { // Server Ping frame -> send Pong
-			writeMu.Lock()
-			_ = sendWSPong(conn, payload)
-			writeMu.Unlock()
-			continue
-		}
-		if op == 0xA { // Pong frame in reply to our client ping
-			continue
-		}
-
-		// Handle fragmented messages per RFC 6455
-		// Check if this is a continuation frame
-		if op == 0x0 { // Continuation frame
-			if reassemblyBuf == nil {
-				// Unexpected continuation frame
-				continue
-			}
-			reassemblyBuf = append(reassemblyBuf, payload...)
-			if fin {
-				m.handleStreamPayload(reassemblyBuf)
-				reassemblyBuf = nil
-			}
-			continue
-		}
-
-		// New message frame (text=0x1, binary=0x2)
-		if op == 0x1 || op == 0x2 {
-			if reassemblyBuf != nil {
-				// Previous message was incomplete - discard
-				reassemblyBuf = nil
-			}
-			if fin {
-				// Complete message in one frame
-				m.handleStreamPayload(payload)
-			} else {
-				// Start of fragmented message
-				reassemblyBuf = payload
-			}
-			continue
-		}
-
-		// Ignore other opcodes
+		m.handleStreamPayload(payload)
 	}
+	return nil
 }
 
 // binanceDepth20Payload represents top 20 bids and asks payload from depth20 stream.
@@ -686,87 +638,6 @@ func (m *MarketStreamIngestor) fallbackWatchdog(ctx context.Context) {
 			}
 		}
 	}
-}
-
-// Simple RFC 6455 frame reader with support for masked and unmasked frames.
-// Handles continuation frames (opcode 0x0), validates FIN/RSV bits, and enforces
-// client-to-server masking requirement. Returns (payload, opcode, fin, error).
-func readWSFrame(r io.Reader) ([]byte, byte, bool, error) {
-	var header [2]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
-		return nil, 0, false, err
-	}
-
-	fin := (header[0] & 0x80) != 0
-	rsv1 := (header[0] & 0x40) != 0
-	rsv2 := (header[0] & 0x20) != 0
-	rsv3 := (header[0] & 0x10) != 0
-	opcode := header[0] & 0x0F
-	isMasked := (header[1] & 0x80) != 0
-	payloadLen := int(header[1] & 0x7F)
-
-	// Validate RSV bits (must be 0 unless negotiated extension)
-	if rsv1 || rsv2 || rsv3 {
-		return nil, 0, false, errors.New("received frame with non-zero RSV bits")
-	}
-
-	// Validate opcode
-	if opcode > 0xA || (opcode > 0x2 && opcode < 0x8) {
-		return nil, 0, false, fmt.Errorf("invalid opcode 0x%02X", opcode)
-	}
-
-	// Control frames (close, ping, pong) must not be fragmented and must have payload <= 125
-	isControl := opcode >= 0x8
-	if isControl {
-		if !fin {
-			return nil, 0, false, errors.New("control frame must have FIN bit set")
-		}
-		if payloadLen > 125 {
-			return nil, 0, false, errors.New("control frame payload exceeds 125 bytes")
-		}
-	}
-
-	if payloadLen == 126 {
-		var ext [2]byte
-		if _, err := io.ReadFull(r, ext[:]); err != nil {
-			return nil, 0, false, err
-		}
-		payloadLen = int(binary.BigEndian.Uint16(ext[:]))
-	} else if payloadLen == 127 {
-		var ext [8]byte
-		if _, err := io.ReadFull(r, ext[:]); err != nil {
-			return nil, 0, false, err
-		}
-		rawLen := binary.BigEndian.Uint64(ext[:])
-		if rawLen > 10*1024*1024 {
-			return nil, 0, false, errors.New("frame payload exceeds 10MB limit")
-		}
-		payloadLen = int(rawLen)
-	}
-
-	if payloadLen < 0 || payloadLen > 10*1024*1024 { // Protect against unbounded memory
-		return nil, 0, false, errors.New("invalid frame payload length")
-	}
-
-	var maskKey [4]byte
-	if isMasked {
-		if _, err := io.ReadFull(r, maskKey[:]); err != nil {
-			return nil, 0, false, err
-		}
-	}
-
-	buf := make([]byte, payloadLen)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return nil, 0, false, err
-	}
-
-	if isMasked {
-		for i := 0; i < payloadLen; i++ {
-			buf[i] ^= maskKey[i%4]
-		}
-	}
-
-	return buf, opcode, fin, nil
 }
 
 // sendWSPong replies to a WebSocket ping frame with bounded write timeout.

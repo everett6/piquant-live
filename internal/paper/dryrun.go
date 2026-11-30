@@ -25,7 +25,6 @@ import (
 	"piquant-live/internal/quant/alpha"
 	"piquant-live/internal/quant/guardrails"
 	"piquant-live/internal/quant/orchestrator"
-	"piquant-live/internal/system"
 )
 
 // DryRunConfig configures the 14-day autonomous paper money dry run.
@@ -338,6 +337,7 @@ type SymbolMicrostructure struct {
 
 	// Multi-Horizon Quant Hedge Fund Alpha Tracking
 	MidHistory         []MidPricePoint
+	MidRange           alpha.RangeWindow // high/low of MidHistory
 	Ret1mBps           float64
 	Ret5mBps           float64
 	Ret15mBps          float64
@@ -2337,37 +2337,25 @@ func (e *DryRunEngine) runExecutionLoop(ctx context.Context) {
 		return
 	}
 
-	if system.CPUS() >= 4 {
-		system.LockThread()
-		defer system.UnlockThread()
-		var execCores system.CPUSet
-		execCores.Add(2)
-		execCores.Add(3)
-		if err := system.PinCPUs(execCores); err != nil && e.cfg.Debug {
-			log.Printf("[CPU-PIN] execution loop pinning to cores 2-3 skipped: %v", err)
-		}
-	}
-
-	var eventCount uint64
-
-	for {
+	// Core placement belongs to the service manager (CPUAffinity=): pinning only this thread would put a
+	// cross-thread hand-off between the feed reader and this loop.
+	done, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
 		select {
-		case <-ctx.Done():
-			return
 		case <-e.stopCh:
+			cancel()
+		case <-done.Done():
+		}
+	}()
+
+	for e.ring.Wait(done.Done()) {
+		if done.Err() != nil {
 			return
-		default:
 		}
-
-		ev, ok := e.ring.Pop()
-		if !ok {
-			// Ring is empty; yield processor briefly
-			time.Sleep(50 * time.Microsecond)
-			continue
+		if ev, ok := e.ring.Pop(); ok {
+			e.processMarketEvent(&ev)
 		}
-
-		eventCount++
-		e.processMarketEvent(&ev)
 	}
 }
 
@@ -2810,6 +2798,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		nHist := len(sm.MidHistory)
 		if nHist == 0 || now.Sub(sm.MidHistory[nHist-1].Time) >= 500*time.Millisecond {
 			sm.MidHistory = append(sm.MidHistory, MidPricePoint{Time: now, Mid: midPrice})
+			sm.MidRange.Push(now, midPrice)
 		}
 		cutoff20m := now.Add(-20 * time.Minute)
 		trimIdx := 0
@@ -2824,20 +2813,12 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		t5m := now.Add(-5 * time.Minute)
 		t15m := now.Add(-15 * time.Minute)
 		var p1m, p5m, p15m float64
-		high15m := midPrice
-		low15m := midPrice
+		high15m, low15m := sm.MidRange.Range(cutoff20m, midPrice)
 
 		// MidHistory is strictly time-ordered (appends need now >= last+500ms), so
-		// lookback prices come from a binary search; the high/low range is a
-		// tight scan over the whole retained window (as before).
+		// lookback prices come from a binary search; the high/low range covers the
+		// whole retained window (20 minutes, despite its name).
 		hist := sm.MidHistory
-		for i := range hist {
-			if m := hist[i].Mid; m > high15m {
-				high15m = m
-			} else if m < low15m {
-				low15m = m
-			}
-		}
 		lookback := func(t time.Time) float64 {
 			i := sort.Search(len(hist), func(j int) bool { return hist[j].Time.After(t) })
 			if i == 0 {
