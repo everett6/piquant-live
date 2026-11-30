@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+NoNewPrivileges=true
 Type=oneshot
 User=piquant
 Group=piquant

@@ -6,6 +6,7 @@ Wants=network-online.target time-sync.target
 After=network-online.target time-sync.target
 
 [Service]
+NoNewPrivileges=true
 User=everett
 ExecStart=/usr/local/bin/piquant collect --dir /home/everett/piquant-collect --symbols BTCUSDT,ETHUSDT --no-backfill --gdelt-days 0 --min-free-gb 20
 Restart=always

@@ -5,6 +5,7 @@ Wants=network-online.target
 Documentation=https://github.com/everett6/piquant-live
 
 [Service]
+NoNewPrivileges=true
 Type=oneshot
 User=everett
 WorkingDirectory=/home/everett/PiQuant/piquant-live
