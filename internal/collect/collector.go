@@ -183,12 +183,8 @@ func (c *Collector) newsLoop(ctx context.Context) {
 // drainTrades consumes the ingestor ring and aggregates trades per symbol.
 func (c *Collector) drainTrades(ctx context.Context) {
 	batch := make([]engine.MarketEvent, 256)
-	for ctx.Err() == nil {
+	for c.ring.Wait(ctx.Done()) && ctx.Err() == nil {
 		n := c.ring.PopBatch(batch)
-		if n == 0 {
-			time.Sleep(2 * time.Millisecond)
-			continue
-		}
 		c.mu.Lock()
 		for _, ev := range batch[:n] {
 			if ev.Kind != 0 || ev.Size <= 0 {
