@@ -8,7 +8,7 @@ import (
 
 func newLockEngine(t *testing.T, dir string) *DryRunEngine {
 	t.Helper()
-	cfg := DefaultDryRunConfig(dir)
+	cfg := testDryRunConfig(dir)
 	cfg.InitialCapital = 1000
 	eng, err := NewDryRunEngine(cfg, nil, nil)
 	if err != nil {

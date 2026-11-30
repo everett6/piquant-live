@@ -59,7 +59,7 @@ func TestExpectancyBreakerNeedsConfidenceAndCount(t *testing.T) {
 }
 
 func TestTakerExitRecordsExpectancyByReason(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT"}
 	e, err := NewDryRunEngine(cfg, engine.NewSPSCRing(16), nil)
 	if err != nil {

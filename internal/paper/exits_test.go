@@ -10,7 +10,7 @@ import (
 
 func newExitTestEngine(t *testing.T, mutate func(*DryRunConfig)) *DryRunEngine {
 	t.Helper()
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
 	if mutate != nil {
 		mutate(&cfg)

@@ -123,7 +123,7 @@ func TestLatencyMonitorStatsAndFailures(t *testing.T) {
 }
 
 func TestMeasuredLatencyDrivesOrderTimingAndRegime(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT"}
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(64), nil)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestMeasuredLatencyDrivesOrderTimingAndRegime(t *testing.T) {
 
 func TestGoalStatePersistsAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
-	cfg := DefaultDryRunConfig(dir)
+	cfg := testDryRunConfig(dir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(64), nil)
 	if err != nil {
@@ -197,7 +197,7 @@ func TestGoalNoReRiskAfterDeRiskAndGradualRecovery(t *testing.T) {
 
 func TestDisableCloudParamsIgnoresOverrides(t *testing.T) {
 	dir := t.TempDir()
-	cfg := DefaultDryRunConfig(dir)
+	cfg := testDryRunConfig(dir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.DisableCloudParams = true
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(64), nil)
@@ -215,7 +215,7 @@ func TestDisableCloudParamsIgnoresOverrides(t *testing.T) {
 }
 
 func TestReactionLatencyCombinesFeedAndOrderPaths(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT"}
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(64), nil)
 	if err != nil {

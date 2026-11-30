@@ -18,7 +18,7 @@ import (
 )
 
 func TestNewDryRunEnginePreservesExplicitDuration(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.WindowPreset = "7d"
 	cfg.TargetDuration = 48*time.Hour + 30*time.Minute
 	cfg.TargetDurationExplicit = true
@@ -34,12 +34,12 @@ func TestNewDryRunEnginePreservesExplicitDuration(t *testing.T) {
 
 func TestDryRunEngineLifecycleAndCheckpoint(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.CheckpointFreq = 10 * time.Millisecond
 	cfg.TargetDuration = 14 * 24 * time.Hour
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -114,11 +114,11 @@ func TestDryRunEngineLifecycleAndCheckpoint(t *testing.T) {
 
 func TestCircuitBreakerEmergencyHalt(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.MaxDrawdownPct = 2.0 // 2% limit
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -161,11 +161,11 @@ func TestCircuitBreakerEmergencyHalt(t *testing.T) {
 
 func TestContDeLarrardAndKylesLambdaExecution(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.KylesLambda = 0.50
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -227,49 +227,29 @@ func TestMarketStreamIngestorFallback(t *testing.T) {
 
 	stream.Start(ctx)
 
-	// Wait for fallback watchdog to generate synthetic ticks into ring
 	time.Sleep(350 * time.Millisecond)
-
+	fallback := stream.IsFallback()
 	stream.Stop()
 
+	// The watchdog only flags the stale feed: the ring has one producer, and nothing synthetic may count as an event.
 	total, depths, trades, _, _, fallbacks, lastNs, _ := stream.Stats()
-	if fallbacks == 0 || total == 0 {
-		t.Errorf("expected fallback generator to generate events, got fallbacks=%d total=%d", fallbacks, total)
+	if !fallback || fallbacks == 0 {
+		t.Errorf("stale feed not flagged: fallback=%v ticks=%d", fallback, fallbacks)
 	}
-	if lastNs == 0 {
-		t.Errorf("expected lastNs > 0")
-	}
-	t.Logf("Fallback generator verified: Total=%d Depths=%d Trades=%d Fallbacks=%d", total, depths, trades, fallbacks)
-
-	// Verify events were delivered to SPSC ring
-	if ring.Len() == 0 {
-		t.Errorf("expected ring to have received events")
-	}
-	popped := 0
-	for {
-		ev, ok := ring.Pop()
-		if !ok {
-			break
-		}
-		popped++
-		if ev.Price <= 0 {
-			t.Errorf("unexpected invalid price in ring: %v", ev.Price)
-		}
-	}
-	if popped == 0 {
-		t.Errorf("expected to pop events from ring")
+	if total != 0 || depths != 0 || trades != 0 || lastNs != 0 || ring.Len() != 0 {
+		t.Errorf("synthetic events published: total=%d depths=%d trades=%d lastNs=%d ring=%d", total, depths, trades, lastNs, ring.Len())
 	}
 }
 
 func TestTwelveHourShutdownRecovery(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.InitialCapital = 100000.00
 	cfg.TargetDuration = 336 * time.Hour
 	cfg.ExtendOnShutdown = true
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -382,10 +362,10 @@ func TestTwelveHourShutdownRecovery(t *testing.T) {
 
 func TestFuturesMarginFillAccounting(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.InitialCapital = 200.00
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -419,10 +399,10 @@ func TestFuturesMarginFillAccounting(t *testing.T) {
 
 func TestMultiAssetMicrostructureIsolationAndClipSizing(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.InitialCapital = 200.00
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	// Populate BTC ($500k L5 depth) and ETH ($60k L5 depth) L2 books
 	stream.booksMu.Lock()
@@ -479,14 +459,14 @@ func TestMultiAssetMicrostructureIsolationAndClipSizing(t *testing.T) {
 
 func TestQuantBugFixesVerification(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.MakerFeeBps = 1.5
 	cfg.TakerFeeBps = 4.0
 	cfg.InitialCapital = 200.00
 	cfg.StateFile = filepath.Join(tempDir, "state.json")
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -584,9 +564,9 @@ func TestQuantBugFixesVerification(t *testing.T) {
 
 func BenchmarkProcessMarketEvent(b *testing.B) {
 	tempDir := b.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -614,11 +594,11 @@ func BenchmarkProcessMarketEvent(b *testing.B) {
 
 func TestMacroGuardianEventHaltAndSpreadScaling(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.EnableMacroShield = true
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	engine, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -680,11 +660,11 @@ func TestMacroGuardianEventHaltAndSpreadScaling(t *testing.T) {
 
 func TestBreakevenFloorAndProfitLockingRatchet(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.MakerFeeBps = 1.5 // 3.0 bps round trip
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	engine, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -744,10 +724,10 @@ func TestBreakevenFloorAndProfitLockingRatchet(t *testing.T) {
 
 func TestUnconditionalExitQuotingAndFullPositionSizing(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	engine, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -840,10 +820,10 @@ func TestCleanResetPurgesLegacyStats(t *testing.T) {
 	_ = os.WriteFile(statePath, raw, 0o644)
 	_ = os.WriteFile(journalPath, []byte("{\"fill\":\"legacy\"}\n"), 0o644)
 
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.CleanReset = true
 	ring := engine.NewSPSCRing(128)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -873,14 +853,14 @@ func TestCleanResetPurgesLegacyStats(t *testing.T) {
 
 func TestAdaptiveMicrostructureFormulasAndProfitDecayRatchet(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.OrderLatency = 5 * time.Millisecond          // low-latency (HFT) regime: entry offsets use the 1.0x profile
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.EntryOffsetBps = 7.5
 	cfg.TargetProfitBps = 12.5
 
 	ring := engine.NewSPSCRing(128)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 	engine, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)
@@ -981,13 +961,13 @@ func TestAdaptiveMicrostructureFormulasAndProfitDecayRatchet(t *testing.T) {
 
 func TestSelfImprovingScalpingDefenseAndRecalibration(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.EntryOffsetBps = 7.5
 	cfg.TargetProfitBps = 12.5
 
 	ring := engine.NewSPSCRing(128)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 	engine, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)
@@ -1105,9 +1085,9 @@ func TestSelfImprovingScalpingDefenseAndRecalibration(t *testing.T) {
 
 func TestCoinbaseLeadLagOracleIntegrationInDryRun(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -1178,12 +1158,12 @@ func TestUSDCMarketMakingAndVolatilityAdaptiveQuoting(t *testing.T) {
 
 	// 3. Test USDC market making quote placement with volatility adaptation
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.Symbols = []string{"BTCUSDC", "ETHUSDC"}
 	cfg.EntryOffsetBps = 7.5
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 
 	dryRun, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
@@ -1247,7 +1227,7 @@ func TestUSDCMarketMakingAndVolatilityAdaptiveQuoting(t *testing.T) {
 
 func TestAgileZeroFeeMakerQuotingAndTrailingProfitRatchet(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.ZeroFeeMaker = true
 	cfg.SpotOnly = true
@@ -1257,7 +1237,7 @@ func TestAgileZeroFeeMakerQuotingAndTrailingProfitRatchet(t *testing.T) {
 	cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1334,12 +1314,12 @@ func TestAgileZeroFeeMakerQuotingAndTrailingProfitRatchet(t *testing.T) {
 
 func TestPageHinkleyConceptDriftQuoteWidening(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.Symbols = []string{"BTCUSDT"}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1398,13 +1378,13 @@ func TestPageHinkleyConceptDriftQuoteWidening(t *testing.T) {
 
 func TestQuantHedgeFundAlphaAndVolatilityKellySizing(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.TargetProfitBps = 50.0 // Quant hedge fund swing target
 	cfg.StopLossBps = 60.0
 	cfg.EntryOffsetBps = 2.5
 
 	ring := engine.NewSPSCRing(128)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 	eng, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)
@@ -1525,11 +1505,11 @@ func TestQuantHedgeFundAlphaAndVolatilityKellySizing(t *testing.T) {
 
 func TestTribecaTargetInventoryAndFairValueIntegration(t *testing.T) {
 	tempDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tempDir)
+	cfg := testDryRunConfig(tempDir)
 	cfg.OrderLatency = 10 * time.Millisecond
 
 	ring := engine.NewSPSCRing(128)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 	eng, err := NewDryRunEngine(cfg, ring, stream)
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)
@@ -1588,9 +1568,9 @@ func TestTribecaTargetInventoryAndFairValueIntegration(t *testing.T) {
 // A failed recalibration must back off for recalibFailureBackoff instead of
 // retrying on the 3-minute cooldown, and must not report HOT_RELOADED.
 func TestAutoRecalibrationFailureBacksOff(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	ring := engine.NewSPSCRing(128)
-	eng, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(DefaultStreamConfig(), ring))
+	eng, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring))
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)
 	}
@@ -1635,10 +1615,10 @@ func TestAutoRecalibrationFailureBacksOff(t *testing.T) {
 
 func TestRunJournalWriterBatchSync(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1684,7 +1664,7 @@ func TestRunJournalWriterBatchSync(t *testing.T) {
 
 func TestRecomputeEquityLockedAcrossFillsAndFunding(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.InitialCapital = 10000.0
 	cfg.TaxRatePct = 35.0
 	cfg.MakerFeeBps = 2.0
@@ -1693,7 +1673,7 @@ func TestRecomputeEquityLockedAcrossFillsAndFunding(t *testing.T) {
 	cfg.Symbols = []string{"BTCUSDT"}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1761,12 +1741,12 @@ func TestRecomputeEquityLockedAcrossFillsAndFunding(t *testing.T) {
 
 func TestRecoverStateFromJournalProRataAndScratch(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.InitialCapital = 10000.0
 	cfg.Symbols = []string{"BTCUSDT"}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1813,7 +1793,7 @@ func TestRecoverStateFromJournalProRataAndScratch(t *testing.T) {
 
 func TestStaleCheckpointReplaysNewerJournalRecords(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.InitialCapital = 10000.0
 	cfg.Symbols = []string{"BTCUSDT"}
 
@@ -1857,7 +1837,7 @@ func TestStaleCheckpointReplaysNewerJournalRecords(t *testing.T) {
 	}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1886,13 +1866,13 @@ func TestStaleCheckpointReplaysNewerJournalRecords(t *testing.T) {
 
 func TestSpotOnlyUnencumberedCashMultiSymbol(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.InitialCapital = 1000.0
 	cfg.SpotOnly = true
 	cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1928,7 +1908,7 @@ func TestSpotOnlyUnencumberedCashMultiSymbol(t *testing.T) {
 
 func TestReplayJournalSinceCursorSameTimestamp(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.InitialCapital = 10000.0
 	cfg.Symbols = []string{"BTCUSDT"}
 
@@ -1968,7 +1948,7 @@ func TestReplayJournalSinceCursorSameTimestamp(t *testing.T) {
 	}
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -1991,7 +1971,7 @@ func TestReplayJournalSinceCursorSameTimestamp(t *testing.T) {
 
 func TestDryRunEngineStopCancelsMacroAndNews(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.EnableMacroShield = true
 	cfg.EnableNewsPipeline = true
@@ -1999,7 +1979,7 @@ func TestDryRunEngineStopCancelsMacroAndNews(t *testing.T) {
 	cfg.NewsSyncURL = "http://127.0.0.1:0/news"
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -2051,7 +2031,7 @@ func TestRunExecutionLoopNilRing(t *testing.T) {
 
 func TestLoadCheckpointEmptyPrimaryWithoutBakReturnsError(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	if err := os.MkdirAll(filepath.Dir(cfg.StateFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -2078,12 +2058,12 @@ func TestLoadCheckpointEmptyPrimaryWithoutBakReturnsError(t *testing.T) {
 
 func TestCheckpointPersistAndRestoreRuntimeState(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.InitialCapital = 10000.0
 
 	ring := engine.NewSPSCRing(1024)
-	streamCfg := DefaultStreamConfig()
+	streamCfg := testStreamConfig()
 	streamCfg.Symbols = cfg.Symbols
 	stream := NewMarketStreamIngestor(streamCfg, ring)
 
@@ -2158,7 +2138,7 @@ func TestCheckpointPersistAndRestoreRuntimeState(t *testing.T) {
 
 func TestSimulateTakerFillTracksEntryFeesAndOutcome(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.InitialCapital = 10000.0
 	cfg.TakerFeeBps = 5.0
@@ -2198,7 +2178,7 @@ func TestSimulateTakerFillTracksEntryFeesAndOutcome(t *testing.T) {
 
 func TestFeedDownSecondsNoDoubleCount(t *testing.T) {
 	ring := engine.NewSPSCRing(1024)
-	stream := NewMarketStreamIngestor(DefaultStreamConfig(), ring)
+	stream := NewMarketStreamIngestor(testStreamConfig(), ring)
 	eng := &DryRunEngine{
 		stream:       stream,
 		activeOrders: make(map[string][]*ActiveMakerOrder),
@@ -2216,7 +2196,7 @@ func TestFeedDownSecondsNoDoubleCount(t *testing.T) {
 
 func TestEvaluateQuotesAndGatingConcurrentStateRace(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.InitialCapital = 10000.0
 
@@ -2254,7 +2234,7 @@ func TestEvaluateQuotesAndGatingConcurrentStateRace(t *testing.T) {
 
 func TestFillLockedInitializesNilPosition(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.InitialCapital = 10000.0
 
@@ -2289,7 +2269,7 @@ func TestFillLockedInitializesNilPosition(t *testing.T) {
 
 func TestSimulateTakerFillGuards(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.InitialCapital = 1000.0
 	cfg.SpotOnly = true
@@ -2368,7 +2348,7 @@ func (m *mockL1Feed) CopyL2Book(symbol string, dst *marketdata.L2OrderBook) bool
 
 func TestL1OnlyCircuitBreakerDoesNotWipeNormalSpreads(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTC-USD"}
 	cfg.InitialCapital = 200.0
 	cfg.SpotOnly = true
@@ -2413,7 +2393,7 @@ func TestL1OnlyCircuitBreakerDoesNotWipeNormalSpreads(t *testing.T) {
 
 func TestClipQtyReflooredAboveMinNotional(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTC-USD"}
 	cfg.InitialCapital = 200.0
 	cfg.SpotOnly = true

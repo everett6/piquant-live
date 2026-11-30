@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net"
 	"net/url"
 	"strings"
@@ -40,7 +39,7 @@ type StreamConfig struct {
 	// ReconnectMax is the max exponential backoff (default: 15s)
 	ReconnectMax time.Duration
 
-	// EnableFallback enables local synthetic feed generation when offline or disconnected.
+	// EnableFallback flags the feed as fallback (no quoting, frozen marks) while it is offline or stale.
 	// Default: false for paper dry run data integrity.
 	EnableFallback bool
 }
@@ -58,7 +57,7 @@ func BuildBinanceUSStreamURL(symbols []string) string {
 
 func binanceStreamList(symbols []string) string {
 	if len(symbols) == 0 {
-		symbols = []string{"BTCUSDT", "ETHUSDT"}
+		symbols = DefaultSymbols()
 	}
 	streams := make([]string, 0, len(symbols)*2)
 	for _, s := range symbols {
@@ -75,7 +74,7 @@ func binanceStreamList(symbols []string) string {
 func DefaultStreamConfig() StreamConfig {
 	return StreamConfig{
 		Endpoint:       "wss://data-stream.binance.vision:9443/stream?streams=btcusdt@depth20@100ms/ethusdt@depth20@100ms/btcusdt@trade/ethusdt@trade",
-		Symbols:        []string{"BTCUSDT", "ETHUSDT"},
+		Symbols:        DefaultSymbols(),
 		ReconnectBase:  500 * time.Millisecond,
 		ReconnectMax:   15 * time.Second,
 		EnableFallback: false,
@@ -120,7 +119,7 @@ func NewMarketStreamIngestor(cfg StreamConfig, ring *engine.SPSCRing) *MarketStr
 		cfg.Endpoint = DefaultStreamConfig().Endpoint
 	}
 	if len(cfg.Symbols) == 0 {
-		cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
+		cfg.Symbols = DefaultSymbols()
 	}
 	if cfg.ReconnectBase <= 0 {
 		cfg.ReconnectBase = 500 * time.Millisecond
@@ -623,7 +622,7 @@ func (m *MarketStreamIngestor) handleTradeUpdate(payload []byte, nowNs int64) {
 		return
 	}
 	if symbol == "" {
-		symbol = "BTCUSDT"
+		return // never attribute a trade to a guessed symbol
 	}
 
 	m.booksMu.RLock()
@@ -665,17 +664,14 @@ func (m *MarketStreamIngestor) handleTradeUpdate(payload []byte, nowNs int64) {
 	m.stats.LastRealEventNs.Store(nowNs)
 }
 
-// fallbackWatchdog monitors stream liveness and synthesizes ticks when disconnected
-// so that strategy loops and paper simulators never freeze or panic.
+// fallbackWatchdog flags the feed as fallback while no real event has arrived for 2 seconds. It publishes
+// nothing: the ring has a single producer (the feed), and a synthetic price queued just before the feed
+// recovers would be read as a real one. The engine already pauses quoting and freezes marks on the flag.
 func (m *MarketStreamIngestor) fallbackWatchdog(ctx context.Context) {
 	defer m.wg.Done()
 
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-
-	btcBase := 65000.0
-	ethBase := 3500.0
-	var tickCount uint64
 
 	for {
 		select {
@@ -683,73 +679,13 @@ func (m *MarketStreamIngestor) fallbackWatchdog(ctx context.Context) {
 			return
 		case <-ticker.C:
 			lastRealNs := m.stats.LastRealEventNs.Load()
-			isStale := lastRealNs == 0 || (time.Now().UnixNano()-lastRealNs) > int64(2*time.Second)
-
-			if isStale {
-				m.fallback.Store(true)
-				tickCount++
-				nowNs := time.Now().UnixNano()
-				m.stats.LastEventNs.Store(nowNs)
-
-				// Small synthetic drift + sine wave for realistic microstructure tick
-				phase := float64(tickCount) * 0.05
-				btcMid := btcBase + 25.0*math.Sin(phase) + (float64((tickCount*13)%100)-50.0)*0.1
-				ethMid := ethBase + 2.5*math.Sin(phase*1.18) + (float64((tickCount*7)%100)-50.0)*0.01
-
-				// Update internal books
-				m.updateFallbackBook("BTCUSDT", btcMid, tickCount)
-				m.updateFallbackBook("ETHUSDT", ethMid, tickCount)
-
-				// Push synthetic Depth & Trade events to ring
-				if m.ring != nil {
-					m.ring.Push(engine.MarketEvent{
-						Timestamp: nowNs,
-						Sequence:  tickCount,
-						Price:     btcMid,
-						Size:      1.5,
-						Side:      1,
-						Kind:      1, // Depth
-						SymbolID:  0, // BTC
-					})
-
-					m.ring.Push(engine.MarketEvent{
-						Timestamp: nowNs,
-						Sequence:  tickCount,
-						Price:     ethMid,
-						Size:      12.0,
-						Side:      2,
-						Kind:      0, // Trade
-						SymbolID:  1, // ETH
-					})
-				}
-
-				m.stats.FallbackTicks.Add(2)
-				m.stats.TotalEvents.Add(2)
-			} else {
-				m.fallback.Store(false)
+			stale := lastRealNs == 0 || (time.Now().UnixNano()-lastRealNs) > int64(2*time.Second)
+			m.fallback.Store(stale)
+			if stale {
+				m.stats.FallbackTicks.Add(1)
 			}
 		}
 	}
-}
-
-func (m *MarketStreamIngestor) updateFallbackBook(symbol string, mid float64, seq uint64) {
-	m.booksMu.Lock()
-	defer m.booksMu.Unlock()
-
-	b, ok := m.books[symbol]
-	if !ok {
-		b = marketdata.NewL2OrderBook(symbol)
-		m.books[symbol] = b
-	}
-
-	halfSpread := mid * 0.0001 / 2.0 // 1.0 bps spread
-	var bids, asks [marketdata.BookDepth]marketdata.PriceLevel
-	for i := 0; i < marketdata.BookDepth; i++ {
-		offset := float64(i) * halfSpread * 0.5
-		bids[i] = marketdata.PriceLevel{Price: mid - halfSpread - offset, Size: 1.0 + float64(i)*0.2}
-		asks[i] = marketdata.PriceLevel{Price: mid + halfSpread + offset, Size: 1.0 + float64(i)*0.2}
-	}
-	b.SetSnapshot(seq, bids[:], asks[:])
 }
 
 // Simple RFC 6455 frame reader with support for masked and unmasked frames.

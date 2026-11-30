@@ -76,10 +76,20 @@ type dryRunFlags struct {
 	monthlyTarget     float64
 	targetWinRate     float64
 	cloudParams       bool
+	fs                *flag.FlagSet // the set these flags are registered on
+}
+
+// explicit reports the flags stated on the command line.
+func (f *dryRunFlags) explicit() map[string]bool {
+	set := make(map[string]bool)
+	if f.fs != nil {
+		f.fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
+	}
+	return set
 }
 
 func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
-	f := &dryRunFlags{}
+	f := &dryRunFlags{fs: fs}
 	fs.StringVar(&f.addr, "addr", ":8080", "listen address for the monitoring dashboard, e.g. :8080")
 	fs.StringVar(&f.secretsDir, "secrets-dir", "", "secrets directory (default ~/.config/piquant)")
 	fs.StringVar(&f.dataDir, "data", "", "data directory where paper checkpoints live")
@@ -93,7 +103,7 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.Float64Var(&f.maxDD, "max-drawdown", 2.0, "maximum allowable drawdown percentage before circuit breaker halts")
 	fs.Float64Var(&f.baseLev, "base-leverage", 1.0, "nominal base leverage multiplier; above 2.0 needs --allow-quarantined")
 	fs.Float64Var(&f.maxLev, "max-leverage", 2.0, "maximum allowable leverage ceiling; above 2.0 needs --allow-quarantined")
-	fs.StringVar(&f.symbols, "symbols", "BTCUSDC,ETHUSDT", "comma-separated trading symbols")
+	fs.StringVar(&f.symbols, "symbols", strings.Join(paper.DefaultSymbols(), ","), "comma-separated trading symbols")
 	fs.Float64Var(&f.targetProfitBps, "target-profit", 35.0, "net take-profit target in bps; decays to 80% of this while holding (default 35 -> 28 bps floor)")
 	fs.Float64Var(&f.entryOffsetBps, "entry-offset", 2.5, "minimum maker entry distance from mid in bps (default: 2.5 bps = 0.025%)")
 	fs.Float64Var(&f.stopLossBps, "stop-loss", 30.0, "stop loss in bps, executed as a taker exit (default 30, matched to the 28 bps target floor)")
@@ -110,7 +120,7 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.BoolVar(&f.reportOnly, "report", false, "generate and print institutional EOD risk & tear-sheet report and exit")
 	fs.BoolVar(&f.watch, "watch", false, "attach live updating Bloomberg/HFT Terminal UI (TUI) monitor")
 	fs.BoolVar(&f.live, "live", false, "alias for --watch")
-	fs.BoolVar(&f.enableFallback, "fallback", false, "opt-in to local synthetic feed generation when offline (default false)")
+	fs.BoolVar(&f.enableFallback, "fallback", false, "flag the feed as fallback while it is offline or stale: no quoting, frozen marks, no synthetic prices (default false)")
 	fs.BoolVar(&f.enableAllModels, "enable-all-models", false, "re-enable all registered models in ensemble regardless of ablation gate")
 	fs.BoolVar(&f.extendOnShutdown, "extend-on-shutdown", true, "automatically extend target end time by offline duration upon shutdown/power-cycle recovery (default true)")
 	fs.BoolVar(&f.flattenOnShutdown, "flatten-on-shutdown", true, "automatically liquidate all open positions to cash at current mark price on shutdown (default true)")
@@ -129,8 +139,8 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.IntVar(&f.expBreaker, "expectancy-breaker", 50, "stop new entries after N closed trades if mean net bps/trade is < 0 at the upper 95% bound (0 = off; default 50: round 4 showed the live entry loses ~its cost per trade)")
 	fs.StringVar(&f.feedVenue, "feed-venue", "auto", "primary market feed for fills and flow features: 'auto' (coinbase for us-futures, else binance), 'binance' or 'coinbase'")
 	fs.StringVar(&f.region, "region", paper.RegionUS, "trading region rules: 'us' (Binance.US spot, 1x, long-only), 'us-futures' (US regulated nano futures, 2x cap, long/short) or 'global'")
-	fs.Float64Var(&f.makerFeeBps, "maker-fee", -1, "override maker fee in bps (default: region schedule)")
-	fs.Float64Var(&f.takerFeeBps, "taker-fee", -1, "override taker fee in bps (default: region schedule)")
+	fs.Float64Var(&f.makerFeeBps, "maker-fee", -1, "override maker fee in bps, negative for a rebate (default: region schedule)")
+	fs.Float64Var(&f.takerFeeBps, "taker-fee", -1, "override taker fee in bps, negative for a rebate (default: region schedule)")
 	fs.Float64Var(&f.orderLatencyMs, "order-latency-ms", 0, "override order placement latency in ms (default: region measurement)")
 	fs.Float64Var(&f.monthlyTarget, "monthly-target", 0, "goal controller monthly return target in % (reporting only; never changes position size)")
 	fs.Float64Var(&f.targetWinRate, "target-win-rate", 60.0, "goal controller target win rate in %")
@@ -168,8 +178,16 @@ func validateDryRunFlags(f *dryRunFlags) error {
 	if f.monthlyTarget < 0 || math.IsNaN(f.monthlyTarget) || math.IsInf(f.monthlyTarget, 0) {
 		return fmt.Errorf("--monthly-target must be a finite value greater than or equal to zero")
 	}
-	if f.maxLev < f.baseLev {
-		return fmt.Errorf("--max-leverage must be greater than or equal to --base-leverage")
+	if err := checkLeverageOrder(f, f.explicit()); err != nil {
+		return err
+	}
+	for _, fee := range []struct {
+		name  string
+		value float64
+	}{{"maker-fee", f.makerFeeBps}, {"taker-fee", f.takerFeeBps}} {
+		if math.IsNaN(fee.value) || math.IsInf(fee.value, 0) || math.Abs(fee.value) > 1000 {
+			return fmt.Errorf("--%s must be between -1000 and 1000 bps", fee.name)
+		}
 	}
 	symbolCount := 0
 	for _, rawSymbol := range strings.Split(f.symbols, ",") {
@@ -190,6 +208,15 @@ func validateDryRunFlags(f *dryRunFlags) error {
 	case paper.RegionUS, paper.RegionUSFutures, paper.RegionGlobal:
 	default:
 		return fmt.Errorf("unknown --region %q (want us, us-futures or global)", f.region)
+	}
+	return nil
+}
+
+// checkLeverageOrder rejects a ceiling below the base only when both were stated. A lone flag is never
+// compared with the other one's default; applyLeverageOverrides clamps the base to the ceiling instead.
+func checkLeverageOrder(f *dryRunFlags, setFlags map[string]bool) error {
+	if setFlags["base-leverage"] && setFlags["max-leverage"] && f.maxLev < f.baseLev {
+		return fmt.Errorf("--max-leverage must be greater than or equal to --base-leverage")
 	}
 	return nil
 }
@@ -216,6 +243,7 @@ func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFla
 	}
 	if setFlags["max-leverage"] && f.maxLev > 0 {
 		if region != paper.RegionGlobal && regionMax > 0 && f.maxLev > regionMax {
+			fmt.Fprintf(os.Stderr, "warning: --max-leverage %.2f clamped to the %s limit %.2f\n", f.maxLev, region, regionMax)
 			cfg.MaxLeverage = regionMax
 		} else {
 			cfg.MaxLeverage = f.maxLev
@@ -224,6 +252,7 @@ func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFla
 	if setFlags["base-leverage"] && f.baseLev > 0 {
 		base := f.baseLev
 		if cfg.MaxLeverage > 0 && base > cfg.MaxLeverage {
+			fmt.Fprintf(os.Stderr, "warning: --base-leverage %.2f clamped to the maximum leverage %.2f\n", base, cfg.MaxLeverage)
 			base = cfg.MaxLeverage
 		}
 		cfg.BaseLeverage = base
@@ -237,13 +266,14 @@ func applyLeverageOverrides(cfg *paper.DryRunConfig, region string, f *dryRunFla
 }
 
 // applyFeeOverrides applies explicit fee flags after the region profile. A stated maker fee replaces the
-// zero-fee tier, which would otherwise hide it, unless --zero-fee-btc is stated as well.
+// zero-fee tier, which would otherwise hide it, unless --zero-fee-btc is stated as well. A negative fee is a
+// rebate, so whether the flag was stated decides, not its sign.
 func applyFeeOverrides(cfg *paper.DryRunConfig, f *dryRunFlags, setFlags map[string]bool) {
-	if f.makerFeeBps >= 0 {
+	if setFlags["maker-fee"] {
 		cfg.MakerFeeBps = f.makerFeeBps
 		cfg.ZeroFeeMaker = false
 	}
-	if f.takerFeeBps >= 0 {
+	if setFlags["taker-fee"] {
 		cfg.TakerFeeBps = f.takerFeeBps
 	}
 	if setFlags["zero-fee-btc"] {
@@ -260,6 +290,7 @@ func runDryRun(ctx context.Context, args []string) error {
 	if err := validateDryRunFlags(f); err != nil {
 		return err
 	}
+	setFlags := f.explicit()
 
 	// Every background goroutine runs on this context so any return path, including a failed
 	// dashboard start, can stop them before waiting.
@@ -314,13 +345,18 @@ func runDryRun(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	instance, _ := discovery.InstanceID(secretsDirOf(f.secretsDir))
+	instance, err := discovery.InstanceID(secretsDirOf(f.secretsDir))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: no stable instance id, the dashboard cannot recognise this board across restarts: %v\n", err)
+	}
 
 	logDir := f.logDir
 	if logDir == "" {
 		logDir = defaultLogDir()
 	}
-	if lf, err := openLog(logDir, "dryrun.log"); err == nil {
+	if lf, err := openLog(logDir, "dryrun.log"); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: logging to stderr only: %v\n", err)
+	} else {
 		defer closeLog(lf)
 	}
 
@@ -345,6 +381,16 @@ func runDryRun(ctx context.Context, args []string) error {
 		return err
 	}
 	coinbasePrimary := feed == "coinbase"
+	var coinbaseProducts []string
+	if f.enableCoinbase || coinbasePrimary {
+		coinbaseProducts, err = coinbaseProductsForSymbols(symList)
+		if err != nil && coinbasePrimary {
+			return err
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "warning: Coinbase lead-lag signal: %v\n", err)
+		}
+	}
 	var ingestor *paper.MarketStreamIngestor
 	feedEndpoint := paper.DefaultCoinbaseStreamConfig().Endpoint
 	if f.coinbaseWS != "" {
@@ -435,8 +481,6 @@ func runDryRun(ctx context.Context, args []string) error {
 	if err := paper.ApplyRegionProfile(&paperCfg, region); err != nil {
 		return err
 	}
-	setFlags := make(map[string]bool)
-	fs.Visit(func(fl *flag.Flag) { setFlags[fl.Name] = true })
 	applyLeverageOverrides(&paperCfg, region, f, setFlags)
 	applyFeeOverrides(&paperCfg, f, setFlags)
 	paperCfg.PinBaseLeverage = setFlags["base-leverage"]
@@ -465,25 +509,20 @@ func runDryRun(ctx context.Context, args []string) error {
 	dryRunEngine.SetLatencyMonitor(latMon)
 	ordMon := paper.NewLatencyMonitor(paper.OrderEntryEndpoint(region), 15*time.Second)
 	ordMon.Start(ctx)
+	defer func() { // cancel first: an early return would otherwise wait on live probes
+		cancel()
+		latMon.Wait()
+		ordMon.Wait()
+	}()
 	dryRunEngine.SetOrderLatencyMonitor(ordMon)
 
 	// Initialize optional Coinbase institutional USD lead-lag signal ingestor
-	if f.enableCoinbase || coinbasePrimary {
+	if len(coinbaseProducts) > 0 {
 		cbCfg := paper.DefaultCoinbaseStreamConfig()
 		if f.coinbaseWS != "" {
 			cbCfg.Endpoint = f.coinbaseWS
 		}
-		cbProds := make([]string, 0, len(symList))
-		seenProd := make(map[string]bool, len(symList))
-		for _, s := range symList {
-			if prod := coinbaseProductForSymbol(s); prod != "" && !seenProd[prod] {
-				seenProd[prod] = true
-				cbProds = append(cbProds, prod)
-			}
-		}
-		if len(cbProds) > 0 {
-			cbCfg.Products = cbProds
-		}
+		cbCfg.Products = coinbaseProducts
 		cbOracle := paper.NewCoinbaseSignalOracle(symList)
 		// Exactly one producer feeds the SPSC ring: Coinbase when it is the primary feed, otherwise the
 		// Binance ingestor (and Coinbase is only the cross-venue lead-lag oracle).
@@ -799,17 +838,50 @@ func printDailyReport(stateFile, dDir string) error {
 	return nil
 }
 
+// coinbaseProductsForSymbols maps every symbol to its Coinbase USD product, without duplicates. Symbols that
+// have none are named in the error; the products returned with it cover the rest.
+func coinbaseProductsForSymbols(symList []string) ([]string, error) {
+	prods := make([]string, 0, len(symList))
+	seen := make(map[string]bool, len(symList))
+	var bad []string
+	for _, s := range symList {
+		prod := coinbaseProductForSymbol(s)
+		if prod == "" {
+			bad = append(bad, s)
+			continue
+		}
+		if !seen[prod] {
+			seen[prod] = true
+			prods = append(prods, prod)
+		}
+	}
+	if len(bad) > 0 {
+		return prods, fmt.Errorf("no Coinbase USD product for %s (want a USD, USDT or USDC quote)", strings.Join(bad, ", "))
+	}
+	return prods, nil
+}
+
+// coinbaseProductForSymbol returns the Coinbase USD product for a symbol, or "" when the symbol is not quoted
+// in dollars. A bare base such as AVAX is taken as AVAX-USD.
 func coinbaseProductForSymbol(sym string) string {
 	s := strings.ToUpper(strings.TrimSpace(sym))
 	if s == "" {
 		return ""
 	}
-	if base, _, ok := strings.Cut(s, "-"); ok && base != "" {
+	if base, quote, ok := strings.Cut(s, "-"); ok {
+		if base == "" || (quote != "USD" && quote != "USDT" && quote != "USDC") {
+			return ""
+		}
 		return base + "-USD"
 	}
 	for _, quote := range []string{"USDT", "USDC", "USD"} {
 		if strings.HasSuffix(s, quote) && len(s) > len(quote) {
 			return strings.TrimSuffix(s, quote) + "-USD"
+		}
+	}
+	for _, quote := range []string{"BTC", "ETH", "BNB", "EUR", "GBP"} {
+		if strings.HasSuffix(s, quote) && len(s) >= len(quote)+3 {
+			return "" // a cross pair such as ETHBTC
 		}
 	}
 	return s + "-USD"

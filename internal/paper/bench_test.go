@@ -10,7 +10,7 @@ import (
 
 func benchEngine(b *testing.B, syms ...string) *DryRunEngine {
 	b.Helper()
-	cfg := DefaultDryRunConfig(b.TempDir())
+	cfg := testDryRunConfig(b.TempDir())
 	cfg.Symbols = syms
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(1024), nil)
 	if err != nil {

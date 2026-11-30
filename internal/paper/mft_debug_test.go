@@ -10,7 +10,7 @@ import (
 
 func TestMFT_DiagnosticsAndMomentum(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.Debug = true
 
@@ -55,7 +55,7 @@ func TestMFT_DiagnosticsAndMomentum(t *testing.T) {
 
 func TestMFT_TrailingStopRatchetLong(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.MakerFeeBps = 1.5
 	cfg.TargetProfitBps = 40.0 // breakeven lock arms at 0.7 x target = 28 bps, so +30 bps triggers Stage 1
@@ -126,7 +126,7 @@ func TestMFT_TrailingStopRatchetLong(t *testing.T) {
 
 func TestMFT_TrailingStopRatchetShort(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.Symbols = []string{"ETHUSDT"}
 	cfg.MakerFeeBps = 1.5
 	cfg.TargetProfitBps = 40.0 // breakeven lock arms at 0.7 x target = 28 bps, so +30 bps triggers Stage 1

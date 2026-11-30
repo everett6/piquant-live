@@ -85,6 +85,10 @@ type DryRunConfig struct {
 	DisableCloudParams bool // Ignore optimal_params.json hot-reloads (cloud/backtest-tuned overrides)
 }
 
+// DefaultSymbols is the one default symbol list, shared by the command line, the engine and the feeds.
+// BTC is the USDC pair, the one the deployed dry run has used since c35e739.
+func DefaultSymbols() []string { return []string{"BTCUSDC", "ETHUSDT"} }
+
 // DefaultDryRunConfig returns standard institutional configuration for the 2-week run.
 func DefaultDryRunConfig(dataDir string) DryRunConfig {
 	if dataDir == "" {
@@ -94,7 +98,7 @@ func DefaultDryRunConfig(dataDir string) DryRunConfig {
 	return DryRunConfig{
 		InitialCapital:     200.00,
 		TargetDuration:     14 * 24 * time.Hour,
-		Symbols:            []string{"BTCUSDT", "ETHUSDT"},
+		Symbols:            DefaultSymbols(),
 		MaxDrawdownPct:     2.0,
 		MakerFeeBps:        1.5, // Realistic Binance Spot/Futures retail maker fee (1.5 bps = 0.015% cost per fill)
 		TakerFeeBps:        4.0,
@@ -734,7 +738,7 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 		cfg.MaxDrawdownPct = 2.0
 	}
 	if len(cfg.Symbols) == 0 {
-		cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
+		cfg.Symbols = DefaultSymbols()
 	}
 	if math.IsNaN(cfg.KylesLambda) || math.IsInf(cfg.KylesLambda, 0) || cfg.KylesLambda <= 0 {
 		cfg.KylesLambda = 0.25
@@ -1148,66 +1152,83 @@ func (e *DryRunEngine) Stop() {
 	}
 }
 
-// emergencyFlattenLocked liquidates all open inventory at current mark price and converts unrealized PnL to cash.
+// emergencyFlattenLocked liquidates all open inventory as a taker, at the mark price less size-dependent
+// slippage, and converts its PnL to cash. A position without any known price stays open and keeps its value.
 // Caller MUST hold e.mu.
 func (e *DryRunEngine) emergencyFlattenLocked(reason string) {
 	if e.state.CircuitHalted {
 		e.writeKillLockLocked(reason)
 	}
+	unrealized := 0.0
 	for sym, pos := range e.state.Positions {
-		if pos != nil && pos.Size != 0 && pos.MarkPrice > 0 {
-			closePrice := pos.MarkPrice
-			qty := math.Abs(pos.Size)
-			valUSDT := closePrice * qty
-			realizedPnL := 0.0
-
-			if pos.Size > 0 { // Long position liquidated
-				realizedPnL = pos.Size * (closePrice - pos.AvgEntryPrice)
-			} else { // Short position covered
-				realizedPnL = (-pos.Size) * (pos.AvgEntryPrice - closePrice)
-			}
-			feeUSDT := valUSDT * (e.cfg.TakerFeeBps * 1e-4)
-			netRealizedPnL := realizedPnL - feeUSDT
-			e.state.Cash += netRealizedPnL
-
-			// Record liquidation fill in journal/blotter with proper standard BUY/SELL side
-			liqSide := "SELL"
-			if pos.Size < 0 {
-				liqSide = "BUY"
-			}
-			roundTripPnL := netRealizedPnL - pos.EntryFeesUSDT
-
-			pos.RealizedPnL += netRealizedPnL
-			pos.UnrealizedPnL = 0
-			resetPositionLifecycle(pos)
-			pos.TotalTrades++
-			pos.TakerTrades++
-			pos.TotalVolumeUSDT += valUSDT
-
-			e.state.RealizedPnL += netRealizedPnL
-			e.state.TotalTrades++
-			e.recordCloseOutcomeLocked(sym, roundTripPnL, valUSDT, "LIQUIDATION", false)
-			fillRec := TradeRecord{
-				Timestamp:   time.Now().UTC(),
-				Symbol:      sym,
-				Side:        liqSide,
-				Role:        "TAKER_SAFETY",
-				Price:       closePrice,
-				Size:        qty,
-				ValueUSDT:   valUSDT,
-				FeeUSDT:     feeUSDT,
-				EdgeBps:     0.0,
-				SlippageBps: 0.0,
-				PnLRealized: netRealizedPnL,
-				Strategy:    "EMERGENCY_PROTECTIVE_LIQUIDATE: " + reason,
-				DataSource:  e.state.DataSource,
-			}
-			e.appendTradeRecord(fillRec)
+		if pos == nil || pos.Size == 0 {
+			continue
 		}
+		mark := pos.MarkPrice
+		if mark <= 0 {
+			if sm := e.symMicro[sym]; sm != nil {
+				mark = sm.LastMid
+			}
+		}
+		if mark <= 0 {
+			log.Printf("[DryRunEngine] %s: no price to flatten %.8f at (%s), position left open", sym, pos.Size, reason)
+			unrealized += pos.UnrealizedPnL
+			continue
+		}
+		qty := math.Abs(pos.Size)
+		slipBps := e.cfg.KylesLambda * math.Sqrt(qty)
+		closePrice := mark * (1.0 - slipBps*1e-4)
+		if pos.Size < 0 {
+			closePrice = mark * (1.0 + slipBps*1e-4)
+		}
+		valUSDT := closePrice * qty
+		realizedPnL := 0.0
+
+		if pos.Size > 0 { // Long position liquidated
+			realizedPnL = pos.Size * (closePrice - pos.AvgEntryPrice)
+		} else { // Short position covered
+			realizedPnL = (-pos.Size) * (pos.AvgEntryPrice - closePrice)
+		}
+		feeUSDT := valUSDT * (e.cfg.TakerFeeBps * 1e-4)
+		netRealizedPnL := realizedPnL - feeUSDT
+		e.state.Cash += netRealizedPnL
+
+		// Record liquidation fill in journal/blotter with proper standard BUY/SELL side
+		liqSide := "SELL"
+		if pos.Size < 0 {
+			liqSide = "BUY"
+		}
+		roundTripPnL := netRealizedPnL - pos.EntryFeesUSDT
+
+		pos.RealizedPnL += netRealizedPnL
+		pos.UnrealizedPnL = 0
+		resetPositionLifecycle(pos)
+		pos.TotalTrades++
+		pos.TakerTrades++
+		pos.TotalVolumeUSDT += valUSDT
+
+		e.state.RealizedPnL += netRealizedPnL
+		e.state.TotalTrades++
+		e.recordCloseOutcomeLocked(sym, roundTripPnL, valUSDT, "LIQUIDATION", false)
+		fillRec := TradeRecord{
+			Timestamp:   time.Now().UTC(),
+			Symbol:      sym,
+			Side:        liqSide,
+			Role:        "TAKER_SAFETY",
+			Price:       closePrice,
+			Size:        qty,
+			ValueUSDT:   valUSDT,
+			FeeUSDT:     feeUSDT,
+			EdgeBps:     0.0,
+			SlippageBps: slipBps,
+			PnLRealized: netRealizedPnL,
+			Strategy:    "EMERGENCY_PROTECTIVE_LIQUIDATE: " + reason,
+			DataSource:  e.state.DataSource,
+		}
+		e.appendTradeRecord(fillRec)
 	}
-	// Reset unrealized PnL and lock equity into cash
-	e.state.UnrealizedPnL = 0
-	e.state.Equity = e.state.Cash
+	e.state.UnrealizedPnL = unrealized
+	e.state.Equity = e.state.Cash + unrealized
 	e.updateTaxReservesLocked()
 }
 
@@ -1637,6 +1658,11 @@ func (e *DryRunEngine) maybeTriggerAutoRecalibrationLocked(symbol string) {
 	if recal == nil || e.recalibrating.Load() {
 		return
 	}
+	select {
+	case <-e.stopCh:
+		return // the shutdown flatten records closes after Stop has waited for recalibration
+	default:
+	}
 	now := time.Now()
 	if now.Sub(last) < 3*time.Minute || now.Before(e.recalibBackoff) {
 		return // Cooldown: at most once every 3 minutes, and back off after failures
@@ -1655,7 +1681,9 @@ func (e *DryRunEngine) maybeTriggerAutoRecalibrationLocked(symbol string) {
 		defer e.recalibrating.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		e.recalibWg.Add(1) // still above zero here, so Stop's Wait covers it
 		go func() {
+			defer e.recalibWg.Done()
 			select {
 			case <-e.stopCh:
 				cancel()
@@ -2154,7 +2182,7 @@ func applyJournalRecord(st *DryRunState, r TradeRecord) {
 	if math.Abs(pos.Size) < 1e-7 {
 		pos.EntryFeesUSDT = 0
 	}
-	if openFee > 0 && math.Abs(pos.Size) > 1e-7 {
+	if math.Abs(openFee) > 1e-12 && math.Abs(pos.Size) > 1e-7 { // negative on a rebate
 		pos.EntryFeesUSDT += openFee
 	}
 
@@ -2388,12 +2416,10 @@ func vpinBucketFor(cfg DryRunConfig, symbol string) float64 {
 func vpinNotionalK(price, size float64) float64 { return price * size / 1000 }
 
 func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
-	symbol := "BTCUSDT"
-	if int(ev.SymbolID) < len(e.cfg.Symbols) {
-		symbol = strings.ToUpper(e.cfg.Symbols[ev.SymbolID])
-	} else if ev.SymbolID == 1 {
-		symbol = "ETHUSDT"
+	if int(ev.SymbolID) >= len(e.cfg.Symbols) {
+		return // an event for a symbol this engine does not trade
 	}
+	symbol := strings.ToUpper(e.cfg.Symbols[ev.SymbolID])
 
 	price := ev.Price
 	if math.IsNaN(price) || math.IsInf(price, 0) || price <= 0 {
@@ -4215,7 +4241,7 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 	if math.Abs(pos.Size) < 1e-7 {
 		pos.EntryFeesUSDT = 0
 	}
-	if openFee > 0 && math.Abs(pos.Size) > 1e-7 {
+	if math.Abs(openFee) > 1e-12 && math.Abs(pos.Size) > 1e-7 { // negative on a rebate
 		pos.EntryFeesUSDT += openFee
 	}
 
@@ -4468,7 +4494,7 @@ func (e *DryRunEngine) simulateTakerFillLocked(symbol string, midPrice float64, 
 	if math.Abs(pos.Size) < 1e-7 {
 		pos.EntryFeesUSDT = 0
 	}
-	if openFee > 0 && math.Abs(pos.Size) > 1e-7 {
+	if math.Abs(openFee) > 1e-12 && math.Abs(pos.Size) > 1e-7 { // negative on a rebate
 		pos.EntryFeesUSDT += openFee
 	}
 

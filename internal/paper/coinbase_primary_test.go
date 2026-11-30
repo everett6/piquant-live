@@ -43,7 +43,7 @@ func TestCoinbasePrimaryFeedDropsUnconfiguredSymbols(t *testing.T) {
 }
 
 func TestNewDryRunEngineNilStreamLeavesFeedNil(t *testing.T) {
-	e, err := NewDryRunEngine(DefaultDryRunConfig(t.TempDir()), engine.NewSPSCRing(16), nil)
+	e, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(16), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

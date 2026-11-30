@@ -31,7 +31,7 @@ func TestTickFilterRejectsPrintButFollowsRealMoves(t *testing.T) {
 }
 
 func TestEngineIgnoresBadPrintForMarksAndKill(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.MaxDrawdownPct = 40
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(1024), nil)

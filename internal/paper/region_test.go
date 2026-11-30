@@ -11,7 +11,7 @@ import (
 )
 
 func TestApplyRegionProfileUS(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT", "ethusdt"}
 	cfg.BaseLeverage, cfg.MaxLeverage = 2.5, 3.5
 	cfg.TickSizes = map[string]float64{"BTCUSDT": 0.05} // explicit override must survive
@@ -29,7 +29,7 @@ func TestApplyRegionProfileUS(t *testing.T) {
 	}
 
 	ring := engine.NewSPSCRing(64)
-	eng, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(DefaultStreamConfig(), ring))
+	eng, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestApplyRegionProfileUS(t *testing.T) {
 }
 
 func TestApplyRegionProfileGlobalAndUnknown(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	before := cfg.MaxLeverage
 	if err := ApplyRegionProfile(&cfg, "global"); err != nil || cfg.MaxLeverage != before || cfg.SpotOnly {
 		t.Errorf("global must leave cfg unchanged (err=%v)", err)
@@ -65,7 +65,7 @@ func TestApplyRegionProfileGlobalAndUnknown(t *testing.T) {
 		{RegionBybit, false, 2.0, "https://api.bybit.com"},
 		{RegionDeribit, false, 2.0, "https://www.deribit.com"},
 	} {
-		c := DefaultDryRunConfig(t.TempDir())
+		c := testDryRunConfig(t.TempDir())
 		if err := ApplyRegionProfile(&c, tc.venue); err != nil {
 			t.Fatalf("ApplyRegionProfile(%q) failed: %v", tc.venue, err)
 		}
@@ -87,7 +87,7 @@ func TestBuildBinanceUSStreamURL(t *testing.T) {
 	if got != want {
 		t.Errorf("got %s\nwant %s", got, want)
 	}
-	if !strings.HasPrefix(BuildBinanceStreamURL(nil), "wss://data-stream.binance.vision:9443/stream?streams=btcusdt@") {
+	if !strings.HasPrefix(BuildBinanceStreamURL(nil), "wss://data-stream.binance.vision:9443/stream?streams=btcusdc@") {
 		t.Error("global URL changed unexpectedly")
 	}
 }
@@ -98,7 +98,7 @@ func TestLiveBinanceUSStream(t *testing.T) {
 		t.Skip("set TEST_LIVE_STREAM=1 to run the live Binance.US stream test")
 	}
 	syms := []string{"BTCUSDT", "BTCUSDC", "ETHUSDT"}
-	cfg := DefaultStreamConfig()
+	cfg := testStreamConfig()
 	cfg.Symbols = syms
 	cfg.Endpoint = BuildBinanceUSStreamURL(syms)
 	ring := engine.NewSPSCRing(8192)

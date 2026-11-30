@@ -540,7 +540,7 @@ PiQuant includes a continuous, autonomous 14-day ($1,000.00 USDT) dry-run engine
 # Standard 14-day dry run on pure live Binance feeds (fallback disabled by default):
 piquant dry-run --capital 1000 --duration-hours 336 --addr :8080
 
-# Opt-in to local synthetic fallback when offline (freezes mark prices & pauses quoting while down):
+# Flag the feed as fallback while offline or stale (no synthetic prices; marks frozen, quoting paused):
 piquant dry-run --fallback
 
 # Custom WebSocket URL (e.g. vision or US Binance feeds):

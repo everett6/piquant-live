@@ -145,7 +145,7 @@ func TestBybitStreamIngestorPushToRing(t *testing.T) {
 
 func TestDualVenueIngestorCreation(t *testing.T) {
 	ring := engine.NewSPSCRing(1024)
-	binanceCfg := DefaultStreamConfig()
+	binanceCfg := testStreamConfig()
 	bybitCfg := DefaultBybitStreamConfig()
 
 	dual := NewDualVenueIngestor(binanceCfg, bybitCfg, ring)

@@ -51,7 +51,7 @@ type BybitStreamConfig struct {
 func DefaultBybitStreamConfig() BybitStreamConfig {
 	return BybitStreamConfig{
 		Endpoint:      "wss://stream.bybit.com/v5/public/linear",
-		Symbols:       []string{"BTCUSDT", "ETHUSDT"},
+		Symbols:       DefaultSymbols(),
 		ReconnectBase: 500 * time.Millisecond,
 		ReconnectMax:  15 * time.Second,
 		PingInterval:  20 * time.Second,
@@ -82,7 +82,7 @@ func NewBybitStreamIngestor(cfg BybitStreamConfig, ring *engine.SPSCRing) *Bybit
 		cfg.Endpoint = DefaultBybitStreamConfig().Endpoint
 	}
 	if len(cfg.Symbols) == 0 {
-		cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
+		cfg.Symbols = DefaultSymbols()
 	}
 	if cfg.ReconnectBase <= 0 {
 		cfg.ReconnectBase = 500 * time.Millisecond

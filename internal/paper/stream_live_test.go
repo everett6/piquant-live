@@ -15,7 +15,7 @@ func TestLiveBinanceStreamIngestion60s(t *testing.T) {
 	}
 
 	ring := engine.NewSPSCRing(8192)
-	cfg := DefaultStreamConfig()
+	cfg := testStreamConfig()
 	cfg.EnableFallback = false // Strict live data only!
 
 	t.Logf("Initiating 60-second live Binance ingestion test with endpoint: %s", cfg.Endpoint)

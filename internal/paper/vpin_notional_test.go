@@ -8,7 +8,7 @@ import (
 
 // On a thin venue (Binance.US ~1.3 BTC/hour) coin-sized buckets never filled; notional buckets must.
 func TestVPIN_UsesNotionalBucketsOnThinVenue(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	cfg.Symbols = []string{"BTCUSDT"}
 	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(1024), nil)
 	if err != nil {
@@ -29,7 +29,7 @@ func TestVPIN_UsesNotionalBucketsOnThinVenue(t *testing.T) {
 }
 
 func TestVPINBucketPerVenue(t *testing.T) {
-	cfg := DefaultDryRunConfig(t.TempDir())
+	cfg := testDryRunConfig(t.TempDir())
 	if got := vpinBucketFor(cfg, "BTCUSDT"); got != vpinBucketUSDK {
 		t.Fatalf("default bucket = %v", got)
 	}

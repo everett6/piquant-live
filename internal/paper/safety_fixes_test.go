@@ -26,7 +26,7 @@ func TestHotReloadNeverExceedsConfiguredCapOrPins(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	cfg := DefaultDryRunConfig(dir)
+	cfg := testDryRunConfig(dir)
 	cfg.Symbols = []string{"BTCUSDT"}
 	cfg.BaseLeverage, cfg.MaxLeverage, cfg.ClipFraction = 1, 2, 0.1
 	cfg.PinBaseLeverage, cfg.PinMaxLeverage, cfg.PinClipFraction = true, true, true

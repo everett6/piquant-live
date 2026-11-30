@@ -136,7 +136,10 @@ func runDashboard(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	instance, _ := discovery.InstanceID(secretsDirOf(f.secretsDir))
+	instance, err := discovery.InstanceID(secretsDirOf(f.secretsDir))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: no stable instance id, the dashboard cannot recognise this board across restarts: %v\n", err)
+	}
 	logDir := f.logDir
 	if logDir == "" {
 		logDir = defaultLogDir()
@@ -195,12 +198,17 @@ func runAgent(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	instance, _ := discovery.InstanceID(secretsDirOf(f.secretsDir))
+	instance, err := discovery.InstanceID(secretsDirOf(f.secretsDir))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: no stable instance id, the dashboard cannot recognise this board across restarts: %v\n", err)
+	}
 	logDir := f.logDir
 	if logDir == "" {
 		logDir = defaultLogDir()
 	}
-	if lf, err := openLog(logDir, "engine.log"); err == nil {
+	if lf, err := openLog(logDir, "engine.log"); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: logging to stderr only: %v\n", err)
+	} else {
 		defer closeLog(lf)
 	}
 

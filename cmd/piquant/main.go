@@ -20,6 +20,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -128,6 +129,7 @@ func closeLog(f *os.File) {
 	if f == nil {
 		return
 	}
+	log.SetOutput(os.Stderr) // a late log line must not go to a closed file
 	_ = f.Sync()
 	_ = f.Close()
 }
@@ -207,8 +209,8 @@ func defaultLogDir() string {
 	return "logs"
 }
 
-// openLog points the standard logger at a file, keeping stderr as a fallback so
-// a missing directory can never silence the process.
+// openLog points the standard logger at stderr and a file, so the journal keeps
+// every line even when the file is unreadable or full.
 func openLog(dir, name string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("cannot create the log directory %s: %w", dir, err)
@@ -218,7 +220,7 @@ func openLog(dir, name string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot open %s: %w", p, err)
 	}
-	log.SetOutput(f)
+	log.SetOutput(io.MultiWriter(os.Stderr, f))
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	return f, nil
 }

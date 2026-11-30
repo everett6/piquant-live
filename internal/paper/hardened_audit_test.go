@@ -23,7 +23,7 @@ func TestJournalRecoveryFloatDustDivisionByZero(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	journalPath := cfg.JournalFile
 	_ = os.MkdirAll(filepath.Dir(journalPath), 0o755)
 
@@ -95,7 +95,7 @@ func TestEmergencyFlattenTakerFeeAccounting(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.CleanReset = true
 	cfg.InitialCapital = 1000.0
 	cfg.TakerFeeBps = 4.0 // 4 bps
@@ -116,16 +116,17 @@ func TestEmergencyFlattenTakerFeeAccounting(t *testing.T) {
 	pos.AvgEntryPrice = 70000.0
 	pos.MarkPrice = 71000.0
 
-	// Gross PnL = 0.01 * (71000 - 70000) = +10.0 USDT
-	// Notional = 0.01 * 71000 = 710.0 USDT
-	// Taker Fee = 710.0 * 0.0004 = 0.284 USDT
-	// Net PnL = 10.0 - 0.284 = +9.716 USDT
+	// The taker exit fills below the mark by KylesLambda * sqrt(qty) bps; PnL and fee follow that price.
+	slipBps := eng.cfg.KylesLambda * math.Sqrt(0.01)
+	closePrice := 71000.0 * (1 - slipBps*1e-4)
+	wantFee := 0.01 * closePrice * eng.cfg.TakerFeeBps * 1e-4
+	wantPnL := 0.01*(closePrice-70000.0) - wantFee
 	eng.emergencyFlattenLocked("TEST_EMERGENCY_HALT")
 	eng.mu.Unlock()
 
 	st := eng.State()
-	expectedCash := 1000.0 + (10.0 - 0.284)
-	if math.Abs(st.Cash-expectedCash) > 1e-4 {
+	expectedCash := 1000.0 + wantPnL
+	if math.Abs(st.Cash-expectedCash) > 1e-9 {
 		t.Fatalf("expected Cash to be %f after taker fee, got %f", expectedCash, st.Cash)
 	}
 	if pos.Size != 0.0 {
@@ -140,8 +141,8 @@ func TestEmergencyFlattenTakerFeeAccounting(t *testing.T) {
 	if liqFill.FeeUSDT <= 0 {
 		t.Fatalf("expected non-zero FeeUSDT on emergency liquidation, got %f", liqFill.FeeUSDT)
 	}
-	if math.Abs(liqFill.FeeUSDT-0.284) > 1e-4 {
-		t.Fatalf("expected FeeUSDT 0.284, got %f", liqFill.FeeUSDT)
+	if math.Abs(liqFill.FeeUSDT-wantFee) > 1e-9 || liqFill.Price != closePrice || liqFill.SlippageBps <= 0 {
+		t.Fatalf("want fee %f at %f, got %+v", wantFee, closePrice, liqFill)
 	}
 }
 
@@ -232,7 +233,7 @@ func TestMonthlyGainCapPreservationAndNoiseScratchElimination(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.CleanReset = true
 	cfg.InitialCapital = 200.00
@@ -326,7 +327,7 @@ func TestSpotOnlyModeAndTaxReserveAccounting(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate (default 0.65/0.35 rejects neutral-conviction opens)
 	cfg.Symbols = []string{"BTCUSDT", "ETHUSDT"}
 	cfg.InitialCapital = 200.0
@@ -456,7 +457,7 @@ func TestSpotOnlyModeAndTaxReserveAccounting(t *testing.T) {
 
 func TestHoles36_41_42_45_AdversarialAudit(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.InitialCapital = 50.0
 	cfg.MaxDrawdownPct = 2.0
 	cfg.SpotOnly = true

@@ -19,7 +19,7 @@ import (
 // 5. When the feed reconnects with a gapped market tick, resting quotes are not filled at stale prices.
 func TestFeedWatchdogCancelOnDisconnect(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.StateFile = filepath.Join(tmpDir, "dryrun_state.json")
 	cfg.JournalFile = filepath.Join(tmpDir, "dryrun_journal.jsonl")
 	cfg.Symbols = []string{"BTCUSDT"}
@@ -133,7 +133,7 @@ func TestPowerCutCheckpointAndJournalRecovery(t *testing.T) {
 	statePath := filepath.Join(tmpDir, "dryrun_state.json")
 	journalPath := filepath.Join(tmpDir, "dryrun_journal.jsonl")
 
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.StateFile = statePath
 	cfg.JournalFile = journalPath
 
@@ -236,7 +236,7 @@ func TestBackwardClockJumpProtection(t *testing.T) {
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "dryrun_state.json")
 
-	cfg := DefaultDryRunConfig(tmpDir)
+	cfg := testDryRunConfig(tmpDir)
 	cfg.StateFile = statePath
 
 	ring := engine.NewSPSCRing(1024)

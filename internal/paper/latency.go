@@ -37,6 +37,7 @@ type LatencyMonitor struct {
 	interval time.Duration
 	probe    func(ctx context.Context, addr string) (time.Duration, error)
 
+	wg       sync.WaitGroup
 	mu       sync.Mutex
 	samples  []float64
 	last     float64
@@ -82,7 +83,9 @@ func tcpHandshake(ctx context.Context, addr string) (time.Duration, error) {
 
 // Start probes immediately and then every interval until ctx is done.
 func (m *LatencyMonitor) Start(ctx context.Context) {
+	m.wg.Add(1)
 	go func() {
+		defer m.wg.Done()
 		t := time.NewTicker(m.interval)
 		defer t.Stop()
 		for {
@@ -95,6 +98,9 @@ func (m *LatencyMonitor) Start(ctx context.Context) {
 		}
 	}()
 }
+
+// Wait blocks until every started probe loop has returned. Cancel their context first.
+func (m *LatencyMonitor) Wait() { m.wg.Wait() }
 
 func (m *LatencyMonitor) probeOnce(ctx context.Context) {
 	d, err := m.probe(ctx, m.addr)
