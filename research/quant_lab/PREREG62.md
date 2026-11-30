@@ -56,3 +56,34 @@ break -25%. 2025-26 should be no better than REF.
 A pass earns a new, separately pre-registered forward paper ledger only, never live leverage. Fail: no reruns,
 no other lengths, levels, coins or detectors of this family. Result written by `run_round62.py` to
 `results/round62.json` and appended here.
+
+## Result (run once 2026-11-29, `results/round62.json`): **both FAIL** (rules 3, 4, 5, 6)
+
+| Arm (US futures) | Geo/mo | Max DD | Sharpe | A geo/mo | Stress geo/mo | DSR(844) | Mean gross of trend sleeve |
+|---|---|---|---|---|---|---|---|
+| REF (1x) | +2.43% | -19.7% | 1.555 | +0.11% | +0.92% | 0.809 | 0.36 |
+| BULL15 | +2.84% | -21.4% | 1.402 | +0.06% | +0.82% | 0.680 | 0.45 |
+| CONST15 (k = 1.362) | +2.88% | -23.3% | 1.462 | +0.01% | +0.95% | 0.735 | 0.45 |
+| BULL20 | +2.94% | -23.3% | 1.256 | -0.01% | +0.68% | 0.532 | 0.51 |
+| CONST20 (k = 1.723) | +3.17% | -26.8% | 1.386 | -0.08% | +0.96% | 0.664 | 0.51 |
+
+Rules 1 (return lift) and 2 (DD) pass; return rises 0.4-0.5 points a month, but risk rises more and, at the same
+average exposure, constant leverage has a higher return and Sharpe than the detector (the detector's max DD was
+1.9 and 3.5 points shallower). In 2025-07 onward both levered candidates earn less than 1x.
+
+Detector: bull 53.6% of days, 27 episodes, BTC rose in only 7 of them (three long ones: 2020-21 +274%, 2023-24
++100%, 2024-25 +16%). Flagged days fell inside bull months 51.2% of the time (base rate 46.5%). It caught 59.1%
+of bull-month days. Mean next-20-day BTC return +3.5% flagged, +2.4% not. On 66 days after the 2022 low, off 35
+days after the 2021 high (BTC -30.8% inside that episode) and 11 days after the 2025 high.
+
+Spot Q51 by one-way cost (integrity check matched PREREG51):
+
+| One-way cost | Geo/mo | Max DD | Sharpe | A geo/mo | Turnover x equity/yr |
+|---|---|---|---|---|---|
+| 3 bps (published) | +2.64% | -19.3% | 1.670 | +0.30% | 9.4 |
+| 30 bps | +2.39% | -20.1% | 1.540 | +0.05% | 9.2 |
+| 50 bps (Coinbase entry maker, reported) | +2.21% | -20.6% | 1.443 | -0.11% | 9.0 |
+| 90 bps (Coinbase entry taker, reported) | +1.85% | -21.5% | 1.251 | -0.38% | 8.6 |
+
+Predictions: both FAIL (right); BULL20 worse than -25% (wrong, -23.3%); not better than REF recently (right).
+Closed: no other lengths, levels, coins or detectors of this family; nothing is wired to leverage.
