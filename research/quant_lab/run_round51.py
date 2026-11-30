@@ -56,6 +56,7 @@ def simulate_multi_asset_volparity_spot(
     dd_full: float = 0.20,
     dd_floor: float = 0.40,
     vol_window: int = 20,
+    inv_vol_override: dict[str, np.ndarray] | None = None,  # PREREG64; None = the published 20-day rule
 ) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
     """Strictly causal close-to-close multi-asset inverse-vol-parity portfolio simulation."""
     idx = assets["BTC"].index
@@ -73,7 +74,7 @@ def simulate_multi_asset_volparity_spot(
         vol = px.pct_change().rolling(vol_window, min_periods=10).std()
         valid = px.notna() & vol.notna() & (vol > 1e-6) & pos_map[c].reindex(idx).notna()
         iv = np.where(valid.to_numpy(), 1.0 / np.maximum(vol.fillna(1.0).to_numpy(dtype=float), 1e-4), 0.0)
-        inv_vol[c] = iv
+        inv_vol[c] = iv if inv_vol_override is None else inv_vol_override[c]
 
     # Normalize inverse-vol weights causally at each close t
     weights = {c: np.zeros(n, dtype=float) for c in coins}
