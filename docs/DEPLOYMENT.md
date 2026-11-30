@@ -163,11 +163,10 @@ Already in place before this (`/etc/sysctl.d/99-piquant-rt.conf`): 16 MB socket 
 swappiness 1. The performance CPU governor was also already set.
 
 Not done, on purpose:
-- **No custom kernel or kernel bypass.** DPDK/AF_XDP-style bypass saves microseconds, while the WiFi hop and the
+- **No custom kernel or kernel bypass.** DPDK/AF_XDP-style bypass saves microseconds, while the
   internet path to the exchanges cost tens to hundreds of milliseconds. A custom kernel on the remote recorder could
   also leave it unbootable.
 - **The 16K-page kernel is not switched on.** `kernel=kernel8.img` keeps 4K pages, which Waydroid needs.
 - **No tmpfs for data.** The Linux page cache already keeps the data in RAM: 5.4 GB of the 8 GB is cache.
 
-The biggest remaining win needs a person: **get the Ethernet cable to link** (`eth0` shows no carrier and 0 link changes since boot, so the cable is not making contact at one end). WiFi to the router averages
-14–40 ms with spikes over 100 ms; a cable would be about 1 ms.
+The Ethernet cable now links at 1 Gb/s (checked 2026-11-30), which removed the WiFi hop (14–40 ms to the router).

@@ -31,6 +31,11 @@ row "disk free (home)" "$(df -h ~ | awk 'NR==2{print $4" free, "$5" used"}')"
 row "clock" "$(timedatectl show -p NTPSynchronized --value 2>/dev/null | sed 's/yes/NTP synced/;s/no/NOT synced/')"
 row "DNS" "$(if [ -r /etc/resolv.conf ]; then awk '/^[[:space:]]*nameserver[[:space:]]+/{printf "%s%s", sep, $2; sep=", "} END{if(!sep) printf "none"}' /etc/resolv.conf; else echo "unreadable"; fi)"
 row "kernel cmdline extras" "$(tr ' ' '\n' </proc/cmdline | grep -E 'isolcpus|nohz_full|rcu_nocbs|nosoftlockup' | tr '\n' ' ')"
+for o in nohz_full:CONFIG_NO_HZ_FULL rcu_nocbs:CONFIG_RCU_NOCB_CPU transparent_hugepage:CONFIG_TRANSPARENT_HUGEPAGE; do
+  if grep -q "${o%%:*}=" /proc/cmdline && [ -r "/boot/config-$(uname -r)" ] && ! grep -q "^${o##*:}=y" "/boot/config-$(uname -r)"; then
+    row "  ${o%%:*}" "ignored: this kernel is built without ${o##*:}"
+  fi
+done
 row "hardware watchdog" "$(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null) (0 = off)"
 echo "Kernel messages this boot (errors that matter)"
 sudo dmesg 2>/dev/null | grep -i -E 'under-voltage|mmc.*(error|timeout)|nvme.*(error|timeout)|I/O error|EXT4-fs error|rcu.*stall|hung_task|blocked for more than|Out of memory|oom-kill|soft lockup' | tail -8 | sed 's/^/  /' || true

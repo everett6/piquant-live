@@ -448,7 +448,7 @@ cd piquant-release
 # 2. Run the automated installer (auto-detects architecture: arm64 or armv7)
 sudo ./scripts/install.sh auto standalone
 
-# 3. Apply low-latency Linux kernel tuning (locks 2.4 GHz, isolcpus, busy polling)
+# 3. Apply low-latency Linux kernel tuning (governor, isolcpus, busy polling)
 sudo ./scripts/tune-kernel.sh apply
 
 # 4. Reboot once to activate kernel cmdline core isolation (isolcpus=2,3)
@@ -518,11 +518,13 @@ Run the automated kernel tuning utility:
 sudo ./scripts/tune-kernel.sh apply
 ```
 This automatically configures:
-- **`arm_boost=1`** in `/boot/firmware/config.txt` (locks Cortex-A76 clock at 2.4 GHz).
-- **Core Isolation** in `/boot/firmware/cmdline.txt`: `isolcpus=2,3 nohz_full=2,3 rcu_nocbs=2,3`.
+- **`arm_boost=1`** in `/boot/firmware/config.txt` (where it is not set already).
+- **Core Isolation** in `/boot/firmware/cmdline.txt`: `isolcpus=2,3`, plus `nohz_full` and `rcu_nocbs` on kernels built with them (the stock Pi kernel is not).
 - **IRQ Steering**: Hardware PCIe/RP1 Ethernet interrupts steered to Cores 0 & 1 (`irqaffinity=0,1`).
 - **Network Busy-Polling**: Socket latency reduction via `net.core.busy_poll=50` and `net.core.busy_read=50`.
-- **Memory Locking**: Unlimited `mlockall` and zero-swap pressure (`vm.swappiness=1`).
+- **Little swapping**: `vm.swappiness=1`.
+
+[docs/KERNEL_TUNING.md](docs/KERNEL_TUNING.md) has the measured effect of each setting.
 
 Reboot to apply the kernel parameters:
 ```bash
@@ -656,7 +658,6 @@ PiQuant doctor: OK (all checks passed)
   CPU Cores:        4 (Cores 2 & 3 Isolated via isolcpus)
   Governor:         performance (Locked 2.4 GHz)
   Thermal Zone:     44.2°C (BCM2712 Throttle Bitmask: 0x0 Nominal)
-  Memory Lock:      Unlimited (mlockall enabled)
   Secrets File:     /etc/piquant/secrets (mode 0600)
 ```
 
