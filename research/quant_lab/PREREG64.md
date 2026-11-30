@@ -46,3 +46,21 @@ next-day forecast moves faster than the 20-day measure, so turnover rises and co
 A pass earns a separate pre-registered forward paper ledger next to Q51, never a replacement by itself. Fail: no
 other HAR horizon, smoothing, blend with RV20, coin set or realized-volatility estimator for Q51's weights.
 Result from `run_round64.py` to `results/round64.json`, appended here.
+
+## Result (run once 2026-11-30, `results/round64.json`): **FAIL** (rules 1, 2, 4, 5, 7)
+
+REF reproduced PREREG51. SOL 5-minute data: 573,042 bars, 99.8% of days complete, closes match the daily file
+(median difference 0, max 0.14%).
+
+| One-way cost | REF geo / DD / Sharpe / A / turnover | HAR geo / DD / Sharpe / A / turnover |
+|---|---|---|
+| 3 bps | +2.641 / -19.3% / 1.670 / +0.305 / 9.4x | +2.609 / -19.5% / 1.651 / +0.285 / 10.6x |
+| 30 bps | +2.394 / -20.1% / 1.540 / +0.045 / 9.2x | +2.331 / -20.3% / 1.506 / +0.031 / 10.3x |
+| 50 bps | +2.208 / -20.6% / 1.443 / -0.107 / 9.0x | +2.130 / -20.8% / 1.400 / -0.126 / 10.1x |
+| 90 bps | +1.847 / -21.5% / 1.251 / -0.377 / 8.6x | +1.733 / -21.8% / 1.187 / -0.400 / 9.5x |
+
+Rules 3 (DD within 0.5) and 6 (DSR 0.871) pass. HAR is slightly worse on every measure at every cost; the bootstrap
+has it ahead in 15.8% of draws. Daily returns correlate 0.998 with REF and coin weights differ by 2.5 points on
+average, so a better volatility forecast changes little, and 13% more turnover costs money. HAR is ahead in 2021 and
+2025 only. Fallback used on 3.2% of days, last on 2021-09-14. Predictions: FAIL, small change, higher turnover
+(all right). Closed: no other HAR horizon, smoothing, blend, coin set or estimator for Q51's weights.
