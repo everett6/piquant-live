@@ -1,0 +1,21 @@
+[Unit]
+Description=PiQuant nightly gap backfill (started by piquant-discover.service)
+After=network-online.target
+Wants=network-online.target
+Documentation=https://github.com/everett6/piquant-live
+
+[Service]
+NoNewPrivileges=true
+Type=oneshot
+User=everett
+
+# Pin strictly away from Core 2 (piquant-collect) and Core 3 (piquant).
+CPUAffinity=0 1
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=1800M
+TimeoutStartSec=900
+
+# Rescans the last 3 days so a run that was cut short is finished the next night. Capped at 12 min: SIGTERM flushes
+# what it fetched (2026-11-27: a 700k-trade gap ran into TimeoutStartSec and nothing else ran).
+ExecStart=/bin/bash -lc 'exec timeout 720 /usr/local/bin/piquant backfill-gaps --dir /home/everett/piquant-collect --from "$(date -u -d "3 days ago" +%%Y-%%m-%%d)" --to "$(date -u -d yesterday +%%Y-%%m-%%d)"'
