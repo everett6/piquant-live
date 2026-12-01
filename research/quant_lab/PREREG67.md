@@ -86,7 +86,7 @@ seen after the fact and correlations this small cannot pay the costs. A cause wa
 
 **Reported.** Forecast size (mean |w'z|) 0.06, m below 1 on 43% / 46% of bars and below 0.9 on 26% / 27%. Average yearly
 weights are all within +/-0.022 and change sign between years. Out of sample the mean of `z y` is positive
-for s2 to s5 and s7 to s10 on both coins (+0.006 to +0.051). The trend book already holds that. Turnover 17.4 against LINE's 14.0 a year.
+for s2 to s5 and s7 to s10 on both coins (+0.006 to +0.051). Most of these measure trend, which the book already follows (not tested). Turnover 17.4 against LINE's 14.0 a year.
 
 Code choices the rule left open, fixed before the run: `sd` is zero-mean and includes bar t; the funding loader starts 2020-01-01, so
 signals 10 and 11 are 0 until about April 2020; funding settled exactly at a close is not used; "updates start
