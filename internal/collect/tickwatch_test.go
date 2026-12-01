@@ -8,7 +8,7 @@ import (
 
 func TestCheckTicks(t *testing.T) {
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	ok := TickStatus{UpdatedAt: now, Connected: map[string]bool{"coinbase": true, "kraken": true},
+	ok := TickStatus{UpdatedAt: now, Level2: true, Connected: map[string]bool{"coinbase": true, "kraken": true},
 		LastTrade: map[string]int64{"BTC-USD": now.UnixMilli(), "binanceus-BTCUSDT": now.Add(-3 * time.Hour).UnixMilli()},
 		TradeGaps: map[string]int64{"BTC-USD": 2}}
 	if p := CheckTicks(nil, ok, now); len(p) != 0 {
@@ -21,6 +21,12 @@ func TestCheckTicks(t *testing.T) {
 	bad.TradeGaps = map[string]int64{"BTC-USD": 5}
 	if p := CheckTicks(nil, bad, now); len(p) != 2 { // first check: no disconnect or gap verdicts yet
 		t.Fatalf("first check: %+v", p)
+	}
+	noWrite := ok
+	noWrite.Level2 = false
+	noWrite.LastError = map[string]string{"flush": "permission denied", "kraken": "EOF"}
+	if p := CheckTicks(&ok, noWrite, now); len(p) != 2 || p[0].Key != "ticks-flush" || p[1].Key != "ticks-level2" {
+		t.Fatalf("write error and lost order book: %+v", p)
 	}
 	prevDown := ok
 	prevDown.Connected = map[string]bool{"coinbase": true, "kraken": false}

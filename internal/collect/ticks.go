@@ -633,6 +633,8 @@ func (r *TickRecorder) flush() error {
 			r.status.LastError = map[string]string{}
 		}
 		r.status.LastError["flush"] = errors.Join(flushErrs...).Error()
+	} else {
+		delete(r.status.LastError, "flush")
 	}
 	b, err := json.MarshalIndent(r.status, "", "  ")
 	r.mu.Unlock()

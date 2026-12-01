@@ -33,6 +33,13 @@ func CheckTicks(prev *TickStatus, cur TickStatus, now time.Time) []TickProblem {
 	if cur.Paused {
 		out = append(out, TickProblem{"ticks-paused", "tick writing paused (free disk below the guard)"})
 	}
+	if e := cur.LastError["flush"]; e != "" {
+		out = append(out, TickProblem{"ticks-flush", "cannot write tick files (rows are lost after 64 MB): " + e})
+	}
+	if cur.Connected["coinbase"] && !cur.Level2 {
+		out = append(out, TickProblem{"ticks-level2", "Coinbase order books are not recorded (level2 refused; restart " +
+			"the recorder to retry)"})
+	}
 	venues := make([]string, 0, len(cur.Connected))
 	for v := range cur.Connected {
 		venues = append(venues, v)
