@@ -495,6 +495,7 @@ func runDryRun(ctx context.Context, args []string) error {
 		paperCfg.OrderLatency = time.Duration(f.orderLatencyMs * float64(time.Millisecond))
 	}
 
+	paperCfg.AuditPath = paper.DefaultAuditPath()
 	dryRunEngine, err := paper.NewDryRunEngine(paperCfg, ring, ingestor)
 	if err != nil {
 		return fmt.Errorf("failed to initialize dry run engine: %w", err)

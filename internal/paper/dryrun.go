@@ -39,6 +39,7 @@ type DryRunConfig struct {
 	KylesLambda            float64       // Slippage coefficient on taker orders (bps per unit volume, default: 0.25)
 	StateFile              string        // Path to checkpoint state (default: data/paper/dryrun_state.json)
 	JournalFile            string        // Path to trade journal (default: data/paper/dryrun_journal.jsonl)
+	AuditPath              string        // Append trade-audit snapshots here; empty = off (see DefaultAuditPath)
 	CheckpointFreq         time.Duration // Interval to save state (default: 5 * time.Second)
 	OrderLatency           time.Duration // Feed + order placement latency before maker order is active (default: 50ms)
 	EnableAllModels        bool          // Re-enable models disabled by ablation gate in the ensemble (default: false)
@@ -460,6 +461,12 @@ type DryRunEngine struct {
 	journalWg        sync.WaitGroup
 	journalSyncCount atomic.Int64
 	journalDropped   atomic.Int64
+
+	// Trade audit export (audit_export.go)
+	auditStart  time.Time
+	riskState   atomic.Int32 // last riskSafeguard state; the safeguard itself has no lock
+	fatalErrors atomic.Int64
+	lastFatal   atomic.Pointer[string]
 
 	mu    sync.RWMutex
 	state DryRunState
@@ -1099,6 +1106,11 @@ func (e *DryRunEngine) Start(ctx context.Context) {
 	go e.runExecutionLoop(subCtx)
 	go e.runCheckpointLoop(subCtx)
 	go e.runFeedWatchdog(subCtx)
+	if e.cfg.AuditPath != "" {
+		e.auditStart = time.Now()
+		e.wg.Add(1)
+		go e.runAuditLoop(subCtx, auditPollEvery, auditFirstAfter)
+	}
 }
 
 // Stop terminates the engine, cancels all resting orders, optionally auto-liquidates open inventory to cash, and checkpoints state.
@@ -1243,15 +1255,15 @@ func (e *DryRunEngine) runJournalWriter() {
 		line, ok := <-e.journalCh
 		if !ok {
 			if err := e.journal.Sync(); err != nil {
-				log.Printf("[DryRunEngine] journal sync on close failed: %v", err)
+				e.noteFatal("journal sync on close", err)
 			}
 			if err := e.journal.Close(); err != nil {
-				log.Printf("[DryRunEngine] journal close failed: %v", err)
+				e.noteFatal("journal close", err)
 			}
 			return
 		}
 		if _, err := e.journal.Write(line); err != nil {
-			log.Printf("[DryRunEngine] journal write failed: %v", err)
+			e.noteFatal("journal write", err)
 		}
 		closed := false
 	drain:
@@ -1263,19 +1275,19 @@ func (e *DryRunEngine) runJournalWriter() {
 					break drain
 				}
 				if _, err := e.journal.Write(next); err != nil {
-					log.Printf("[DryRunEngine] journal write failed: %v", err)
+					e.noteFatal("journal write", err)
 				}
 			default:
 				break drain
 			}
 		}
 		if err := e.journal.Sync(); err != nil {
-			log.Printf("[DryRunEngine] journal sync failed: %v", err)
+			e.noteFatal("journal sync", err)
 		}
 		e.journalSyncCount.Add(1)
 		if closed {
 			if err := e.journal.Close(); err != nil {
-				log.Printf("[DryRunEngine] journal close failed: %v", err)
+				e.noteFatal("journal close", err)
 			}
 			return
 		}
@@ -1528,7 +1540,7 @@ func (e *DryRunEngine) runCheckpointLoop(ctx context.Context) {
 			e.maybeEvaluateGoalLocked(now)
 			e.mu.Unlock()
 			if err := e.saveCheckpoint(); err != nil {
-				log.Printf("[DryRunEngine] periodic checkpoint failed: %v", err)
+				e.noteFatal("periodic checkpoint", err)
 			}
 		}
 	}
@@ -2894,6 +2906,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		currDD := e.state.MaxDrawdownPct
 		e.mu.RUnlock()
 		rState, rReason := e.riskSafeguard.OnTick(currEq, spreadBps, liveVpin, now)
+		e.riskState.Store(int32(rState))
 		if rState == StateTripped && currDD >= e.cfg.MaxDrawdownPct {
 			e.mu.Lock()
 			e.state.CircuitHalted = true
