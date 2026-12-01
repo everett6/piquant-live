@@ -2525,8 +2525,8 @@ const indexHTML = `<!doctype html>
     // Dynamic Hero Header
     var windowTitle = presetName === "7d" ? "Last Week (7d)" : (presetName === "30d" ? "Last Month (30d)" : "2-Week (14d)");
     if ($("heroText")) {
-      $("heroText").textContent = windowTitle + " Autonomous Run — " + (isHalted ? "HALTED" : (isDown ? "RECONNECTING (QUOTING PAUSED)" : "ACTIVE")) + " (Day " + dDays + " of " + targetDays + " \u2022 " + dRem + "h left \u2022 " + dSign + num(dRet, 2) + "%)";
-      $("heroText").style.color = isHalted ? "var(--bad)" : (isDown ? "var(--warn)" : "var(--accent)");
+      $("heroText").textContent = windowTitle + " Autonomous Run — " + (isHalted ? "HALTED" : (isDown ? "RECONNECTING (QUOTING PAUSED)" : (st.entry_block ? "ACTIVE (ENTRY BLOCK)" : "ACTIVE"))) + " (Day " + dDays + " of " + targetDays + " \u2022 " + dRem + "h left \u2022 " + dSign + num(dRet, 2) + "%)";
+      $("heroText").style.color = isHalted ? "var(--bad)" : (isDown || st.entry_block ? "var(--warn)" : "var(--accent)");
     }
 
     // Overview Tab Mission Control Card
@@ -2634,8 +2634,8 @@ const indexHTML = `<!doctype html>
       $("ptBreakerPill").className = "pill " + (isHalted ? "bad" : "ok");
     }
     if ($("ptStatusPill")) {
-      $("ptStatusPill").textContent = isHalted ? "Engine: Halted" : (isDown ? "Engine: Quoting Paused (Protecting Capital)" : "Engine: Quoting Active");
-      $("ptStatusPill").className = "pill " + (isHalted ? "bad" : (isDown ? "warn" : "ok"));
+      $("ptStatusPill").textContent = isHalted ? "Engine: Halted" : (isDown ? "Engine: Quoting Paused (Protecting Capital)" : (st.entry_block ? "Entry block: " + st.entry_block : "Engine: Quoting Active"));
+      $("ptStatusPill").className = "pill " + (isHalted ? "bad" : (isDown || st.entry_block ? "warn" : "ok"));
     }
     if ($("ptFeedPill")) {
       $("ptFeedPill").textContent = isDown ? "Feed: Reconnecting..." : "Feed: Binance WebSocket Live";

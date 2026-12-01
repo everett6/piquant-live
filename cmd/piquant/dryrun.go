@@ -745,6 +745,9 @@ func printDryRunStatus(stateFile string, showDebug ...bool) error {
 	if st.CircuitHalted {
 		fmt.Printf(" Circuit Halt:    %s\n", st.CircuitHaltReason)
 	}
+	if st.EntryBlock != "" {
+		fmt.Printf(" Entry block:     %s\n", st.EntryBlock)
+	}
 	if g := st.Goal; g.MonthlyTargetPct > 0 {
 		fmt.Println("-------------------------------------------------------")
 		fmt.Printf(" Goal Controller: %s\n", g.Status)

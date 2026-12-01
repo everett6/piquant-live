@@ -237,6 +237,7 @@ type DryRunState struct {
 	Expectancy             ExpectancyState                  `json:"expectancy"`                   // Net bps per trade by exit reason vs breakeven
 	TrendGate              *TrendGateState                  `json:"trend_gate,omitempty"`         // Daily SMA50 regime gating new MFT entries
 	ExpectancyBreakerOn    bool                             `json:"expectancy_breaker_on"`        // New entries stopped: negative edge confirmed
+	EntryBlock             string                           `json:"entry_block,omitempty"`        // Why no new entry is possible now; empty = none known
 	Latency                LatencySnapshot                  `json:"latency"`                      // Measured venue latency and chosen strategy regime
 	MFTDiagnostics         map[string]MFTDiagnosticSnapshot `json:"mft_diagnostics,omitempty"`    // Real-time MFT decision telemetry per symbol
 	LastJournalSeq         uint64                           `json:"last_journal_seq,omitempty"`
@@ -692,6 +693,49 @@ func (e *DryRunEngine) trendEntryAllowed(side string, now time.Time) bool {
 		return e.trendGate.AllowLongEntry(now)
 	}
 	return e.trendGate.AllowShortEntry(now)
+}
+
+// entryBlockLocked says in words why new entries are impossible right now (display only; the gates themselves
+// decide in trendEntryAllowed and applyFuturesSizing). Caller holds e.mu.
+func (e *DryRunEngine) entryBlockLocked(now time.Time) string {
+	var why []string
+	if e.cfg.MFTEntriesOff {
+		why = append(why, "entries are switched off")
+	}
+	if e.clockGuard != nil {
+		if ok, reason := e.clockGuard.Status(); !ok {
+			why = append(why, "clock: "+reason)
+		}
+	}
+	if e.trendGate != nil {
+		switch g := e.trendGate.Snapshot(now); g.Regime {
+		case "DOWN":
+			why = append(why, fmt.Sprintf("trend gate: BTC daily close %.0f is not above its 50-day average %.0f", g.Close, g.SMA))
+		case "UNKNOWN":
+			why = append(why, "trend gate: no fresh daily trend")
+		}
+	}
+	if e.state.ExpectancyBreakerOn {
+		why = append(why, "negative edge confirmed")
+	}
+	if !e.cfg.SpotOnly {
+		lev := e.state.Leverage.EffectiveLeverage
+		if e.cfg.MaxLeverage > 0 && lev > e.cfg.MaxLeverage {
+			lev = e.cfg.MaxLeverage
+		}
+		for _, sym := range e.cfg.Symbols {
+			sym = strings.ToUpper(sym)
+			pos := e.state.Positions[sym]
+			if pos == nil || pos.Size != 0 || lev <= 0 {
+				continue
+			}
+			// shortcut: checks the leverage cap only, not the per-contract risk cap; add it if that cap ever binds first
+			if one := e.contractSize(sym) * pos.MarkPrice; one > e.state.Equity*lev {
+				why = append(why, fmt.Sprintf("%s: one contract is $%.0f, the limit is $%.0f", sym, one, e.state.Equity*lev))
+			}
+		}
+	}
+	return strings.Join(why, "; ")
 }
 
 // SetMarketFeed replaces the primary market feed (call before Start).
@@ -1423,6 +1467,7 @@ func (e *DryRunEngine) State() DryRunState {
 		tg := e.trendGate.Snapshot(now)
 		cp.TrendGate = &tg
 	}
+	cp.EntryBlock = e.entryBlockLocked(now)
 
 	if e.cbOracle != nil {
 		cbSnap := e.cbOracle.Snapshot()
@@ -1734,6 +1779,7 @@ func (e *DryRunEngine) maybeTriggerAutoRecalibrationLocked(symbol string) {
 func (e *DryRunEngine) saveCheckpoint() error {
 	e.mu.Lock()
 	now := time.Now()
+	e.state.EntryBlock = e.entryBlockLocked(now)
 
 	// Guard against un-synced clock on Raspberry Pi cold boot without RTC battery (fake-hwclock / 1970)
 	minSanityDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

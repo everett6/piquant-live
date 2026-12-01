@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -54,5 +55,50 @@ func TestEngineTrendEntryAllowed(t *testing.T) {
 	e.cfg.MFTEntriesOff = true
 	if e.trendEntryAllowed("BUY", now) {
 		t.Fatal("MFT entries off must block even in an UP regime")
+	}
+}
+
+func TestEntryBlockReason(t *testing.T) {
+	e := newExitTestEngine(t, func(c *DryRunConfig) {
+		c.ContractSizes = map[string]float64{"BTC": 0.01, "ETH": 0.10}
+		c.SpotOnly = false
+		c.MaxLeverage = 2
+	})
+	set := func(btc float64) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.state.Equity = 200
+		e.state.Leverage.EffectiveLeverage = 5 // capped at 2x by MaxLeverage
+		e.state.Positions["BTCUSDT"] = &Position{Symbol: "BTCUSDT", MarkPrice: btc}
+		e.state.Positions["ETHUSDT"] = &Position{Symbol: "ETHUSDT", MarkPrice: 1700}
+	}
+	set(30000)
+	if got := e.State().EntryBlock; got != "" {
+		t.Fatalf("nothing blocks: %q", got)
+	}
+	set(60000)
+	if got := e.State().EntryBlock; got != "BTCUSDT: one contract is $600, the limit is $400" {
+		t.Fatalf("contract size: %q", got)
+	}
+	g := NewTrendGate(48 * time.Hour)
+	e.SetTrendGate(g)
+	if got := e.State().EntryBlock; !strings.Contains(got, "no fresh daily trend") {
+		t.Fatalf("unknown trend: %q", got)
+	}
+	g.Set(false, 59540, 72836, time.Now())
+	if got := e.State().EntryBlock; !strings.Contains(got, "BTC daily close 59540 is not above its 50-day average 72836") {
+		t.Fatalf("down trend: %q", got)
+	}
+	set(30000)
+	g.Set(true, 2, 1, time.Now())
+	e.SetClockGuard(&fakeClock{ok: false})
+	e.cfg.MFTEntriesOff = true
+	if got := e.State().EntryBlock; !strings.Contains(got, "entries are switched off; clock: ") {
+		t.Fatalf("off and clock: %q", got)
+	}
+	e.state.Positions["BTCUSDT"].Size = 0.01
+	e.state.Positions["BTCUSDT"].MarkPrice = 60000
+	if got := e.State().EntryBlock; strings.Contains(got, "BTCUSDT") {
+		t.Fatalf("an open position is not a size block: %q", got)
 	}
 }
