@@ -55,29 +55,29 @@ def integrity(ctx: dict) -> None:
         assert got == KNOWN[name], (name, got)
 
 
-def evaluate(data: dict) -> dict:
-    ctx, full = data["ctx"], data["b6"]
-    days = ctx["btc"].index
-    assert all(b.index[-1] < lab.DISCOVERY_END for b in full.values()) and days[-1] < lab.DISCOVERY_END
-    b6 = {c: b[b.index >= START] for c, b in full.items()}
-    idx = b6["BTC"].index
-    sig = {c: S.trend_prob(full[c]["c"]) for c in COINS}
+def scored(data: dict) -> dict:
+    return {c: b[b.index >= START] for c, b in data["b6"].items()}
+
+
+def sim(data: dict, h: dict, taker, slip, funding, carry="c1_base") -> pd.Series:
+    b6, ctx = scored(data), data["ctx"]
+    return S40.simulate_6h_qd_carry(b6["BTC"], b6["ETH"], h["BTC"], h["ETH"], ctx[carry], ctx["rate"], taker_bps=taker,
+                                    slip_bps=slip, funding_bps_h=funding, **SHARES).reindex(ctx["btc"].index).fillna(0.0)
+
+
+def judge(data: dict, books: dict, seed: int, extra: dict | None = None) -> dict:
+    """PREREG66's nine rules. `books` is {coin: (BASE4, candidate)} on the full grid; `extra` adds reported-only books."""
+    ctx, b6 = data["ctx"], scored(data)
+    days, idx = ctx["btc"].index, b6["BTC"].index
+    assert all(b.index[-1] < lab.DISCOVERY_END for b in b6.values()) and days[-1] < lab.DISCOVERY_END
     held = {"BASE4": {}, "CAND": {}, "DELAY": {}, "LINE": {}}
     const = {}
-    for c in COINS:
-        base, cand = S.books(full[c], sig[c]["p"])
+    for c, (base, cand) in books.items():
         for k, h in (("BASE4", base), ("CAND", cand), ("DELAY", cand.shift(1).fillna(0.0))):
             held[k][c] = h.reindex(b6[c].index)
         const[c] = float(held["CAND"][c].mean() / held["BASE4"][c].mean())
         held["LINE"][c] = held["BASE4"][c] * const[c]
-    for drop in ("k", "e", "u"):
-        use = tuple(x for x in ("k", "e", "u") if x != drop)
-        held[f"no_{drop}"] = {c: S.books(full[c], S.trend_prob(full[c]["c"], use)["p"])[1].reindex(b6[c].index)
-                              for c in COINS}
-
-    def sim(h, taker, slip, funding, carry="c1_base"):
-        return S40.simulate_6h_qd_carry(b6["BTC"], b6["ETH"], h["BTC"], h["ETH"], ctx[carry], ctx["rate"],
-                                        taker_bps=taker, slip_bps=slip, funding_bps_h=funding, **SHARES).reindex(days).fillna(0.0)
+    held |= extra or {}
 
     def met(r):
         m = ctx["extended_metrics"](r, ctx["reg"])
@@ -87,24 +87,24 @@ def evaluate(data: dict) -> dict:
             "max_underwater_days": int(ctx["S42"].drawdown_diagnostics(r)["max_underwater_days"])}
 
     sp, fs, fu = lab.US_SPOT, lab.US_FUTURES_STRESS, lab.US_FUTURES
-    spot = {k: sim(h, sp.taker_bps, sp.slip_bps, sp.funding_bps_h) for k, h in held.items()}
+    spot = {k: sim(data, h, sp.taker_bps, sp.slip_bps, sp.funding_bps_h) for k, h in held.items()}
     spot["Q42"] = q42_daily(ctx, sp)
     spot["S36"] = q42_daily(ctx, sp, data["qd"], trend_share=0.70, carry_share=0.30,
                             dd_start=ctx["S36"].DD_START, dd_full=ctx["S36"].DD_FULL, dd_floor=ctx["S36"].DD_FLOOR)
     spot["CAND_minus_3_best_days"] = spot["CAND"].drop(spot["CAND"].nlargest(3).index).reindex(days).fillna(0.0)
     res = {"spot": {k: met(r) for k, r in spot.items()}}
     three = ("BASE4", "CAND", "LINE")
-    res["stress"] = {k: met(sim(held[k], fs.taker_bps, fs.slip_bps, fs.funding_bps_h, "c1_stress")) for k in three}
-    res["futures"] = {k: met(sim(held[k], fu.taker_bps, fu.slip_bps, fu.funding_bps_h)) for k in three}
+    res["stress"] = {k: met(sim(data, held[k], fs.taker_bps, fs.slip_bps, fs.funding_bps_h, "c1_stress")) for k in three}
+    res["futures"] = {k: met(sim(data, held[k], fu.taker_bps, fu.slip_bps, fu.funding_bps_h)) for k in three}
     for bps in (50, 90):
-        res[f"spot_{bps}bps"] = {k: met(sim(held[k], bps - 1.0, 1.0, 0.0)) for k in three}
+        res[f"spot_{bps}bps"] = {k: met(sim(data, held[k], bps - 1.0, 1.0, 0.0)) for k in three}
 
     sharpe = lambda r: float(r.mean() / r.std())
     blocks = []
     for _, te in FS.purged_embargoed_splits(len(idx), 5, purge_bars=40, embargo_bars=40):
         m = (days >= idx[te[40]].ceil("D")) & (days <= idx[te[-1]].normalize())
         blocks.append((sharpe(spot["CAND"][m]) - sharpe(spot["LINE"][m])) * float(np.sqrt(365)))
-    share = S64.bootstrap_share(spot["CAND"], spot["LINE"], seed=66)
+    share = S64.bootstrap_share(spot["CAND"], spot["LINE"], seed=seed)
     dsr = lab.deflated_sharpe(spot["CAND"], N_DSR)
     c, ln, q = res["spot"]["CAND"], res["spot"]["LINE"], res["spot"]["Q42"]
     st = res["stress"]
@@ -119,15 +119,28 @@ def evaluate(data: dict) -> dict:
     checks = {k: bool(v) for k, v in checks.items()}
     checks["PASS"] = all(checks.values())
 
-    yrs, extra = len(days) / 365.25, {}
+    turn = {k: {c: float(held[k][c].diff().abs().sum() / (len(days) / 365.25)) for c in books} for k in three}
+    return {"n_dsr": N_DSR, "window": [str(days[0].date()), str(days[-1].date())], "n_bars": len(idx), "checks": checks,
+            "results": res, "block_sharpe_diff": blocks, "bootstrap_share": share, "dsr": dsr, "line_const": const,
+            "turnover_per_year": turn}
+
+
+def evaluate(data: dict) -> dict:
+    full, b6 = data["b6"], scored(data)
+    sig = {c: S.trend_prob(full[c]["c"]) for c in COINS}
+    extra = {}
+    for drop in ("k", "e", "u"):
+        use = tuple(x for x in ("k", "e", "u") if x != drop)
+        extra[f"no_{drop}"] = {c: S.books(full[c], S.trend_prob(full[c]["c"], use)["p"])[1].reindex(b6[c].index)
+                               for c in COINS}
+    out = judge(data, {c: S.books(full[c], sig[c]["p"]) for c in COINS}, 66, extra)
+    coins = {}
     for coin in COINS:
         p = sig[coin]["p"].reindex(b6[coin].index)
-        extra[coin] = {"p_quantiles": {str(x): float(p.quantile(x)) for x in (0.05, 0.25, 0.5, 0.75, 0.95)},
-                       "share_m_below_0.6": float((0.4 + 0.6 * p < 0.6).mean()), "line_const": const[coin],
-                       "turnover_per_year": {k: float(held[k][coin].diff().abs().sum() / yrs) for k in three}}
-    return {"prereg": "PREREG66", "n_trials": 849, "n_dsr": N_DSR, "window": [str(days[0].date()), str(days[-1].date())],
-            "n_bars": len(idx), "checks": checks, "results": res, "block_sharpe_diff": blocks, "bootstrap_share": share,
-            "dsr": dsr, "coins": extra}
+        coins[coin] = {"p_quantiles": {str(x): float(p.quantile(x)) for x in (0.05, 0.25, 0.5, 0.75, 0.95)},
+                       "share_m_below_0.6": float((0.4 + 0.6 * p < 0.6).mean()), "line_const": out["line_const"][coin],
+                       "turnover_per_year": {k: v[coin] for k, v in out["turnover_per_year"].items()}}
+    return {"prereg": "PREREG66", "n_trials": 849, **out, "coins": coins}
 
 
 def main() -> None:
