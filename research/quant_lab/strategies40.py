@@ -84,6 +84,9 @@ def simulate_6h_qd_carry(
     slip_bps: float,
     funding_bps_h: float,
     use_taper: bool = True,
+    dd_start: float = S36.DD_START,
+    dd_full: float = S36.DD_FULL,
+    dd_floor: float = S36.DD_FLOOR,
 ) -> pd.Series:
     """Simulate 6h multi-clock portfolio step, aggregated back to daily UTC returns for clean regime comparison.
 
@@ -134,7 +137,7 @@ def simulate_6h_qd_carry(
         if eq > peak:
             peak = eq
         dd = 1.0 - eq / peak
-        mult = S36.soft_taper(dd) if use_taper else 1.0
+        mult = S36.soft_taper(dd, dd_start, dd_full, dd_floor) if use_taper else 1.0
         prev_b, prev_e = cur_b, cur_e
 
     s = pd.Series(bar_ret, index=idx)
