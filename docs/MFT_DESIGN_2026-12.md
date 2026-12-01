@@ -174,5 +174,5 @@ One letter per item. **H** already here. **F** inside 65-67 or section 5-6. **C*
 Adding 140 ideas as tests would raise the needed Sharpe for every later test and still find noise. Nothing from the list is registered on its own.
 
 ## 8. Order
-1. PREREG65: done, FAIL. 2. PREREG66: done, FAIL. 3. PREREG67.
+1. PREREG65: done, FAIL. 2. PREREG66: done, FAIL. 3. PREREG67: done, FAIL.
 4. Negative registry. 5. PREREG17/18 on or after 2026-12-09 comes before any of this on the Pi.

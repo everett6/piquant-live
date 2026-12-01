@@ -1,9 +1,9 @@
 # Scheduled research
 
-## PREREG65-66: FAIL (2026-11-30). PREREG67: registered, not run
+## PREREG65-67: FAIL (2026-11-30)
 - 65 BTC/ETH split inside C1 with basis losses counted, 66 soft trend probability on four clocks, 67 online ridge
   combiner. Discovery window only (to 2025-06-30). Design, comparison and list triage: `docs/MFT_DESIGN_2026-12.md`.
-- Next 67. Trials 849 now, 850 when it has run; DSR count in the files.
+- All three run once. Trials 850. Nothing else registered; next is PREREG17/18 on or after 2026-12-09.
 
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in

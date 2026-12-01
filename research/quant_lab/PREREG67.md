@@ -54,3 +54,43 @@ FAIL, 1 in 12. Direction at 24 hours has been AUC 0.49-0.52 here (PREREG47). Exp
 ## Decision
 As PREREG65. Fail: no other penalties, half-lives, signals, gains or combiners (linear, tree or online). `run_round67.py` to
 `results/round67.json`.
+
+## Result (run once, 2026-11-30): FAIL (10 of 11 rules failed)
+US spot 2 + 1 bps, 2020-01-01..2025-06-30, 8,032 bars, N = 1003. Code pushed first as 8d1fbdf. The daily Q42
+integrity check passed on both venues.
+
+| Spot | Geo %/mo | Max DD % | Sharpe | 2022 % |
+|---|---|---|---|---|
+| Candidate | +2.416 | -17.94 | 1.504 | -9.6 |
+| LINE (94% of BASE4) | +2.611 | -17.36 | **1.619** | -8.9 |
+| BASE4 | +2.704 | -18.04 | 1.599 | -9.2 |
+| Daily Q42 | +2.740 | -19.37 | 1.615 | -10.1 |
+
+| Rule | Measured | |
+|---|---|---|
+| 1 Sharpe | -0.12 vs LINE, -0.11 vs Q42 | fail |
+| 2 Geo | -0.20 vs LINE, -0.32 vs Q42 | fail |
+| 3 Max DD | 0.58 deeper than LINE, 1.4 shallower than Q42 | fail |
+| 4 Futures stress | +0.811 vs LINE's +0.899 | fail |
+| 5 Costs | 1.241 vs 1.405 at 50 bps, 1.049 vs 1.200 at 90 bps | fail |
+| 6 Blocks | Sharpe below LINE in 5 of 5 | fail |
+| 7 Bootstrap | above LINE in 0% | fail |
+| 8 DSR | 0.607 | fail |
+| 9 Delay 6 h | Sharpe falls 0.003 | pass |
+| 10 `w'z y` | positive in 2 of 5 blocks | fail |
+| 11 Shuffle | lower gain than the real run in 0 of 50 | fail |
+
+Real gain over LINE -0.116; shuffled signals average -0.009, best +0.046. So the fitted model was worse than noise.
+Rank correlation of forecast and label: -0.03 (BTC), -0.05 (ETH). **Not a case for trading the opposite sign:** it was
+seen after the fact and correlations this small cannot pay the costs. A cause was not tested.
+
+**Reported.** Forecast size (mean |w'z|) 0.06, m below 1 on 43% / 46% of bars and below 0.9 on 26% / 27%. Average yearly
+weights are all within +/-0.022 and change sign between years. Out of sample the mean of `z y` is positive
+for s2 to s5 and s7 to s10 on both coins (+0.006 to +0.051). The trend book already holds that. Turnover 17.4 against LINE's 14.0 a year.
+
+Code choices the rule left open, fixed before the run: `sd` is zero-mean and includes bar t; the funding loader starts 2020-01-01, so
+signals 10 and 11 are 0 until about April 2020; funding settled exactly at a close is not used; "updates start
+2017-01-01" is the date of the update, not of the row it uses.
+
+Predictions: FAIL (right); m near 1 on most bars (right for the typical bar, but a quarter were cut below 0.9). Closed as registered: no
+other penalties, half-lives, signals, gains or combiners (linear, tree or online). No ledger.
