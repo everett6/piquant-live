@@ -64,7 +64,7 @@ DEFAULT_LLAMA_MODEL = _resolve_default_llama_model()
 DEFAULT_LLAMA_THREADS = 3
 DEFAULT_LLAMA_URL = ""
 
-INITIAL_TRIALS = 810
+INITIAL_TRIALS = 847  # registered trials (README rule 4); raise it with the README and _load_state adds the difference
 MAX_EXPR_LEN = 300
 MAX_AST_NODES = 80
 
@@ -122,18 +122,19 @@ FUNC_ARITY: dict[str, int] = {
 }
 ALLOWED_FUNC_SET = frozenset(FUNC_ARITY.keys())
 
-# Benchmark hurdles: must beat Q42_dualspeed_60_40_carry without inflating DD
-BENCHMARK_GEO_MO_PCT = 2.15
-BENCHMARK_SHARPE = 1.363
-BENCHMARK_CALMAR = 1.286
+# Benchmark hurdles: must beat Q42_dualspeed_60_40_carry without inflating DD. Return, Sharpe and Calmar are Q42's own
+# 2020-01..2025-06 numbers: the old 2020-01..2026-10 ones are lower, and Q42 itself would pass them on this window.
+BENCHMARK_GEO_MO_PCT = 2.53
+BENCHMARK_SHARPE = 1.502
+BENCHMARK_CALMAR = 1.519
 BENCHMARK_MAX_DD_PCT = -23.0
 BENCHMARK_MEAN_DD_PCT = 10.0
 BENCHMARK_DSR = 0.80
 
 # Spot venue benchmark hurdles (Q42_dualspeed_60_40_carry_spot)
-SPOT_BENCHMARK_GEO_MO_PCT = 2.15
-SPOT_BENCHMARK_SHARPE = 1.483
-SPOT_BENCHMARK_CALMAR = 1.460
+SPOT_BENCHMARK_GEO_MO_PCT = 2.54
+SPOT_BENCHMARK_SHARPE = 1.616
+SPOT_BENCHMARK_CALMAR = 1.698
 SPOT_BENCHMARK_MAX_DD_PCT = -20.0
 SPOT_BENCHMARK_MEAN_DD_PCT = 9.0
 SPOT_BENCHMARK_DSR = 0.80
@@ -906,8 +907,10 @@ def _load_state(state_path: str) -> dict[str, Any]:
         with open(state_path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
         if isinstance(data, dict) and isinstance(data.get("n_trials"), int):
+            data["n_trials"] += max(0, INITIAL_TRIALS - data.get("registered_trials", 810))  # 810: the old seed
+            data["registered_trials"] = INITIAL_TRIALS
             return data
-    return {"n_trials": INITIAL_TRIALS, "runs": 0, "accepted": 0, "rejected": 0}
+    return {"n_trials": INITIAL_TRIALS, "registered_trials": INITIAL_TRIALS, "runs": 0, "accepted": 0, "rejected": 0}
 
 
 def _save_json(path: str, payload: Any) -> None:
@@ -937,7 +940,7 @@ def _load_recent_feedback(log_path: str, limit: int = 5) -> list[str]:
                 continue
             try:
                 rec = json.loads(line)
-                if rec.get("accepted"):
+                if rec.get("accepted") or not rec.get("holdout_locked"):  # older reasons quote holdout results
                     continue
                 reason = str(rec.get("reject_reason") or "failed").strip()
                 if reason.startswith("AST_GATE"):
@@ -968,6 +971,7 @@ class CandidateResult:
     stress_metrics: dict[str, Any] | None = None
     spot_metrics: dict[str, Any] | None = None
     timestamp_utc: str = ""
+    holdout_locked: bool = True
 
 
 def _evaluate_synthetic_full(
@@ -1012,7 +1016,6 @@ def _evaluate_synthetic_full(
             "calmar": round(calmar, 4),
             "max_dd_pct": round(max_dd, 4),
             "mean_dd_pct": round(mean_dd, 4),
-            "A_geo_monthly_pct": round(geo_mo, 4),
             "deflated_sharpe": round(dsr, 4),
         }
 
@@ -1059,9 +1062,6 @@ def _check_full_gates(
         reasons.append(f"Sharpe {target.get('sharpe')} <= {min_sharpe}")
     if float(target.get("calmar", 0.0)) <= min_calmar:
         reasons.append(f"Calmar {target.get('calmar')} <= {min_calmar}")
-    a_rec = target.get("A_geo_monthly_pct", target.get("A_2025_26"))
-    if a_rec is None or float(a_rec) <= 0.0:
-        reasons.append(f"A_geo_monthly_pct {a_rec} <= 0")
     if float(stress.get("geo_monthly_pct", -100.0)) <= 0.0:
         reasons.append(f"stress geo/mo {stress.get('geo_monthly_pct')} <= 0")
     if cv_summary and latency_profile:
@@ -1106,7 +1106,9 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
     from run_round33 import DTB3, W0, W1
     from run_round36 import extended_metrics
 
-    full = {c: _load_daily_candles(f"{c}-USD", lab, daily_csv_dir=daily_csv_dir) for c in ("BTC", "ETH")}
+    # Holdout lock: Period A (2025-07 on) is cut off here, before any feature, gate or LLM feedback can see it.
+    full = {c: df[df.index < lab.DISCOVERY_END] for c, df in (
+        (c, _load_daily_candles(f"{c}-USD", lab, daily_csv_dir=daily_csv_dir)) for c in ("BTC", "ETH"))}
     d = {c: full[c][(full[c].index >= START) & (full[c].index < END)] for c in ("BTC", "ETH")}
     btc_sub, eth_sub = d["BTC"], d["ETH"]
     eth_aligned = eth_sub.reindex(btc_sub.index).ffill()
@@ -1190,6 +1192,7 @@ def _evaluate_real_full(
             use_taper=True, dd_start=0.06, dd_full=0.20, dd_floor=0.40,
         )
         m = extended_metrics(rv, reg)
+        m.pop("A_geo_monthly_pct", None)  # NaN: no holdout data here
         m["annualized_pct"] = round(((1.0 + m["geo_monthly_pct"] / 100.0) ** 12 - 1.0) * 100.0, 2)
         m["deflated_sharpe"] = round(float(lab.deflated_sharpe(rv, n_trials)), 4)
         m["mean_taper_mult"] = round(float(mv.mean()), 4)
@@ -1583,6 +1586,8 @@ def main() -> None:
         print(f"  openrouter note: {summary['openrouter_note']}")
     if summary["ollama_note"]:
         print(f"  ollama note: {summary['ollama_note']} (fell back to symbolic generator)")
+    if args.mode == "openrouter" and not summary["evaluated"]:
+        raise SystemExit("openrouter gave no candidates")  # the unit must show the failure
     for r in summary["results"]:
         status = "SHADOW_PASS" if r["accepted"] else f"REJECT ({r['reject_reason']})"
         base = r.get("base_metrics") or {}
@@ -1592,7 +1597,6 @@ def main() -> None:
                 f" | geo={float(base.get('geo_monthly_pct', 0.0)):.3f}%/mo "
                 f"sharpe={float(base.get('sharpe', 0.0)):.3f} "
                 f"maxDD={float(base.get('max_dd_pct', 0.0)):.2f}% "
-                f"A25_26={float(base.get('A_geo_monthly_pct', 0.0)):+.2f}% "
                 f"DSR={float(base.get('deflated_sharpe', 0.0)):.4f}"
             )
         print(f"  [{r['source']}] {status}{extra}\n    expr: {r['expr']}")

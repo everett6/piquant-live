@@ -243,9 +243,10 @@ def test_load_recent_feedback_excludes_ast_gate_and_arrows(tmp_path):
     log_p = tmp_path / "log.jsonl"
     records = [
         {"expr": "bad -> syntax", "accepted": False, "reject_reason": "AST_GATE: syntax error: invalid syntax"},
-        {"expr": "ema(btc_ret5, 10)", "accepted": False, "reject_reason": "PURGED_CV_GATE: median_sharpe=0.10, pos_folds=1/5"},
+        {"expr": "ema(btc_ret5, 10)", "accepted": False, "reject_reason": "PURGED_CV_GATE: median_sharpe=0.10, pos_folds=1/5", "holdout_locked": True},
         {"expr": "unknown_feat + 1", "accepted": False, "reject_reason": "AST_GATE: unknown identifier: unknown_feat"},
-        {"expr": "tanh(btc_vrp * 2.0)", "accepted": False, "reject_reason": "FULL_GATE: DSR 0.4 < 0.8; Geo/mo 1.1% < 2.15%"},
+        {"expr": "tanh(btc_vrp * 2.0)", "accepted": False, "reject_reason": "FULL_GATE: DSR 0.4 < 0.8; Geo/mo 1.1% < 2.15%", "holdout_locked": True},
+        {"expr": "ema(eth_ret5, 10)", "accepted": False, "reject_reason": "FULL_GATE: A_geo_monthly_pct -1 <= 0"},
         {"expr": "ema(btc_sma50_dist, 10)", "accepted": True, "reject_reason": ""},
     ]
     log_p.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
@@ -267,29 +268,27 @@ def test_venue_spot_gate_and_shadow_dedup(tmp_path, monkeypatch):
         "deflated_sharpe": 0.90,
         "max_dd_pct": -22.0,
         "mean_dd_pct": 9.5,
-        "geo_monthly_pct": 2.30,
-        "sharpe": 1.40,
-        "calmar": 1.35,
-        "A_geo_monthly_pct": 0.50,
+        "geo_monthly_pct": 2.60,
+        "sharpe": 1.55,
+        "calmar": 1.55,
     }
     stress_metrics = {"geo_monthly_pct": 0.60}
     spot_pass = {
         "deflated_sharpe": 0.85,
         "max_dd_pct": -18.5,
         "mean_dd_pct": 8.4,
-        "geo_monthly_pct": 2.40,
-        "sharpe": 1.52,
-        "calmar": 1.50,
-        "A_geo_monthly_pct": 0.80,
+        "geo_monthly_pct": 2.60,
+        "sharpe": 1.65,
+        "calmar": 1.72,
     }
-    spot_fail = dict(spot_pass, sharpe=1.42, calmar=1.35)
+    spot_fail = dict(spot_pass, sharpe=1.60, calmar=1.69)
 
     # Futures passes on base_metrics, spot checks spot_metrics against SPOT_BENCHMARK_*
     ok_fut, _ = AD._check_full_gates(base_metrics, stress_metrics)
     assert ok_fut
     ok_spot_fail, reason_fail = AD._check_full_gates(base_metrics, stress_metrics, spot=spot_fail, venue="spot")
     assert not ok_spot_fail
-    assert "1.483" in reason_fail and "1.46" in reason_fail
+    assert "1.616" in reason_fail and "1.698" in reason_fail
     ok_spot_pass, _ = AD._check_full_gates(base_metrics, stress_metrics, spot=spot_pass, venue="spot")
     assert ok_spot_pass
 
@@ -357,10 +356,9 @@ def test_latency_profile_prompt_and_turnover_gate():
         "deflated_sharpe": 0.85,
         "max_dd_pct": -18.5,
         "mean_dd_pct": 8.4,
-        "geo_monthly_pct": 2.40,
-        "sharpe": 1.52,
-        "calmar": 1.50,
-        "A_geo_monthly_pct": 0.80,
+        "geo_monthly_pct": 2.60,
+        "sharpe": 1.65,
+        "calmar": 1.72,
     }
     stress = {"geo_monthly_pct": 0.60}
 
@@ -396,3 +394,39 @@ def test_damaged_shadow_queue_stops_run_and_is_kept(tmp_path, damaged):
             state_path=str(tmp_path / "state.json"), shadow_path=str(shadow_p), log_path=str(tmp_path / "log.jsonl"),
         )
     assert shadow_p.read_text() == damaged
+
+
+def test_real_context_never_sees_the_holdout(tmp_path):
+    import lab
+
+    idx = pd.date_range("2019-06-01", "2026-11-20", freq="1D", tz="UTC")
+    for i, c in enumerate(("BTC", "ETH")):
+        px = 100.0 * np.exp(np.cumsum(np.random.default_rng(i).normal(0.0005, 0.02, len(idx))))
+        pd.DataFrame({"o": px, "h": px * 1.01, "l": px * 0.99, "c": px, "v": 1.0}, index=idx).to_csv(
+            tmp_path / f"{c}-USD_1D.csv")
+    try:
+        ctx = AD._load_real_market_context(daily_csv_dir=str(tmp_path))
+    except FileNotFoundError as exc:
+        pytest.skip(f"no funding data here: {exc}")
+    for name in ("btc", "eth", "features", "c1_base", "c1_stress"):
+        assert ctx[name].index.max() < lab.DISCOVERY_END, name
+    assert ctx["dual_1x"]["BTC"].index.max() < lab.DISCOVERY_END
+
+
+def test_old_state_gets_the_uncounted_registered_trials_once(tmp_path):
+    p = tmp_path / "state.json"
+    p.write_text(json.dumps({"n_trials": 950, "runs": 28, "accepted": 7, "rejected": 133}))
+    st = AD._load_state(str(p))
+    assert st["n_trials"] == 987
+    p.write_text(json.dumps(st))
+    assert AD._load_state(str(p))["n_trials"] == 987
+
+
+def test_openrouter_without_candidates_fails_the_step(tmp_path, monkeypatch):
+    monkeypatch.setattr(AD, "run_discovery", lambda **k: {
+        "mode": "openrouter", "venue": "spot", "dry_run_synth": False, "evaluated": 0, "accepted": 0, "rejected": 0,
+        "n_trials_total": 1, "shadow_queue_len": 0, "llamacpp_note": None, "openrouter_note": "HTTP 429",
+        "ollama_note": None, "results": []})
+    monkeypatch.setattr("sys.argv", ["auto_discover.py", "--mode", "openrouter"])
+    with pytest.raises(SystemExit, match="no candidates"):
+        AD.main()
