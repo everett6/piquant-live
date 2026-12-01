@@ -384,3 +384,15 @@ def test_allowed_features_32_and_micro_news_causality():
         assert col in AD.ALLOWED_FEATURES
         ok, msg = AD.check_causality_sandbox(f"ema({col}, 5) * 1.5", role="overlay")
         assert ok, f"Causality sandbox failed for {col}: {msg}"
+
+
+@pytest.mark.parametrize("damaged", ["", '[{"expr": "ret_1h"', "{}"])
+def test_damaged_shadow_queue_stops_run_and_is_kept(tmp_path, damaged):
+    shadow_p = tmp_path / "shadow.json"
+    shadow_p.write_text(damaged)
+    with pytest.raises(ValueError):  # JSONDecodeError is a ValueError
+        AD.run_discovery(
+            n_candidates=1, mode="symbolic", dry_run_synth=True, probe_latency=False,
+            state_path=str(tmp_path / "state.json"), shadow_path=str(shadow_p), log_path=str(tmp_path / "log.jsonl"),
+        )
+    assert shadow_p.read_text() == damaged

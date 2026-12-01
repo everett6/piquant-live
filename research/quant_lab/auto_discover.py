@@ -915,6 +915,8 @@ def _save_json(path: str, payload: Any) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())  # else a power cut after the rename can leave an empty file
     os.replace(tmp, path)
 
 
@@ -1343,13 +1345,11 @@ def run_discovery(
     # Load existing shadow queue and deduplicate by (expr, venue, role)
     shadow_queue: list[dict[str, Any]] = []
     if os.path.exists(shadow_path):
-        try:
-            with open(shadow_path, "r", encoding="utf-8") as fh:
-                loaded = json.load(fh)
-            if isinstance(loaded, list):
-                shadow_queue = loaded
-        except json.JSONDecodeError:
-            shadow_queue = []
+        # A damaged queue must stop the run: treating it as empty would overwrite every accepted idea.
+        with open(shadow_path, "r", encoding="utf-8") as fh:
+            shadow_queue = json.load(fh)
+        if not isinstance(shadow_queue, list):
+            raise ValueError(f"{shadow_path} is not a JSON list; restore it from a backup")
 
     existing_shadow_keys: set[tuple[str, str, str]] = {
         (
