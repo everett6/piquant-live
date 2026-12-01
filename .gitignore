@@ -37,3 +37,7 @@ __pycache__/
 chiplab_experiments.db*
 /piquant
 internal/dashboard/data/
+
+# Secrets
+.env
+*.env

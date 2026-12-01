@@ -31,6 +31,9 @@ var MaxSafeLev = math.Floor(10/(WorstDailyMove+MarginBuffer)) / 10
 
 // capMargin limits one sleeve's target leverage to MaxSafeLev and counts the times it bites.
 func (l *Ledger) capMargin(target float64) float64 {
+	if math.IsNaN(target) {
+		return 0 // flat: NaN compares false with the cap and would stay in the equity for good
+	}
 	if target > MaxSafeLev {
 		l.MarginCaps++
 		return MaxSafeLev

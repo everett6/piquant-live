@@ -15,6 +15,9 @@ func TestMaxSafeLevSurvivesTheWorstDayOnRecord(t *testing.T) {
 		t.Fatal("a sleeve at MaxSafeLev would be liquidated by the worst day plus buffer")
 	}
 	l := &Ledger{}
+	if l.capMargin(math.NaN()) != 0 {
+		t.Fatal("NaN passed the leverage cap")
+	}
 	if l.capMargin(2.5) != 2.0 || l.capMargin(1.7) != 1.7 || l.MarginCaps != 1 {
 		t.Fatalf("capMargin wrong, caps %d", l.MarginCaps)
 	}
