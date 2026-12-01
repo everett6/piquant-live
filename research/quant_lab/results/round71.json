@@ -1,0 +1,407 @@
+{
+  "prereg": "PREREG71",
+  "n_trials": 854,
+  "window": [
+    "2020-01-01",
+    "2025-06-30"
+  ],
+  "checks": {
+    "A_1_half_gap": true,
+    "A_2_filled_80": true,
+    "A_3_blocks_5of5": true,
+    "A_4_bootstrap_97.5": true,
+    "A_5_exits": true,
+    "A_6_worst_day": true,
+    "A_7_book": true,
+    "B_1_half_gap": true,
+    "B_2_filled_80": true,
+    "B_3_blocks_5of5": true,
+    "B_4_bootstrap_97.5": true,
+    "B_5_exits": true,
+    "B_6_worst_day": true,
+    "B_7_book": true,
+    "B_8_strict": true,
+    "B_9_late": true,
+    "PASS": true
+  },
+  "levels": {
+    "A": {
+      "all": {
+        "n": 2358,
+        "weight_per_year": 26.165429225361436,
+        "filled_share": 0.9575313542216517,
+        "gross_cost_bps": 3.5805027988428844,
+        "gross_saving_bps": -2.5805027988428844,
+        "saving_bps": 35.72075137002318
+      },
+      "trades_expected": 2358,
+      "strict_5bps": {
+        "n": 2358,
+        "weight_per_year": 26.165429225361436,
+        "filled_share": 0.9226136260503062,
+        "gross_cost_bps": 6.271805751644889,
+        "gross_saving_bps": -5.271805751644889,
+        "saving_bps": 31.632739290367358
+      },
+      "late_10min": {
+        "n": 2358,
+        "weight_per_year": 26.165429225361436,
+        "filled_share": 0.9629608251177835,
+        "gross_cost_bps": 3.384431022997658,
+        "gross_saving_bps": -2.384431022997658,
+        "saving_bps": 36.13400198171368
+      },
+      "block_saving_bps": [
+        34.02583731064899,
+        32.91890021319335,
+        40.4617093022637,
+        40.32633175023065,
+        37.57989527535104
+      ],
+      "bootstrap_share": 1.0,
+      "books": {
+        "TAKER": {
+          "geo_monthly_pct": 2.0409150562861766,
+          "max_dd_pct": -21.40181291543929,
+          "sharpe": 1.2861295610340828,
+          "worst_month_pct": -6.7911235414292035
+        },
+        "PASSIVE": {
+          "geo_monthly_pct": 2.279435545583436,
+          "max_dd_pct": -19.69822318583564,
+          "sharpe": 1.4228844763159303,
+          "worst_month_pct": -6.616794647772077
+        }
+      },
+      "gain_pct_per_year": 2.80324818172861,
+      "worst_day_pct": -0.2844262387275098,
+      "worst_day": "2020-01-08",
+      "extra_cost_p99_bps": 116.21729719317601,
+      "median_minutes": 1.0,
+      "unfilled_mean_gross_bps": 106.85610689705665,
+      "worst_20_unfilled_bps": [
+        401.0,
+        389.3,
+        379.4,
+        365.6,
+        349.9,
+        341.3,
+        332.1,
+        243.2,
+        210.4,
+        209.8,
+        200.7,
+        193.9,
+        185.1,
+        182.1,
+        175.3,
+        171.5,
+        170.4,
+        169.7,
+        154.0,
+        146.2
+      ],
+      "by_side": {
+        "buy": {
+          "n": 1838,
+          "weight_per_year": 13.14794421352557,
+          "filled_share": 0.9582778627836558,
+          "gross_cost_bps": 3.1366538869327476,
+          "gross_saving_bps": -2.136653886932748,
+          "saving_bps": 36.19446062441347
+        },
+        "sell": {
+          "n": 520,
+          "weight_per_year": 13.017485011835872,
+          "filled_share": 0.9567773642674302,
+          "gross_cost_bps": 4.028799895226901,
+          "gross_saving_bps": -3.0287998952269026,
+          "saving_bps": 35.2422946754703
+        }
+      },
+      "by_kind": {
+        "entry": {
+          "n": 110,
+          "weight_per_year": 2.2109384883432615,
+          "filled_share": 0.9673844772617389,
+          "gross_cost_bps": 0.9402895415058323,
+          "gross_saving_bps": 0.0597104584941678,
+          "saving_bps": 38.75508954896372
+        },
+        "exit": {
+          "n": 109,
+          "weight_per_year": 5.955988845342347,
+          "filled_share": 0.9556241934995486,
+          "gross_cost_bps": 4.459002931002776,
+          "gross_saving_bps": -3.459002931002777,
+          "saving_bps": 34.76596480897916
+        },
+        "resize": {
+          "n": 2139,
+          "weight_per_year": 17.998501891675826,
+          "filled_share": 0.9569521048466018,
+          "gross_cost_bps": 3.614117380986765,
+          "gross_saving_bps": -2.614117380986765,
+          "saving_bps": 35.6639668128773
+        }
+      },
+      "by_coin": {
+        "BTC": {
+          "n": 1185,
+          "weight_per_year": 13.00435941250668,
+          "filled_share": 0.948389260142375,
+          "gross_cost_bps": 5.269161759968174,
+          "gross_saving_bps": -4.269161759968175,
+          "saving_bps": 33.66640864572681
+        },
+        "ETH": {
+          "n": 1173,
+          "weight_per_year": 13.161069812854759,
+          "filled_share": 0.9665645923155447,
+          "gross_cost_bps": 1.9119508978283783,
+          "gross_saving_bps": -0.9119508978283782,
+          "saving_bps": 37.75063279479339
+        }
+      },
+      "by_year": {
+        "2020": {
+          "n": 540,
+          "weight_per_year": 5.807777442439126,
+          "filled_share": 0.9285518154077268,
+          "gross_cost_bps": 7.286800880671333,
+          "gross_saving_bps": -6.286800880671334,
+          "saving_bps": 30.855271735637732
+        },
+        "2021": {
+          "n": 485,
+          "weight_per_year": 5.935620074081594,
+          "filled_share": 0.9660968408349468,
+          "gross_cost_bps": 5.552102875379289,
+          "gross_saving_bps": -4.552102875379289,
+          "saving_bps": 34.091770758018576
+        },
+        "2022": {
+          "n": 203,
+          "weight_per_year": 2.7449818670774713,
+          "filled_share": 0.9368498829454034,
+          "gross_cost_bps": 3.7375472950608644,
+          "gross_saving_bps": -2.7375472950608644,
+          "saving_bps": 34.73644802275526
+        },
+        "2023": {
+          "n": 504,
+          "weight_per_year": 4.13071161174191,
+          "filled_share": 0.9814743578946394,
+          "gross_cost_bps": -0.26272628377340407,
+          "gross_saving_bps": 1.2627262837734041,
+          "saving_bps": 40.521700599558976
+        },
+        "2024": {
+          "n": 462,
+          "weight_per_year": 5.68716161105289,
+          "filled_share": 0.9731607398484463,
+          "gross_cost_bps": 0.16303158664824938,
+          "gross_saving_bps": 0.8369684133517504,
+          "saving_bps": 39.7633980072896
+        },
+        "2025": {
+          "n": 164,
+          "weight_per_year": 1.8591766189684449,
+          "filled_share": 0.950241576624769,
+          "gross_cost_bps": 4.469000634268501,
+          "gross_saving_bps": -3.4690006342685007,
+          "saving_bps": 34.54066243072226
+        }
+      }
+    },
+    "B": {
+      "all": {
+        "n": 2358,
+        "weight_per_year": 26.942137540882527,
+        "filled_share": 0.9581000238271677,
+        "gross_cost_bps": 3.485261518110094,
+        "gross_saving_bps": -2.4852615181100943,
+        "saving_bps": 16.67673895843326
+      },
+      "trades_expected": 2358,
+      "strict_5bps": {
+        "n": 2358,
+        "weight_per_year": 26.942137540882527,
+        "filled_share": 0.9228094717624339,
+        "gross_cost_bps": 6.164047728586201,
+        "gross_saving_bps": -5.164047728586202,
+        "saving_bps": 13.292141706662472
+      },
+      "late_10min": {
+        "n": 2358,
+        "weight_per_year": 26.942137540882527,
+        "filled_share": 0.9628207574157134,
+        "gross_cost_bps": 3.355480969938085,
+        "gross_saving_bps": -2.3554809699380845,
+        "saving_bps": 16.900934178376183
+      },
+      "block_saving_bps": [
+        15.30156828649382,
+        13.894272239133088,
+        20.67939824731106,
+        20.773826813583316,
+        18.40420239319646
+      ],
+      "bootstrap_share": 1.0,
+      "books": {
+        "TAKER": {
+          "geo_monthly_pct": 2.204574936751751,
+          "max_dd_pct": -20.928666547936427,
+          "sharpe": 1.3649509823254822,
+          "worst_month_pct": -6.698243015768414
+        },
+        "PASSIVE": {
+          "geo_monthly_pct": 2.3193557074310376,
+          "max_dd_pct": -20.093859537098158,
+          "sharpe": 1.429884249569343,
+          "worst_month_pct": -6.6256806252087435
+        }
+      },
+      "gain_pct_per_year": 1.3475853465592262,
+      "worst_day_pct": -0.2846518936131859,
+      "worst_day": "2021-09-21",
+      "extra_cost_p99_bps": 116.21729719317601,
+      "median_minutes": 1.0,
+      "unfilled_mean_gross_bps": 106.04687514877918,
+      "worst_20_unfilled_bps": [
+        401.0,
+        389.3,
+        379.4,
+        365.6,
+        349.9,
+        341.3,
+        332.1,
+        243.2,
+        210.4,
+        209.8,
+        200.7,
+        193.9,
+        185.1,
+        182.1,
+        175.3,
+        171.5,
+        170.4,
+        169.7,
+        154.0,
+        146.2
+      ],
+      "by_side": {
+        "buy": {
+          "n": 1851,
+          "weight_per_year": 13.53955995553748,
+          "filled_share": 0.9585971671671527,
+          "gross_cost_bps": 3.052269331932897,
+          "gross_saving_bps": -2.0522693319328975,
+          "saving_bps": 17.119674011410154
+        },
+        "sell": {
+          "n": 507,
+          "weight_per_year": 13.402577585345046,
+          "filled_share": 0.957597799384492,
+          "gross_cost_bps": 3.922679143764113,
+          "gross_saving_bps": -2.922679143764113,
+          "saving_bps": 16.22927684392572
+        }
+      },
+      "by_kind": {
+        "entry": {
+          "n": 110,
+          "weight_per_year": 2.292457728374177,
+          "filled_share": 0.9670960903548425,
+          "gross_cost_bps": 0.9205185758413633,
+          "gross_saving_bps": 0.07948142415863622,
+          "saving_bps": 19.421403231255482
+        },
+        "exit": {
+          "n": 109,
+          "weight_per_year": 6.163221807969102,
+          "filled_share": 0.9561936231983832,
+          "gross_cost_bps": 4.34392530790931,
+          "gross_saving_bps": -3.3439253079093105,
+          "saving_bps": 15.77994715605835
+        },
+        "resize": {
+          "n": 2139,
+          "weight_per_year": 18.486458004539248,
+          "filled_share": 0.9576200220710659,
+          "gross_cost_bps": 3.5170377179721184,
+          "gross_saving_bps": -2.5170377179721184,
+          "saving_bps": 16.635362723449198
+        }
+      },
+      "by_coin": {
+        "BTC": {
+          "n": 1185,
+          "weight_per_year": 13.402729941397679,
+          "filled_share": 0.9492741735462226,
+          "gross_cost_bps": 5.122546796182363,
+          "gross_saving_bps": -4.122546796182365,
+          "saving_bps": 14.862936674742082
+        },
+        "ETH": {
+          "n": 1173,
+          "weight_per_year": 13.539407599484854,
+          "filled_share": 0.966836778884547,
+          "gross_cost_bps": 1.8645043130560282,
+          "gross_saving_bps": -0.8645043130560283,
+          "saving_bps": 18.472231264634907
+        }
+      },
+      "by_year": {
+        "2020": {
+          "n": 540,
+          "weight_per_year": 5.800808783447491,
+          "filled_share": 0.9285903912891744,
+          "gross_cost_bps": 7.289822945606476,
+          "gross_saving_bps": -6.2898229456064785,
+          "saving_bps": 12.281984880177012
+        },
+        "2021": {
+          "n": 485,
+          "weight_per_year": 5.946071433809409,
+          "filled_share": 0.9659216948507362,
+          "gross_cost_bps": 5.579543706105478,
+          "gross_saving_bps": -4.579543706105477,
+          "saving_bps": 14.738890190909245
+        },
+        "2022": {
+          "n": 203,
+          "weight_per_year": 2.845582104804393,
+          "filled_share": 0.9377460980551463,
+          "gross_cost_bps": 3.6831099706798742,
+          "gross_saving_bps": -2.6831099706798742,
+          "saving_bps": 16.07181199042305
+        },
+        "2023": {
+          "n": 504,
+          "weight_per_year": 4.519229445772246,
+          "filled_share": 0.9815671914566133,
+          "gross_cost_bps": -0.2692040500109993,
+          "gross_saving_bps": 1.2692040500109993,
+          "saving_bps": 20.900547879143264
+        },
+        "2024": {
+          "n": 462,
+          "weight_per_year": 5.915795830495353,
+          "filled_share": 0.9731400799565021,
+          "gross_cost_bps": 0.15472609532036077,
+          "gross_saving_bps": 0.8452739046796391,
+          "saving_bps": 20.308075503809675
+        },
+        "2025": {
+          "n": 164,
+          "weight_per_year": 1.9146499425536383,
+          "filled_share": 0.9516042524072386,
+          "gross_cost_bps": 4.312974211990943,
+          "gross_saving_bps": -3.312974211990942,
+          "saving_bps": 15.719110836153826
+        }
+      }
+    }
+  }
+}

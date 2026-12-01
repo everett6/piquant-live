@@ -58,3 +58,22 @@ PASS, 4 in 5. I expect a filled share near 95% and a gross cost near 0, so most 
 ## Decision
 A pass means a paper ledger of resting fills on the Pi's live feed, before any change to the engine. Fail: no other offset, time limit, level of urgency
 or fee pair. `run_round71.py` to `results/round71.json`.
+
+## Result (2026-11-30, one run, `results/round71.json`)
+**PASS on all rules at both fee levels** (16 of 16 checks). Integrity passed; all 2,358 expected trades were simulated.
+
+| level (maker/taker) | saving per trade | of the gap | filled | book TAKER -> PASSIVE: Sharpe, geo %/mo, DD | gain a year | worst day |
+|---|---|---|---|---|---|---|
+| A 40/80 | 35.7 bps | 89% | 95.8% | 1.286 -> 1.423, 2.04 -> 2.28, -21.4 -> -19.7 | +2.80 points | -0.28% |
+| B 40/60 | 16.7 bps | 83% | 95.8% | 1.365 -> 1.430, 2.21 -> 2.32, -20.9 -> -20.1 | +1.35 points | -0.28% |
+
+Strict fills (5 bps through): saving 31.6 / 13.3. Ten minutes late: 36.1 / 16.9. Blocks at B: 15.3, 13.9, 20.7, 20.8, 18.4. Median fill in 1 minute.
+
+**Diagnosis.** 1. The fee gap is most of the result, as predicted. The part that is not fees is a loss: passive costs 3.5 bps gross against 1.0 for a taker, so drift took about 2.5 bps
+(I predicted 0). Q42 buys strength and sells weakness. 2. The price of waiting is in the 4% of size that misses: 106 bps on average, 401 at worst; the worst 1% of trades cost 116 bps more than a
+taker order. 3. Entries lost nothing (gross saving +0.1), exits 3.3 and resizes 2.5 bps. 4. The miss share and the cost were highest in 2020 (7.3 bps), the fastest market.
+The yearly rows divide weight by the whole window, so read their savings, not their weights.
+
+**What it does not show.** One-minute lows may be one small trade, and the queue is not modelled, so real fills will be worse than 95.8%. Fees are the published lowest Kraken tier and
+an unverified Coinbase figure, not the owner's. It is a cost saving of about 1 to 3 points a year at those fees, not an alpha, and the window has been seen 854 times.
+Next, by the decision above: a paper ledger of resting fills on live data, no engine change.
