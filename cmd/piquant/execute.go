@@ -47,6 +47,7 @@ type ExecuteReport struct {
 	Portfolio         string                       `json:"portfolio"`
 	BlendName         string                       `json:"blend_name"`
 	NavUSD            float64                      `json:"nav_usd"`
+	EquityUSD         float64                      `json:"equity_usd"`
 	PeakNavUSD        float64                      `json:"peak_nav_usd"`
 	DrawdownPct       float64                      `json:"drawdown_pct"`
 	HWMPath           string                       `json:"hwm_path,omitempty"`
@@ -212,12 +213,12 @@ func parseExecuteOptions(args []string) (executeOptions, error) {
 	dataDir := fs.String("data", defaultData, "data directory (default $PIQUANT_DATA_DIR or ~/piquant-data)")
 	envPath := fs.String("env", execution.DefaultCoinbaseEnvPath(), "Coinbase credentials file (COINBASE_API_KEY, COINBASE_API_SECRET)")
 	journalPath := fs.String("journal", "", "idempotent order journal JSONL path (default <data>/paper/order_journal.jsonl)")
-	hwmPath := fs.String("hwm-path", "", "persistent high-water mark JSON path (default <data>/paper/exec_hwm.json)")
+	hwmPath := fs.String("hwm-path", "", "persistent high-water mark JSON path (default <data>/paper/exec_hwm.json, or exec_hwm_live.json when live)")
 	maxDailyUSD := fs.Float64("max-daily-usd", 500, "maximum daily order notional USD")
 	maxOrderUSD := fs.Float64("max-order-usd", 250, "maximum single order notional USD")
 	maxQuoteAge := fs.Duration("max-quote-age", 2*time.Minute, "maximum allowed age of venue top-of-book quote")
-	maxDrawdownPct := fs.Float64("max-drawdown-pct", 15.0, "maximum drawdown % from persisted peak NAV before tripping kill switch")
-	navUSD := fs.Float64("nav", 1000, "target portfolio NAV USD (0 = derive from live venue balances)")
+	maxDrawdownPct := fs.Float64("max-drawdown-pct", 15.0, "maximum drawdown % of real account equity from its persisted peak before tripping kill switch")
+	navUSD := fs.Float64("nav", 1000, "NAV USD used to size orders only (0 = derive from live venue balances)")
 	expectedEdgeBps := fs.Float64("expected-edge-bps", 25, "expected strategy alpha edge in bps for fee hurdle check")
 	roundTripFeeBps := fs.Float64("round-trip-fee-bps", 10.0, "round-trip venue fee hurdle in bps (e.g. Coinbase Advanced Trade intro 80-120 bps RT vs VIP <10-20 bps RT)")
 	spreadBps := fs.Float64("spread-bps", 2.0, "expected bid-ask spread hurdle in bps")
@@ -240,7 +241,7 @@ func parseExecuteOptions(args []string) (executeOptions, error) {
 	}
 	resolvedHWM := strings.TrimSpace(*hwmPath)
 	if resolvedHWM == "" {
-		resolvedHWM = filepath.Join(*dataDir, "paper", "exec_hwm.json")
+		resolvedHWM = defaultHWMPath(*dataDir, *dryRun)
 	}
 
 	opts := executeOptions{
@@ -277,6 +278,15 @@ func parseExecuteOptions(args []string) (executeOptions, error) {
 	return opts, nil
 }
 
+// defaultHWMPath keeps the dry-run and live peaks apart, so simulated equity can never set the live loss limit.
+func defaultHWMPath(dataDir string, dryRun bool) string {
+	name := "exec_hwm_live.json"
+	if dryRun {
+		name = "exec_hwm.json"
+	}
+	return filepath.Join(dataDir, "paper", name)
+}
+
 func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport, error) {
 	if err := validateExecuteOptions(opts); err != nil {
 		return ExecuteReport{}, err
@@ -304,7 +314,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 
 	hwmPath := strings.TrimSpace(opts.hwmPath)
 	if hwmPath == "" && strings.TrimSpace(opts.dataDir) != "" {
-		hwmPath = filepath.Join(opts.dataDir, "paper", "exec_hwm.json")
+		hwmPath = defaultHWMPath(opts.dataDir, opts.dryRun)
 	}
 
 	var pingPlan *execution.PingExecutionPlan
@@ -460,7 +470,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		quoteSyms = append(quoteSyms, "SOL-USD")
 	}
 	var (
-		balances                              map[string]float64
+		balances, totals                      map[string]float64 // totals include funds held by resting orders
 		balErr, btcErr, ethErr, solErr        error
 		btcQuote, ethQuote, solQuote          execution.Quote
 		hasBTCQuote, hasETHQuote, hasSOLQuote bool
@@ -469,7 +479,14 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 	fetchWG.Add(2)
 	go func() {
 		defer fetchWG.Done()
+		if holds, ok := venueClient.(interface {
+			GetBalancesWithHolds(context.Context) (map[string]float64, map[string]float64, error)
+		}); ok {
+			balances, totals, balErr = holds.GetBalancesWithHolds(ctx)
+			return
+		}
 		balances, balErr = venueClient.GetBalances(ctx)
+		totals = balances
 	}()
 	go func() {
 		defer fetchWG.Done()
@@ -562,7 +579,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		}, err
 	}
 
-	needSOL := blend.TargetSOLPortPct > 0 || balances["SOL"] > 0
+	needSOL := blend.TargetSOLPortPct > 0 || totals["SOL"] > 0
 	if needSOL && !hasSOLQuote {
 		if solErr == nil {
 			solQuote, solErr = venueClient.GetQuote(ctx, "SOL-USD")
@@ -589,6 +606,11 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		solQuote = normalizeQuoteMid(solQuote)
 	}
 
+	// The loss limit follows the account's real value; --nav only sizes orders.
+	equity := totals["USD"] + totals["BTC"]*btcQuote.Mid + totals["ETH"]*ethQuote.Mid
+	if needSOL {
+		equity += totals["SOL"] * solQuote.Mid
+	}
 	nav := opts.navUSD
 	if nav <= 0 {
 		nav = balances["USD"] + balances["BTC"]*btcQuote.Mid + balances["ETH"]*ethQuote.Mid
@@ -614,10 +636,29 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		}, err
 	}
 
+	if equity <= 0 && opts.dryRun {
+		equity = nav
+	}
+	if equity <= 0 {
+		err = fmt.Errorf("account equity is not positive (got %.2f)", equity)
+		return ExecuteReport{
+			TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+			DryRun:       opts.dryRun,
+			LiveArmed:    liveArmed,
+			Venue:        venueClient.Name(),
+			Portfolio:    opts.portfolio,
+			BlendName:    blend.Name,
+			NavUSD:       roundCents(nav),
+			HWMPath:      hwmPath,
+			PingPlan:     pingPlan,
+			Errors:       []string{err.Error()},
+		}, err
+	}
+
 	now := time.Now().UTC()
-	hwm := execution.HighWaterMarkState{PeakNavUSD: nav, LastNavUSD: nav}
+	hwm := execution.HighWaterMarkState{PeakNavUSD: equity, LastNavUSD: equity}
 	if hwmPath != "" {
-		hwm, err = execution.UpdateAndSaveHighWaterMark(hwmPath, nav, now)
+		hwm, err = execution.UpdateAndSaveHighWaterMark(hwmPath, equity, now)
 		if err != nil {
 			err = fmt.Errorf("update high-water mark %s: %w", hwmPath, err)
 			return ExecuteReport{
@@ -635,8 +676,8 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		}
 	}
 	drawdownPct := 0.0
-	if hwm.PeakNavUSD > 0 && nav < hwm.PeakNavUSD {
-		drawdownPct = (1.0 - nav/hwm.PeakNavUSD) * 100.0
+	if hwm.PeakNavUSD > 0 && equity < hwm.PeakNavUSD {
+		drawdownPct = (1.0 - equity/hwm.PeakNavUSD) * 100.0
 	}
 
 	maxDrawdownPct := opts.maxDrawdownPct
@@ -665,7 +706,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		pxMap["SOL-USD"] = solQuote.Mid
 	}
 	guard.UpdatePortfolioState(
-		nav,
+		equity,
 		hwm.PeakNavUSD,
 		posMap,
 		pxMap,
@@ -744,6 +785,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		Portfolio:         opts.portfolio,
 		BlendName:         blend.Name,
 		NavUSD:            roundCents(nav),
+		EquityUSD:         roundCents(equity),
 		PeakNavUSD:        roundCents(hwm.PeakNavUSD),
 		DrawdownPct:       roundCents(drawdownPct),
 		HWMPath:           hwmPath,
@@ -882,18 +924,23 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		}
 
 		report.Plans = append(report.Plans, plan)
-		res, err := router.SubmitTargetOrder(ctx, leg.symbol, side, orderQty, opts.expectedEdgeBps, isReduceOnly)
-		if err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("%s %s: %v", leg.symbol, side, err))
-			submitErrs = append(submitErrs, fmt.Errorf("%s %s: %w", leg.symbol, side, err))
-			continue
-		}
+		// One order per symbol and side per day: the quantity moves with the price, so an ID that included it
+		// would let a re-run the same day place the same order again.
+		res, err := router.SubmitTargetOrderWithOptions(ctx, leg.symbol, side, orderQty, opts.expectedEdgeBps, isReduceOnly,
+			execution.SubmitOrderOptions{ClientOrderID: execution.DeterministicClientOrderID(
+				venueClient.Name(), now.Format("2006-01-02"), leg.symbol, side, 0)})
+		// Also on error: an order whose state is unknown may be resting, so its cash is spoken for.
 		if side == "BUY" && !res.SkippedDuplicate {
 			spentUSD := res.NotionalUSD
 			if res.CancelledOnTTL {
 				spentUSD = res.Receipt.FilledQty * res.Receipt.Price
 			}
 			availUSD = math.Max(0, availUSD-spentUSD)
+		}
+		if err != nil {
+			report.Errors = append(report.Errors, fmt.Sprintf("%s %s: %v", leg.symbol, side, err))
+			submitErrs = append(submitErrs, fmt.Errorf("%s %s: %w", leg.symbol, side, err))
+			continue
 		}
 		report.Results = append(report.Results, res)
 	}

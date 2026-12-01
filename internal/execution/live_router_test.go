@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -663,8 +664,14 @@ func TestLiveRouterPersistsPendingBeforePlaceLimitOrder(t *testing.T) {
 	if !strings.Contains(string(raw), `"status":"PENDING"`) {
 		t.Fatalf("expected PENDING status in journal, got: %s", string(raw))
 	}
-	if !strings.Contains(string(raw), `"status":"REJECTED"`) {
-		t.Fatalf("expected REJECTED status in journal after PlaceLimitOrder error, got: %s", string(raw))
+	if strings.Contains(string(raw), "REJECTED") {
+		t.Fatalf("a timeout does not prove rejection; the order must stay PENDING, got: %s", string(raw))
+	}
+	if got := r1.DailyNotionalUSD(); got <= 0 {
+		t.Fatalf("a possibly resting order must stay in the daily notional, got %.2f", got)
+	}
+	if res, err := r1.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false); err != nil || !res.SkippedDuplicate {
+		t.Fatalf("in-process retry must not place a second order, got res=%+v err=%v", res, err)
 	}
 
 	// Simulate process crash mid-PlaceLimitOrder (only the PENDING line persisted before crash);
@@ -1197,7 +1204,7 @@ func TestLiveRouterPlaceLimitOrderErrorMarksRejectedAndUnwedges(t *testing.T) {
 
 	venue := newMockVenue()
 	venue.quotes["BTC-USD"] = Quote{Symbol: "BTC-USD", Bid: 59990, Ask: 60010, Mid: 60000, Timestamp: fixedNow}
-	venue.placeErr = errors.New("400 post-only rejected")
+	venue.placeErr = fmt.Errorf("%w: 400 post-only", ErrOrderRejected)
 
 	r, err := NewLiveRouter(cfg, testGuard(), venue)
 	if err != nil {

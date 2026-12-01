@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -720,5 +721,85 @@ func TestExecuteLiveSurfacesAlertEnvErrorAndSchwabValidation(t *testing.T) {
 	}
 	if err := runSchwab(context.Background(), []string{"--nav", "-10"}); err == nil {
 		t.Fatal("expected runSchwab to reject negative nav")
+	}
+}
+
+// Live: real equity drives the loss limit (not --nav), holds are not losses, and a re-run the same day never places twice.
+func TestExecuteLiveRealEquityDrawdownAndOneOrderPerDay(t *testing.T) {
+	ctx := context.Background()
+	trendDir, dataDir, _, alertEnv := setupExecuteTestFixtures(t)
+	t.Setenv("COINBASE_API_KEY", "test-hmac-key")
+	t.Setenv("COINBASE_API_SECRET", "test-hmac-secret")
+	t.Setenv(execution.LiveArmEnvVar, execution.LiveArmEnvValue)
+	pingSrv := newMockPingServer(t, 0)
+	defer pingSrv.Close()
+
+	var usd, hold atomic.Value
+	var px, places atomic.Int64
+	usd.Store("1000")
+	hold.Store("0")
+	px.Store(60000)
+	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v3/brokerage/accounts":
+			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []map[string]any{{
+				"currency": "USD", "available_balance": map[string]string{"value": usd.Load().(string)},
+				"hold": map[string]string{"value": hold.Load().(string)},
+			}}})
+		case r.URL.Path == "/api/v3/brokerage/best_bid_ask":
+			p := float64(px.Load())
+			_ = json.NewEncoder(w).Encode(map[string]any{"pricebooks": []map[string]any{{
+				"product_id": r.URL.Query().Get("product_ids"),
+				"bids":       []map[string]string{{"price": fmt.Sprintf("%.2f", p*0.9999), "size": "1"}},
+				"asks":       []map[string]string{{"price": fmt.Sprintf("%.2f", p*1.0001), "size": "1"}},
+				"time":       time.Now().UTC().Format(time.RFC3339Nano),
+			}}})
+		case r.URL.Path == "/api/v3/brokerage/orders" && r.Method == http.MethodPost:
+			n := places.Add(1)
+			_, _ = fmt.Fprintf(w, `{"success":true,"order_id":"o%d"}`, n)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cbSrv.Close()
+
+	opts, err := parseExecuteOptions([]string{
+		"--dry-run=false", "--confirm-live", execution.LiveArmConfirmToken,
+		"--dir", trendDir, "--carry-dir", t.TempDir(), "--dtb3", filepath.Join(t.TempDir(), "missing.csv"),
+		"--data", dataDir, "--env", filepath.Join(t.TempDir(), "missing.env"), "--alert-env", alertEnv,
+		"--nav", "1000", "--max-drawdown-pct", "15", "--max-daily-usd", "100000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.coinbaseBaseURL = cbSrv.URL
+	opts.pingEndpoints = []execution.ExchangeEndpoint{{Venue: "coinbase", URL: pingSrv.URL}}
+
+	rep, err := executeWithOptions(ctx, opts)
+	if err != nil || len(rep.Results) == 0 || rep.EquityUSD != 1000 {
+		t.Fatalf("run 1: err=%v results=%d equity=%.2f", err, len(rep.Results), rep.EquityUSD)
+	}
+	if rep.HWMPath != filepath.Join(dataDir, "paper", "exec_hwm_live.json") {
+		t.Fatalf("live run must not share the dry-run peak file, got %s", rep.HWMPath)
+	}
+	first := places.Load()
+
+	// Same day, new price, $500 now held by the resting orders: same equity, nothing placed again.
+	usd.Store("500")
+	hold.Store("500")
+	px.Store(60100)
+	rep, err = executeWithOptions(ctx, opts)
+	if err != nil || rep.DrawdownPct != 0 || rep.EquityUSD != 1000 {
+		t.Fatalf("run 2: err=%v dd=%.2f equity=%.2f", err, rep.DrawdownPct, rep.EquityUSD)
+	}
+	if places.Load() != first {
+		t.Fatalf("re-run placed %d more orders", places.Load()-first)
+	}
+
+	// The account really fell 20%: the kill switch trips although --nav still says 1000.
+	usd.Store("800")
+	hold.Store("0")
+	if rep, err = executeWithOptions(ctx, opts); !errors.Is(err, guardrails.ErrKillSwitchTripped) || rep.DrawdownPct != 20 {
+		t.Fatalf("run 3: want kill switch at 20%%, got err=%v dd=%.2f", err, rep.DrawdownPct)
 	}
 }

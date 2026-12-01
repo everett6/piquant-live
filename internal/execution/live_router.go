@@ -46,6 +46,9 @@ var (
 	ErrHighLatency = errors.New("execution: venue ping latency exceeds threshold")
 	// ErrOrderNotFound indicates the venue reported no matching order for the requested ID.
 	ErrOrderNotFound = errors.New("execution: order not found")
+	// ErrOrderRejected marks a PlaceLimitOrder error that proves no order exists at the venue. Any other error
+	// (timeout, 5xx, unreadable reply) leaves the order PENDING, because it may be resting.
+	ErrOrderRejected = errors.New("execution: order rejected")
 )
 
 // Quote holds top-of-book inside bid/ask/mid prices and quote timestamp from a trading venue.
@@ -675,6 +678,13 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 		Quantity:      qty,
 		PostOnly:      true,
 	})
+	if err != nil && !errors.Is(err, ErrOrderRejected) {
+		return ExecutionResult{
+			ClientOrderID: clientOrderID,
+			Receipt:       pendingEntry.Receipt,
+			NotionalUSD:   notionalUSD,
+		}, fmt.Errorf("execution: order %s state unknown, left pending: %w", clientOrderID, err)
+	}
 	if err != nil {
 		rejectedEntry := pendingEntry
 		rejectedEntry.NotionalUSD = 0

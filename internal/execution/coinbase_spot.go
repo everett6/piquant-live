@@ -258,12 +258,20 @@ func (c *CoinbaseSpotClient) Name() string {
 	return "coinbase-spot"
 }
 
-// GetBalances queries GET /api/v3/brokerage/accounts and returns available balances keyed by currency.
+// GetBalances returns available balances keyed by currency.
 func (c *CoinbaseSpotClient) GetBalances(ctx context.Context) (map[string]float64, error) {
+	available, _, err := c.GetBalancesWithHolds(ctx)
+	return available, err
+}
+
+// GetBalancesWithHolds queries GET /api/v3/brokerage/accounts and returns the available balances and the total
+// balances (available plus the funds held by resting orders), keyed by currency.
+func (c *CoinbaseSpotClient) GetBalancesWithHolds(ctx context.Context) (balances, totals map[string]float64, err error) {
 	if err := c.requireAuth(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	balances := make(map[string]float64)
+	balances = make(map[string]float64)
+	totals = make(map[string]float64)
 	cursor := ""
 	seenCursors := make(map[string]struct{})
 	const maxPages = 50
@@ -282,12 +290,15 @@ func (c *CoinbaseSpotClient) GetBalances(ctx context.Context) (map[string]float6
 					Value    string `json:"value"`
 					Currency string `json:"currency"`
 				} `json:"available_balance"`
+				Hold struct {
+					Value string `json:"value"`
+				} `json:"hold"`
 			} `json:"accounts"`
 			HasNext bool   `json:"has_next"`
 			Cursor  string `json:"cursor"`
 		}
 		if err := c.doJSON(ctx, http.MethodGet, path, nil, true, &resp); err != nil {
-			return nil, fmt.Errorf("coinbase accounts: %w", err)
+			return nil, nil, fmt.Errorf("coinbase accounts: %w", err)
 		}
 		for _, acct := range resp.Accounts {
 			ccy := strings.ToUpper(strings.TrimSpace(acct.Currency))
@@ -302,6 +313,10 @@ func (c *CoinbaseSpotClient) GetBalances(ctx context.Context) (map[string]float6
 				continue
 			}
 			balances[ccy] += val
+			totals[ccy] += val
+			if held, err := strconv.ParseFloat(strings.TrimSpace(acct.Hold.Value), 64); err == nil && isFinitePositive(held) {
+				totals[ccy] += held
+			}
 		}
 		nextCursor := strings.TrimSpace(resp.Cursor)
 		if !resp.HasNext || nextCursor == "" {
@@ -312,7 +327,7 @@ func (c *CoinbaseSpotClient) GetBalances(ctx context.Context) (map[string]float6
 		}
 		cursor = nextCursor
 	}
-	return balances, nil
+	return balances, totals, nil
 }
 
 type coinbasePriceLevel struct {
@@ -537,12 +552,12 @@ type coinbaseLimitGTC struct {
 // Market orders are never permitted and post_only is always forced to true.
 func (c *CoinbaseSpotClient) PlaceLimitOrder(ctx context.Context, req LimitOrderRequest) (OrderReceipt, error) {
 	if err := c.requireAuth(); err != nil {
-		return OrderReceipt{}, err
+		return OrderReceipt{}, fmt.Errorf("%w: %w", ErrOrderRejected, err)
 	}
 	sym := strings.ToUpper(strings.TrimSpace(req.Symbol))
 	side := strings.ToUpper(strings.TrimSpace(req.Side))
 	if sym == "" || (side != "BUY" && side != "SELL") || !isFinitePositive(req.Price) || !isFinitePositive(req.Quantity) {
-		return OrderReceipt{}, fmt.Errorf("coinbase order: invalid order parameters (symbol=%q side=%q price=%v qty=%v)", req.Symbol, req.Side, req.Price, req.Quantity)
+		return OrderReceipt{}, fmt.Errorf("%w: coinbase order: invalid order parameters (symbol=%q side=%q price=%v qty=%v)", ErrOrderRejected, req.Symbol, req.Side, req.Price, req.Quantity)
 	}
 
 	price := req.Price
@@ -550,7 +565,7 @@ func (c *CoinbaseSpotClient) PlaceLimitOrder(ctx context.Context, req LimitOrder
 	if c.baseURL() == DefaultCoinbaseBaseURL {
 		spec, err := c.lookupProductSpec(ctx, sym)
 		if err != nil {
-			return OrderReceipt{}, fmt.Errorf("coinbase place order: %w", err)
+			return OrderReceipt{}, fmt.Errorf("%w: coinbase place order: %w", ErrOrderRejected, err)
 		}
 		if spec.quoteIncrement > 0 {
 			price = roundPricePassive(price, spec.quoteIncrement, side)
@@ -559,7 +574,7 @@ func (c *CoinbaseSpotClient) PlaceLimitOrder(ctx context.Context, req LimitOrder
 			qty = floorToStep(qty, spec.baseIncrement)
 		}
 		if !isFinitePositive(price) || !isFinitePositive(qty) {
-			return OrderReceipt{}, fmt.Errorf("coinbase order: rounded price/qty non-positive for %s", sym)
+			return OrderReceipt{}, fmt.Errorf("%w: coinbase order: rounded price/qty non-positive for %s", ErrOrderRejected, sym)
 		}
 	}
 
@@ -599,6 +614,14 @@ func (c *CoinbaseSpotClient) PlaceLimitOrder(ctx context.Context, req LimitOrder
 		} `json:"error_response"`
 	}
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v3/brokerage/orders", payload, true, &resp); err != nil {
+		var statusErr *httpStatusError
+		if errors.As(err, &statusErr) {
+			switch statusErr.status {
+			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+				http.StatusUnprocessableEntity, http.StatusTooManyRequests:
+				return OrderReceipt{}, fmt.Errorf("%w: coinbase place order: %w", ErrOrderRejected, err)
+			}
+		}
 		return OrderReceipt{}, fmt.Errorf("coinbase place order: %w", err)
 	}
 	if !resp.Success {
@@ -612,9 +635,10 @@ func (c *CoinbaseSpotClient) PlaceLimitOrder(ctx context.Context, req LimitOrder
 			}
 		}
 		if strings.TrimSpace(msg) == "" {
-			msg = "unknown failure"
+			// No reason given (an empty body, say) is not proof that the order was refused.
+			return OrderReceipt{}, errors.New("coinbase place order: failed without a reason")
 		}
-		return OrderReceipt{}, fmt.Errorf("coinbase place order rejected: %s", msg)
+		return OrderReceipt{}, fmt.Errorf("%w: coinbase place order: %s", ErrOrderRejected, msg)
 	}
 
 	orderID := resp.OrderID

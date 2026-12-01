@@ -117,15 +117,16 @@ if os.path.exists(sp_p):
 else:
     row("shadow_paper_state", "absent")
 
-hwm_p = os.path.expanduser("~/piquant-data/paper/exec_hwm.json")
-if os.path.exists(hwm_p):
-    try:
-        hwm = json.load(open(hwm_p))
-        row("exec_hwm", f"peak=${hwm.get('peak_nav_usd')}, last=${hwm.get('last_nav_usd')}, date={hwm.get('daily_date_utc')}")
-    except Exception as e:
-        row("exec_hwm", f"UNREADABLE ({e.__class__.__name__})")
-else:
-    row("exec_hwm", "absent")
+for hwm_n in ("exec_hwm", "exec_hwm_live"):
+    hwm_p = os.path.expanduser(f"~/piquant-data/paper/{hwm_n}.json")
+    if os.path.exists(hwm_p):
+        try:
+            hwm = json.load(open(hwm_p))
+            row(hwm_n, f"peak=${hwm.get('peak_nav_usd')}, last=${hwm.get('last_nav_usd')}, date={hwm.get('daily_date_utc')}")
+        except Exception as e:
+            row(hwm_n, f"UNREADABLE ({e.__class__.__name__})")
+    else:
+        row(hwm_n, "absent")
 
 tb_dir = os.path.expanduser("~/piquant-collect/ticks_backfill")
 if os.path.isdir(tb_dir):

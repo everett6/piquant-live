@@ -824,3 +824,38 @@ func TestCoinbaseSpotPaginationCursorCycleAndMaxPages(t *testing.T) {
 		t.Fatalf("expected GetOrderByClientOrderID to stop after cursor cycle (2 calls), got %d", ordCalls)
 	}
 }
+
+func TestPlaceLimitOrderOnlyProvenRefusalsAreRejected(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		rejected bool
+	}{
+		{"bad request", 400, `{"error":"INVALID"}`, true},
+		{"rate limited", 429, `{}`, true},
+		{"refused with reason", 200, `{"success":false,"error_response":{"message":"post only would cross"}}`, true},
+		{"request timeout", 408, `{}`, false},
+		{"duplicate id conflict", 409, `{}`, false},
+		{"server error", 503, `{}`, false},
+		{"unreadable reply", 200, `{"success":`, false},
+		{"empty reply", 200, ``, false},
+		{"no order id", 200, `{"success":true}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c := NewCoinbaseSpotClient(CoinbaseCredentials{APIKey: "k", APISecret: "s"}, srv.URL, srv.Client())
+			_, err := c.PlaceLimitOrder(context.Background(), LimitOrderRequest{
+				ClientOrderID: "cid", Symbol: "BTC-USD", Side: "BUY", Price: 60000, Quantity: 0.01,
+			})
+			if err == nil || errors.Is(err, ErrOrderRejected) != tc.rejected {
+				t.Fatalf("want rejected=%v, got err=%v", tc.rejected, err)
+			}
+		})
+	}
+}
