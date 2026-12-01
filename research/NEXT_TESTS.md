@@ -3,7 +3,8 @@
 ## PREREG65-67: FAIL (2026-11-30)
 - 65 BTC/ETH split inside C1 with basis losses counted, 66 soft trend probability on four clocks, 67 online ridge
   combiner. Discovery window only (to 2025-06-30). Design, comparison and list triage: `docs/MFT_DESIGN_2026-12.md`.
-- All three run once. Trials 850. Nothing else registered; next is PREREG17/18 on or after 2026-12-09.
+- All three run once. Trials 850. Why: `docs/FAILURE_DIAGNOSIS_2026-11.md`.
+- PREREG68 (cost band), 69 (relative Coinbase premium), 70 (jump asymmetry): registered 2026-11-30, not run; 850 -> 853. Then PREREG17/18 on or after 2026-12-09.
 
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in
