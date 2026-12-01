@@ -4,12 +4,13 @@ Read-only study. No strategy code, no data past 2025-06-30 and no tick file was 
 measured in this repo. **E** is my estimate, not a result.
 
 ## 1. Short answer
-- Numbers PREREG51-53 were used. The new tests are **PREREG65, 66 and 67**. None has been run.
+- Numbers PREREG51-53 were used. The new tests are **PREREG65, 66 and 67**. **65 ran on 2026-11-30 and failed all seven rules**; 66 and 67 have not run.
 - Best two ideas: (2) redesigned as a BTC/ETH split inside C1 carry (65), and (3) a soft trend probability (66). The ridge combiner is 67.
 - (1) and (4) are not registered: (1) needs altcoin shorts, (4) needs sub-hour trading or locked ticks. Both are closed.
 - I expect all three to fail (odds 1 in 6, 1 in 12, 1 in 12). High Sharpe is not on offer: the owner's target needs about 4, Q42 has 1.5.
 - **A 30-day shadow test cannot prove any of them** (section 6).
-- The most useful thing found: **C1's drawdown of -1% leaves out the spot-perp gap**. PREREG65 measures it.
+- C1's reported drawdown leaves out the spot-perp gap. PREREG65 measured it on daily closes: -0.60% becomes -1.03%
+  (stress -1.02 to -1.21) and Q42 barely changes. My worry was larger than the effect. Moves inside a day were not measured.
 
 ## 2. What exists (parity check)
 | Part | State | Keep, add or prune |
@@ -173,5 +174,5 @@ One letter per item. **H** already here. **F** inside 65-67 or section 5-6. **C*
 Adding 140 ideas as tests would raise the needed Sharpe for every later test and still find noise. Nothing from the list is registered on its own.
 
 ## 8. Order
-1. PREREG65 first (its basis audit matters for money already modelled in Q42). 2. PREREG66. 3. PREREG67, only after 66 is recorded.
+1. PREREG65: done, FAIL. 2. PREREG66. 3. PREREG67, only after 66 is recorded.
 4. Negative registry. 5. PREREG17/18 on or after 2026-12-09 comes before any of this on the Pi.

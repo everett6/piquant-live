@@ -59,3 +59,27 @@ matter more: C1's drawdown should be clearly worse than -1% once basis is counte
 ## Decision
 A pass earns one shadow ledger (see `docs/MFT_DESIGN_2026-12.md` section 6), never live size. Fail: no other spans,
 bounds, bands, coins or funding predictors for the C1 split. Written by `run_round65.py` to `results/round65.json`.
+
+## Result (run once 2026-11-30, `results/round65.json`): **FAIL** (all seven rules)
+
+Window 2020-01-01..2025-06-30, N = 1003, no missing kline day, REF without basis equal to `S19.portfolio`.
+N used 987 for the nightly count (950 stored on the Pi plus the pending 37); any count up to 1000 gives the same N.
+
+| Carry arm | Annual (base) | Max DD | Annual (stress) | Max DD |
+|---|---|---|---|---|
+| C1 as published, no basis | +9.69% | -0.60% | +6.13% | -1.02% |
+| REF, basis counted | +9.68% | -1.03% | +6.12% | -1.21% |
+| TILT | +8.80% | -1.06% | +3.94% | -2.00% |
+| TILT, move costs x5 | +3.76% | -7.25% | -5.47% | -32.94% |
+
+TILT minus REF: -0.89 points a year (+0.50 needed), positive in 1 of 5 blocks, positive in 0% of bootstrap draws, DSR 0.
+It moved 56 times a year, about 1.2 points a year of cost (from the x5 arm); before cost the tilt earned roughly +0.3
+points. BTC and ETH daily funding correlate 0.87. Inside Q42 (spot): Sharpe 1.619 with REF, 1.603 with TILT.
+
+**Basis audit (daily closes, Binance):** the gap cost nothing in total (-0.02% over 5.5 years); worst day -0.56%
+(2020-03-13), widest gap -0.74% BTC and -1.03% ETH, one day below -0.75% (ETH only). Q42 spot +2.740%/mo, -19.37%, 1.615
+without basis and +2.742, -19.35%, 1.619 with it. **Not measured:** gaps inside the day (the crash hours of
+2020-03-12/13), margin calls in those hours, the owner's own exchange, and the perp leg's true fee.
+
+Predictions: FAIL (right); under 0.5 points (right); C1's drawdown clearly worse than -1% (wrong: -1.03% base, -1.21%
+stress). Closed as registered: no other spans, bounds, bands, coins or funding predictors for the C1 split. No ledger.

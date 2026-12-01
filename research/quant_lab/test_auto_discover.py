@@ -417,9 +417,9 @@ def test_old_state_gets_the_uncounted_registered_trials_once(tmp_path):
     p = tmp_path / "state.json"
     p.write_text(json.dumps({"n_trials": 950, "runs": 28, "accepted": 7, "rejected": 133}))
     st = AD._load_state(str(p))
-    assert st["n_trials"] == 987
+    assert st["n_trials"] == 950 + AD.INITIAL_TRIALS - 810
     p.write_text(json.dumps(st))
-    assert AD._load_state(str(p))["n_trials"] == 987
+    assert AD._load_state(str(p))["n_trials"] == 950 + AD.INITIAL_TRIALS - 810
 
 
 def test_openrouter_without_candidates_fails_the_step(tmp_path, monkeypatch):
