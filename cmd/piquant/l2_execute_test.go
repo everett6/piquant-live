@@ -198,7 +198,7 @@ func TestExecuteQ57AgainstRealCollectedCoinbaseL2Book(t *testing.T) {
 	trendDir := filepath.Join(root, "trend")
 	n := 80
 	st := trend.NewState("2026-11-11")
-	t0 := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	t0 := time.Now().UTC().AddDate(0, 0, -n) // last day: yesterday
 	seqB := make([]trend.Day, 0, n)
 	seqE := make([]trend.Day, 0, n)
 	seqS := make([]trend.Day, 0, n)

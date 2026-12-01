@@ -32,7 +32,7 @@ func setupExecuteTestFixtures(t *testing.T) (trendDir, dataDir, envPath, alertEn
 	alertEnv = filepath.Join(root, "missing_alert.env")
 
 	st := trend.NewState("2026-11-11")
-	t0, _ := time.Parse("2006-01-02", "2026-09-20")
+	t0 := time.Now().UTC().AddDate(0, 0, -60) // last day: yesterday
 	seq := make([]trend.Day, 0, 60)
 	for i := 0; i < 60; i++ {
 		seq = append(seq, trend.Day{
@@ -532,7 +532,7 @@ func TestExecuteQ56QuantumFastDryRunAndRebalanceBuffer(t *testing.T) {
 	t.Setenv(execution.LiveArmEnvVar, "")
 
 	st := trend.NewState("2026-11-11")
-	t0, _ := time.Parse("2006-01-02", "2026-09-20")
+	t0 := time.Now().UTC().AddDate(0, 0, -60) // last day: yesterday
 	seqB := make([]trend.Day, 0, 60)
 	seqE := make([]trend.Day, 0, 60)
 	seqS := make([]trend.Day, 0, 60)
@@ -796,10 +796,66 @@ func TestExecuteLiveRealEquityDrawdownAndOneOrderPerDay(t *testing.T) {
 		t.Fatalf("re-run placed %d more orders", places.Load()-first)
 	}
 
+	// Next day (new order IDs): yesterday's buys still rest, so nothing is placed again.
+	if err := os.Remove(opts.journalPath); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err = executeWithOptions(ctx, opts); err != nil || places.Load() != first {
+		t.Fatalf("next day: err=%v placed %d more orders", err, places.Load()-first)
+	}
+
 	// The account really fell 20%: the kill switch trips although --nav still says 1000.
 	usd.Store("800")
 	hold.Store("0")
 	if rep, err = executeWithOptions(ctx, opts); !errors.Is(err, guardrails.ErrKillSwitchTripped) || rep.DrawdownPct != 20 {
 		t.Fatalf("run 3: want kill switch at 20%%, got err=%v dd=%.2f", err, rep.DrawdownPct)
+	}
+}
+
+func TestExecuteRefusesMissingOrOldTrendState(t *testing.T) {
+	trendDir, dataDir, envPath, alertEnv := setupExecuteTestFixtures(t)
+	cbSrv := newMockCoinbaseQuoteServer(t, 0)
+	defer cbSrv.Close()
+	run := func(dir string) error {
+		opts, err := parseExecuteOptions([]string{"--dir", dir, "--carry-dir", t.TempDir(),
+			"--dtb3", filepath.Join(t.TempDir(), "missing.csv"), "--data", dataDir, "--env", envPath,
+			"--alert-env", alertEnv, "--ping-probe=false"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.coinbaseBaseURL = cbSrv.URL
+		_, err = executeWithOptions(context.Background(), opts)
+		return err
+	}
+	if err := run(trendDir); err != nil {
+		t.Fatalf("fresh state: %v", err)
+	}
+	if err := run(t.TempDir()); err == nil || !strings.Contains(err.Error(), "has no days") {
+		t.Fatalf("missing state: %v", err)
+	}
+	path := filepath.Join(trendDir, "trend_state.json")
+	st, err := trend.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range st.Ledgers {
+		if len(l.Days) > 3 {
+			l.Days = l.Days[:len(l.Days)-3]
+		}
+	}
+	if err := st.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(trendDir); err == nil || !strings.Contains(err.Error(), "trend state is old") {
+		t.Fatalf("old state: %v", err)
+	}
+	for _, l := range st.Ledgers {
+		l.Days = nil // a new ledger: the file is current but holds no target yet
+	}
+	if err := st.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(trendDir); err == nil || !strings.Contains(err.Error(), "has no days") {
+		t.Fatalf("no days: %v", err)
 	}
 }

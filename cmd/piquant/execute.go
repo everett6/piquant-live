@@ -287,6 +287,9 @@ func defaultHWMPath(dataDir string, dryRun bool) string {
 	return filepath.Join(dataDir, "paper", name)
 }
 
+// maxTrendAge is measured from the start (00:00 UTC) of the last completed day, so it allows one missed day.
+const maxTrendAge = 72 * time.Hour
+
 func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport, error) {
 	if err := validateExecuteOptions(opts); err != nil {
 		return ExecuteReport{}, err
@@ -372,9 +375,6 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 			Errors:       []string{err.Error()},
 		}, err
 	}
-	if st == nil {
-		st = trend.NewState("")
-	}
 	cState, cerr := trendCache.GetCarryState(filepath.Join(opts.carryDir, "carry_state.json"))
 	if cerr != nil && !errors.Is(cerr, os.ErrNotExist) {
 		return ExecuteReport{
@@ -402,8 +402,12 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		}, rerr
 	}
 	blend, ok := trend.SelectBlend(st, cState, rates, opts.portfolio, pingPlan)
-	if !ok {
-		err := fmt.Errorf("portfolio %q unavailable in trend state", opts.portfolio)
+	if !ok || blend.Days == 0 {
+		err = fmt.Errorf("portfolio %q has no days in %s", opts.portfolio, filepath.Join(opts.dir, "trend_state.json"))
+	} else if last, perr := time.Parse("2006-01-02", blend.LastDate); perr != nil || time.Since(last) > maxTrendAge {
+		err = fmt.Errorf("trend state is old: %s last updated for %q (is the daily update running?)", blend.Name, blend.LastDate)
+	}
+	if err != nil {
 		return ExecuteReport{
 			TimestampUTC: time.Now().UTC().Format(time.RFC3339),
 			DryRun:       opts.dryRun,
@@ -919,6 +923,13 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 
 		if estNotional < routerCfg.MinOrderUSD || orderQty <= 0 {
 			plan.SkippedReason = fmt.Sprintf("order notional $%.2f below min $%.2f", estNotional, routerCfg.MinOrderUSD)
+			report.Plans = append(report.Plans, plan)
+			continue
+		}
+
+		// The daily ID below does not stop yesterday's resting order from being placed again today.
+		if side == "BUY" && (totals["USD"] > balances["USD"] || totals[leg.asset] > balances[leg.asset]) {
+			plan.SkippedReason = "resting_order_holds_funds"
 			report.Plans = append(report.Plans, plan)
 			continue
 		}
