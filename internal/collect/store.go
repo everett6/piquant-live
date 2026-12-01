@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +28,9 @@ type dailyStore struct {
 	buf     map[string][]byte // day -> pending lines
 	total   uint64
 	dropped uint64 // rows discarded after repeated flush failures
+
+	flushMu sync.Mutex      // one flush at a time, so the tail check never sees our own append half-written
+	checked map[string]bool // day files whose tail was checked since start
 }
 
 // maxPendingBytes bounds the unflushed bytes kept per day when writes keep failing.
@@ -36,7 +40,7 @@ func newDailyStore(dir string) (*dailyStore, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	return &dailyStore{dir: dir, buf: map[string][]byte{}}, nil
+	return &dailyStore{dir: dir, buf: map[string][]byte{}, checked: map[string]bool{}}, nil
 }
 
 // Add buffers one row stamped at t.
@@ -55,13 +59,23 @@ func (s *dailyStore) Add(t time.Time, row any) error {
 
 // Flush appends all buffered rows to their day files as new gzip members.
 func (s *dailyStore) Flush() error {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
 	s.mu.Lock()
 	pending := s.buf
 	s.buf = map[string][]byte{}
 	s.mu.Unlock()
 	var firstErr error
 	for day, data := range pending {
-		err := appendGzip(filepath.Join(s.dir, day+".jsonl.gz"), data)
+		path := filepath.Join(s.dir, day+".jsonl.gz")
+		var err error
+		if !s.checked[day] {
+			err = cutTornTail(path)
+			s.checked[day] = err == nil
+		}
+		if err == nil {
+			err = appendGzip(path, data)
+		}
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -107,6 +121,59 @@ var (
 		},
 	}
 )
+
+// cutTornTail moves the bytes after the last whole gzip member (a power cut mid-append) into a .torn-<ns> file beside
+// path. Rows appended behind such bytes could not be read back. Damage between whole members is left as it is.
+func cutTornTail(path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	end, pos := 0, 0 // end of the last whole member, start of the next candidate
+	for pos < len(data) {
+		br := bytes.NewReader(data[pos:])
+		zr, err := gzip.NewReader(br)
+		if err == nil {
+			zr.Multistream(false)
+			_, err = io.Copy(io.Discard, zr)
+		}
+		if err == nil {
+			pos = len(data) - br.Len()
+			end = pos
+			continue
+		}
+		next := bytes.Index(data[pos+1:], []byte{0x1f, 0x8b, 0x08})
+		if next < 0 {
+			break
+		}
+		pos += 1 + next
+	}
+	if end == len(data) {
+		return nil
+	}
+	// Keep the bytes on disk before shortening the file; a torn member can still hold readable rows.
+	torn, err := os.OpenFile(fmt.Sprintf("%s.torn-%d", path, time.Now().UnixNano()), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err = torn.Write(data[end:]); err == nil {
+		err = torn.Sync()
+	}
+	if cerr := torn.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() != int64(len(data)) {
+		return fmt.Errorf("%s changed during the tail check (err %v)", path, err)
+	}
+	log.Printf("collect: %s: moved %d torn bytes to %s", path, len(data)-end, torn.Name())
+	return os.Truncate(path, int64(end))
+}
 
 func appendGzip(path string, data []byte) error {
 	// Compress in memory first so the file sees a single write: a failure then

@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -132,5 +133,71 @@ func TestBackfillGDELTProgressWrittenAtomically(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(dir, "gdelt", "btc", "progress.json"))
 	if err != nil || !json.Valid(b) {
 		t.Fatalf("progress.json invalid: %v %q", err, b)
+	}
+}
+
+func TestFlushCutsTornTailAndKeepsItsBytes(t *testing.T) {
+	day := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	member := func(line string) []byte {
+		p := filepath.Join(t.TempDir(), "m.gz")
+		if err := appendGzip(p, []byte(line+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(p)
+		return b
+	}
+	good := append(member(`{"a":1}`), member(`{"a":2}`)...)
+	half := member(`{"a":3}`)
+	half = half[:len(half)-6]
+	bad := member(`{"a":4}`)
+	bad[len(bad)-5] ^= 0xff // checksum
+	cases := []struct {
+		name string
+		tail []byte
+		cut  bool
+	}{
+		{"clean", nil, false},
+		{"half member", half, true},
+		{"zero fill", make([]byte, 4096), true},
+		{"header only", []byte{0x1f, 0x8b, 0x08}, true},
+		{"damage before a whole member", append(bad, member(`{"a":5}`)...), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "2026-11-30.jsonl.gz")
+			before := append(append([]byte{}, good...), tc.tail...)
+			if err := os.WriteFile(path, before, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s, err := newDailyStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ { // the second flush must not check or cut again
+				_ = s.Add(day, map[string]int{"a": 9})
+				if err := s.Flush(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			torn, _ := filepath.Glob(path + ".torn-*")
+			after, _ := os.ReadFile(path)
+			if !tc.cut {
+				if len(torn) != 0 || !bytes.HasPrefix(after, before) {
+					t.Fatalf("file must not be changed, sidecars=%v", torn)
+				}
+				return
+			}
+			if len(torn) != 1 {
+				t.Fatalf("want one sidecar, got %v", torn)
+			}
+			if b, _ := os.ReadFile(torn[0]); !bytes.Equal(b, tc.tail) {
+				t.Fatalf("sidecar lost bytes: %d of %d", len(b), len(tc.tail))
+			}
+			var rows int
+			if err := ReadRows(path, func([]byte) error { rows++; return nil }); err != nil || rows != 4 {
+				t.Fatalf("want 4 readable rows, got %d (err %v)", rows, err)
+			}
+		})
 	}
 }
