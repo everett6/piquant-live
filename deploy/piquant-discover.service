@@ -23,6 +23,7 @@ TimeoutStartSec=2400
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/refresh_daily_csv.py --fetch-public'
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --mode llamacpp --venue spot --n-candidates 6 --llama-threads 2'
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/shadow_paper_eval.py'
+ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/resting_paper.py'
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --mode openrouter --venue spot --n-candidates 6'
 
 [Install]
