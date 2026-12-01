@@ -5,7 +5,7 @@
   combiner. Discovery window only (to 2025-06-30). Design, comparison and list triage: `docs/MFT_DESIGN_2026-12.md`.
 - All three run once. Trials 850. Why: `docs/FAILURE_DIAGNOSIS_2026-11.md`.
 - PREREG68 (cost band), 69 (relative Coinbase premium), 70 (jump asymmetry): FAIL (2026-11-30). Trials 853. Causes are in each file.
-- PREREG71 (resting orders for Q42's daily trades): **PASS** (2026-11-30), a fee saving (about 17 to 36 bps a trade), not an alpha. Trials 854. Paper ledger of resting fills built (`quant_lab/resting_paper.py`, a step of the nightly discover job, first decision day 2026-12-01, record only, not yet on the Pi). Then PREREG17/18 on or after 2026-12-09.
+- PREREG71 (resting orders for Q42's daily trades): **PASS** (2026-11-30), a fee saving (about 17 to 36 bps a trade), not an alpha. Trials 854. Paper ledger of resting fills built (`quant_lab/resting_paper.py`, a step of the nightly discover job, first decision day 2026-12-01, record only; on the Pi since 2026-12-01 04:33 UTC, first line possible 2026-12-03 00:35 UTC). Then PREREG17/18 on or after 2026-12-09.
 
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in
