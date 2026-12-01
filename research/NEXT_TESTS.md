@@ -1,5 +1,10 @@
 # Scheduled research
 
+## PREREG65-67: registered 2026-11-30, not run
+- 65 BTC/ETH split inside C1 with basis losses counted, 66 soft trend probability on four clocks, 67 online ridge
+  combiner. Discovery window only (to 2025-06-30). Design, comparison and list triage: `docs/MFT_DESIGN_2026-12.md`.
+- Order 65, 66, 67. Trials 847 -> 850 when all run; DSR count in the files.
+
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in
   `~/piquant-collect/ticks/<product>/` and `~/piquant-collect/book/<product>/`. Status is in
