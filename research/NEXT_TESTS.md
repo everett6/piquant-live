@@ -26,7 +26,8 @@
 - **Pi:** runs c23fe4a with `--mft-entries=false` (drop-in /etc/systemd/system/piquant.service.d/mft-off.conf).
   The in-process 2x/1x trend core ledger runs at ~/piquant-data/trend.
 - **Rollback:** /usr/local/bin/piquant.prev-b5fe076.
-- **Re-enable MFT:** remove the drop-in, then run `daemon-reload` and restart.
+- **MFT on since 2026-11-30** (owner lifted the quarantine, paper only; Pi runs d6bc268): drop-in `mft-on.conf` adds
+  `--mft-entries --allow-quarantined`. Not a registered test. Off again: remove it, `daemon-reload`, restart.
 
 ## Recorder moved to the Pi (2026-11-13 00:04 UTC)
 - **Where:** the Pi records ticks and top-10 books (`piquant-collect.service`, system unit, copy in
