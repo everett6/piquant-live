@@ -52,13 +52,21 @@ fi
 
 if command -v rclone >/dev/null 2>&1 && rclone listremotes 2>/dev/null | grep -qx 'gdrive:'; then
   if ! rclone lsd gdrive: --contimeout 5s --timeout 10s >/dev/null 2>&1; then
-    echo "sync_gdrive_logs: skipping Drive upload (run '~/.local/bin/rclone config reconnect gdrive:' to authorize)"
-    exit 0
+    echo "sync_gdrive_logs: Drive login failed, nothing uploaded (run '~/.local/bin/rclone config reconnect gdrive:')" >&2
+    exit 1
   fi
-  RCLONE_FLAGS=(copy --fast-list --transfers 4 --ignore-existing)
+  RCLONE_FLAGS=(copy --fast-list --transfers 4 --update)
   [ "$DRY" -eq 1 ] && RCLONE_FLAGS+=(--dry-run)
   rclone "${RCLONE_FLAGS[@]}" "$ARCHIVE_DIR" "gdrive:PiQuant/LiveLogs"
-  [ -d "$HOME/piquant-backups" ] && rclone "${RCLONE_FLAGS[@]}" "$HOME/piquant-backups" "gdrive:PiQuant/Backups"
+  if [ -d "$HOME/piquant-backups" ]; then
+    SECRET_FLAGS=()  # archives made before 2026-11-30 hold API keys; they must not go (back) to Drive
+    for a in "$HOME"/piquant-backups/*.tar.gz; do
+      [ -e "$a" ] || continue
+      names=$(tar -tzf "$a") || { echo "sync_gdrive_logs: $a is unreadable, not uploaded" >&2; names=.config/piquant; }
+      grep -q '^\.config/piquant' <<<"$names" && SECRET_FLAGS+=(--exclude "/$(basename "$a")*")
+    done
+    rclone "${RCLONE_FLAGS[@]}" "${SECRET_FLAGS[@]}" "$HOME/piquant-backups" "gdrive:PiQuant/Backups"
+  fi
   if [ -d "$HOME/piquant-collect/daily_csv" ]; then
     CSV_FLAGS=(copy --update)
     [ "$DRY" -eq 1 ] && CSV_FLAGS+=(--dry-run)

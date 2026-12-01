@@ -89,7 +89,6 @@ TARGETS=(
   "PiQuant/piquant-live/research/quant_lab/results/auto_discover_log.jsonl"
   "PiQuant/piquant-live/research/quant_lab/results/shadow_candidates.json"
   "PiQuant/piquant-live/research/quant_lab/results/shadow_paper_state.json"
-  ".config/piquant"
 )
 
 SSH="ssh -o ConnectTimeout=10 $PI"
