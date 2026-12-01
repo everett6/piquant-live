@@ -46,3 +46,11 @@ FAIL, 1 in 15. The gap is a few basis points, close to one-minute timing noise.
 
 ## Decision
 A pass earns one shadow ledger. Fail: no other span, window, sign, band, coin pair or venue gap at the daily scale. `run_round69.py` to `results/round69.json`.
+
+## Result (2026-11-30, one run, `results/round69.json`)
+**FAIL on all 10 rules.** Integrity passed, no klines missing. Sleeve excess Sharpe -1.35 (-14.3% a year), **-0.71 before costs**; book 1.478 v LINE 1.646;
+placebo: the real sleeve beat 6.4% of the shifted ones; bootstrap 0.0%; turnover 57.8 a year; gross 0.31; correlation with Q42 -0.05 (as wanted).
+
+**What went wrong.** The input is noise. The day-to-day autocorrelation of `rel` is 0.02, so there is no lasting premium for a 5-day average to hold. Its
+standard deviation is 4.2 bps, against 10.0 bps for the gap common to both coins. The next-day correlation with the return is -0.04, which is what late prints or one-minute timing differences would give (likely, not tested).
+Turning the sign around would have earned about 7.5% a year gross and paid about 6.8% in cost: nothing is left, so do not flip it. Closed at the daily scale.

@@ -24,3 +24,16 @@ The window has been seen many times. A pass here earns a shadow ledger and nothi
 - Coinbase-Binance gap: only news and vendor pages were found, **no paper that tests whether it predicts returns**. PREREG69 is our own idea.
 - Left out: CPI/FOMC days (about 44 events, too few), option skew (no data here), alt carry (needs a new download), on-chain and
   ETF flows (no data here), session effects (PREREG10 closed; published gains 0.1-7 bps a day after 2 bps of cost).
+
+## After PREREG68-70 (2026-11-30): all three failed
+| Test | Cause | Lesson |
+|---|---|---|
+| 68 cost band | Trading to the edge leaves the book smaller than its target for the whole trend, and exits cannot wait | The certain gain is a lower **fee**, not fewer trades |
+| 69 Coinbase premium | The gap is white noise (autocorrelation 0.02) | Check that an input lasts longer than the holding period before building on it |
+| 70 jump asymmetry | The published sign is not in BTC/ETH | A small-coin effect needs small coins |
+
+**Two things worth doing next, neither a new forecast:**
+1. **Fee per trade.** Q42 turns over 30.2 position units a year. In the recorded runs 3 bps gives 2.74% a month, 50 gives 2.30, 90 gives 1.97, so 10 bps less is worth about 0.09% a month (about 1% a year), certain and without a test.
+   How a rebalance could be filled with resting orders (what share fills in 24 hours, and what it costs when it does not) is not tested for a daily rebalance;
+   minute-scale resting orders failed on adverse selection of about 1 bp (PREREG21), which is small next to 50-90.
+2. **Carry is 40% of Q42.** One paper has the carry trade negative in 2025, one page (not verified) has median funding down from 13.4% (2024) to 0.6% (2026). The discovery window ends 2025-06 and the holdout must not be read, so this can only be watched on the forward paper ledger.

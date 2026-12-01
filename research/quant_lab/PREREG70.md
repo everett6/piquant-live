@@ -32,3 +32,11 @@ FAIL, 1 in 15. The published effect is strongest in small coins, and these two a
 
 ## Decision
 A pass earns one shadow ledger. Fail: no other sampling, window, sign, band or jump measure as a direction signal. `run_round70.py` to `results/round70.json`.
+
+## Result (2026-11-30, one run, `results/round70.json`)
+**FAIL on all 10 rules.** Integrity passed. Sleeve excess Sharpe -0.63 (-18.0% a year), -0.43 before costs (-12.4%); book 1.360 v LINE 1.646;
+placebo 18.2%; correlation with Q42 0.01 (as wanted). Correlation of z with x is -0.00 and -0.02, so the past return was removed as intended.
+
+**What went wrong.** The sign is not there in these two coins. Rank correlation of z with the next 5 days is +0.05 (BTC) and +0.03 (ETH): weakly **up**, not down. The published effect is
+strongest in small coins, and these are the largest. Of the gross loss only about 2 points a year are an average short position against the rise; the rest (-12.9 BTC, -7.7 ETH) is timing. The sleeve lost in 2020, 2021, 2022 and 2023.
+A flipped sleeve would earn a gross Sharpe of about 0.4, below rule 1, and would be chosen after seeing the result. Closed.

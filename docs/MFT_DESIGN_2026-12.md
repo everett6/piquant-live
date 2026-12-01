@@ -4,7 +4,7 @@ Read-only study. No strategy code, no data past 2025-06-30 and no tick file was 
 measured in this repo. **E** is my estimate, not a result.
 
 ## 1. Short answer
-- Numbers PREREG51-53 were used. The new tests are **PREREG65, 66 and 67**. **65 ran on 2026-11-30 and failed all seven rules**; 66 and 67 have not run.
+- Numbers PREREG51-53 were used. The new tests are **PREREG65, 66 and 67**. **65, 66 and 67 ran on 2026-11-30 and failed**, as did 68, 69 and 70 (`docs/FAILURE_DIAGNOSIS_2026-11.md`).
 - Best two ideas: (2) redesigned as a BTC/ETH split inside C1 carry (65), and (3) a soft trend probability (66). The ridge combiner is 67.
 - (1) and (4) are not registered: (1) needs altcoin shorts, (4) needs sub-hour trading or locked ticks. Both are closed.
 - I expect all three to fail (odds 1 in 6, 1 in 12, 1 in 12). High Sharpe is not on offer: the owner's target needs about 4, Q42 has 1.5.

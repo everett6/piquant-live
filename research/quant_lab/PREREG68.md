@@ -46,3 +46,21 @@ FAIL, 1 in 5. Turnover should fall clearly (rule 8). Rules 1 and 7 are the likel
 
 ## Decision
 A pass earns one shadow ledger at real fees. Fail: no other band formula, width, risk aversion or half-life. `run_round68.py` to `results/round68.json`.
+
+## Result (2026-11-30, one run, `results/round68.json`)
+**FAIL on 5 of 9 rules** (1, 2, 4, 6, 7; passed 3, 5, 8, 9). Integrity passed.
+
+| one-way cost | Q42 Sharpe / geo / DD | candidate | LINE | turnover Q42 / cand |
+|---|---|---|---|---|
+| 3 bps | 1.615 / 2.74 / -19.4 | 1.628 / 2.56 / -18.1 | 1.646 / 2.56 / -18.1 | 30.2 / 19.9 |
+| 50 bps | 1.409 / 2.30 / -20.7 | 1.485 / 2.06 / -16.3 | 1.521 / 1.97 / -17.0 | 30.2 / 12.0 |
+| 90 bps | 1.249 / 1.97 / -21.6 | 1.428 / 1.84 / -15.3 | 1.398 / 1.62 / -16.9 | 30.2 / 10.5 |
+
+Bootstrap at 90: above Q42 in 93.1%, above LINE in 60.0%. Blocks above LINE: 3 of 5. Delay fell 0.07.
+
+**What went wrong.** 1. The band is trade-to-the-edge, so the book sits `b` below its target for as long as the trend lasts (0.35-0.41 at 50-90 bps, a size of 64-76%).
+Most of its better Sharpe comes from being smaller: LINE gets 0.149 of the 0.179 Sharpe gain and 4.7 of the 6.3 points of drawdown. 2. Q42's target is not the mean-reverting
+forecast the formula assumes. It ramps up over about 5 days, then goes to 0 at once. Of its 30.2 turns a year, 18.9 resize, 8.1 exit, 3.1 enter, and no band may delay the exits.
+3. Cost saved and size lost cancel for return: geo is lower at all three levels.
+
+The candidate did beat LINE on return (1.84 v 1.62) and drawdown at 90 bps. The margin is not significant and the rules were fixed, so it is not a pass. Closed: no other band, width, risk aversion or half-life.
