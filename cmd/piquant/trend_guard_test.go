@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,14 +49,45 @@ func TestEmergencyPassSavesOnlyWhenALedgerStops(t *testing.T) {
 	if err := st.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	if f := emergencyPass(path, 95, 9.5, time.Now()); len(f) != 0 {
-		t.Fatalf("fired at -10%%: %v", f)
+	if f, err := emergencyPass(path, 95, 9.5, 0, time.Now()); err != nil || len(f) != 0 {
+		t.Fatalf("fired at -10%%: %v %v", f, err)
 	}
-	if f := emergencyPass(path, 80, 8, time.Now()); len(f) != 1 {
-		t.Fatalf("want one stop at -40%%, got %v", f)
+	if f, err := emergencyPass(path, 80, 8, 0, time.Now()); err != nil || len(f) != 1 {
+		t.Fatalf("want one stop at -40%%, got %v %v", f, err)
 	}
 	back, err := trend.Load(path)
 	if err != nil || back.Ledgers["P1_btc_eth_2x"].Pos != 0 || back.Ledgers["P1_btc_eth_2x"].EmergencyStops != 1 {
 		t.Fatalf("not saved: %v", err)
+	}
+}
+
+// A damaged file (and backup) must be reported and left alone, not replaced by a new ledger.
+func TestDamagedTrendFileIsReportedAndKept(t *testing.T) {
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	old := collect.CoinbaseCandlesBase
+	collect.CoinbaseCandlesBase = srv.URL
+	defer func() { collect.CoinbaseCandlesBase = old }()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "trend_state.json")
+	for _, p := range []string{path, path + ".bak"} {
+		if err := os.WriteFile(p, []byte(`{"ledgers":`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := emergencyPass(path, 80, 8, 0, time.Now()); err == nil {
+		t.Fatal("want an error for a damaged file")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	runTrendCore(ctx, dir, nil)
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != `{"ledgers":` || calls.Load() != 0 {
+		t.Fatalf("damaged file touched: %q err=%v fetches=%d", b, err, calls.Load())
 	}
 }

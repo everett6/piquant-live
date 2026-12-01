@@ -256,19 +256,20 @@ func runTrendCore(ctx context.Context, dir string, gate *paper.TrendGate) {
 	client := execution.NewOptimizedHTTPClient(20 * time.Second)
 	path := filepath.Join(dir, "trend_state.json")
 	trendCache := trendcache.NewTrendCache()
-	st, err := trendCache.GetTrendState(path)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "[TREND] load:", err)
-	}
+	var st *trend.State
 	if merr := trend.RegimeMetrics.Load(regimeMetricsPath(path)); merr != nil {
 		fmt.Fprintln(os.Stderr, "[TREND] load regime metrics:", merr)
 	}
 	for {
 		trendMu.Lock() // the emergency watch writes the same file
-		if fresh, lerr := trend.Load(path); lerr == nil && fresh != nil {
-			st = fresh // pick up manual edits such as `piquant trend --reset`
+		// An unreadable file is left alone (runEmergencyWatch alerts): saving would replace the forward record.
+		fresh, err := trend.Load(path)
+		if err == nil {
+			if fresh != nil {
+				st = fresh // pick up manual edits such as `piquant trend --reset`
+			}
+			st, err = advanceTrend(ctx, client, st, path, trendCache)
 		}
-		st, err = advanceTrend(ctx, client, st, path, trendCache)
 		trendMu.Unlock()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "[TREND]", err)

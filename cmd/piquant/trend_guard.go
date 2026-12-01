@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -23,13 +24,14 @@ import (
 var trendMu sync.Mutex
 
 // runEmergencyWatch checks every ledger once a minute against live Coinbase spot prices and flattens any ledger at
-// its emergency drawdown (trend.EmergencyCheck). A failed price fetch is logged and retried at the next minute; no
-// ledger is touched without both prices.
+// its emergency drawdown (trend.EmergencyCheck). A failed price fetch is logged and retried at the next minute, with
+// an alert after 10 in a row; no ledger is touched without the BTC and ETH prices.
 func runEmergencyWatch(ctx context.Context, dir string, al *alert.Alerter) {
 	client := execution.NewOptimizedHTTPClient(10 * time.Second)
 	path := filepath.Join(dir, "trend_state.json")
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	priceFails := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -46,42 +48,53 @@ func runEmergencyWatch(ctx context.Context, dir string, al *alert.Alerter) {
 		go func() { defer wg.Done(); pxE, errE = spotPrice(ctx, client, "ETH-USD") }()
 		go func() { defer wg.Done(); pxS, errS = spotPrice(ctx, client, "SOL-USD") }()
 		wg.Wait()
+		if err := errors.Join(errB, errE, errS); err != nil {
+			fmt.Fprintln(os.Stderr, "[GUARD] price fetch:", err)
+			if priceFails++; priceFails >= 10 {
+				al.Send("trend-guard-price", "Emergency stop has no prices", fmt.Sprintf(
+					"%d price checks in a row failed:\n%v", priceFails, err))
+			}
+		} else {
+			priceFails = 0
+		}
 		if errB != nil || errE != nil {
-			fmt.Fprintln(os.Stderr, "[GUARD] price fetch:", errB, errE)
 			continue
 		}
 		if errS != nil {
 			pxS = 0
 		}
-		if fired := emergencyPassAll(path, pxB, pxE, pxS, time.Now()); len(fired) > 0 {
+		fired, err := emergencyPass(path, pxB, pxE, pxS, time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "[GUARD]", err)
+			al.Send("trend-guard-state", "Emergency stop cannot use trend_state.json",
+				err.Error()+"\n\nThe ledgers are not updated or protected until the file can be read and written.")
+		}
+		if len(fired) > 0 {
 			msg := strings.Join(fired, "\n")
 			fmt.Println("[GUARD] emergency stop\n" + msg)
-			if al != nil {
-				al.Send("trend-emergency", "PiQuant: emergency stop on a paper ledger", msg)
-			}
+			al.Send("trend-emergency", "PiQuant: emergency stop on a paper ledger", msg)
 		}
 	}
 }
 
 // emergencyPass loads the state, runs the check and saves only when a ledger was stopped.
-func emergencyPass(path string, pxB, pxE float64, now time.Time) []string {
-	return emergencyPassAll(path, pxB, pxE, 0, now)
-}
-
-func emergencyPassAll(path string, pxB, pxE, pxS float64, now time.Time) []string {
+func emergencyPass(path string, pxB, pxE, pxS float64, now time.Time) ([]string, error) {
 	trendMu.Lock()
 	defer trendMu.Unlock()
 	st, err := trend.Load(path)
-	if err != nil || st == nil {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("load: %w", err)
+	}
+	if st == nil {
+		return nil, nil
 	}
 	fired := st.EmergencyCheckAll(pxB, pxE, pxS, now)
 	if len(fired) > 0 {
 		if err := st.Save(path); err != nil {
-			fmt.Fprintln(os.Stderr, "[GUARD] save:", err)
+			return fired, fmt.Errorf("save: %w", err)
 		}
 	}
-	return fired
+	return fired, nil
 }
 
 // spotPrice reads the last trade price from Coinbase Exchange's public ticker.

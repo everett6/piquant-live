@@ -93,7 +93,7 @@ func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter
 			lastDaily = day
 			var scores []trend.Summary
 			if trendDir != "" {
-				if ts, err := trend.Load(filepath.Join(trendDir, "trend_state.json")); err == nil {
+				if ts, err := trend.Load(filepath.Join(trendDir, "trend_state.json")); err == nil && ts != nil {
 					scores = ts.Score(now)
 				}
 			}
