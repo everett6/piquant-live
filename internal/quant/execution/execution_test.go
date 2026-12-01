@@ -186,3 +186,54 @@ func TestHole38_ExecutionNaNProtection(t *testing.T) {
 		t.Fatalf("expected sum 10.0, got %v", sum)
 	}
 }
+
+func TestAdaptiveShortfallRouter_LargeKappaFrontLoads(t *testing.T) {
+	// kappa*T = 782: Sinh overflows, and the old code fell back to equal slices.
+	s := NewAdaptiveShortfallRouter(1e-4, 0.05).ComputeSchedule(10, 500, 35, 1e9, 0.3)
+	var sum float64
+	for _, c := range s {
+		sum += c.Quantity
+	}
+	if s[0].Quantity < 5 || math.Abs(sum-10) > 1e-9 {
+		t.Fatalf("first slice %g of 10, sum %g", s[0].Quantity, sum)
+	}
+	// The two formulas must meet at kappa*T = 50.
+	r := NewAdaptiveShortfallRouter(1e-4, 0.05)
+	a := r.ComputeSchedule(10, 50, 22.2, 1e9, 0.3)[0].Quantity
+	b := r.ComputeSchedule(10, 50, 22.5, 1e9, 0.3)[0].Quantity
+	if math.Abs(a-b) > 0.1 {
+		t.Fatalf("jump at the switch: %g vs %g", a, b)
+	}
+}
+
+func TestAdaptiveShortfallRouter_ParticipationSlowsDown(t *testing.T) {
+	r := NewAdaptiveShortfallRouter(1e-4, 0.05)
+	small := r.ComputeSchedule(1, 10, 20, 60000, 0.3)[0].Quantity
+	large := r.ComputeSchedule(120000, 10, 20, 60000, 0.3)[0].Quantity / 120000
+	if large >= small {
+		t.Fatalf("an order twice the book must start slower: %g vs %g", large, small)
+	}
+}
+
+func TestSchedulers_NoNegativeSlice(t *testing.T) {
+	for n := 1; n < 2000; n++ {
+		d := time.Duration(n) * time.Second
+		tw, _ := NewTWAPRouter(time.Second).ScheduleSlices(0.1, d, time.Unix(0, 0))
+		vw, _ := NewVWAPRouter(VWAPProfile{}, time.Second).ScheduleSlices(0.1, d, time.Unix(0, 0))
+		as := (&AdaptiveShortfallRouter{RiskAversionLambda: 1e-30}).ComputeSchedule(0.1, n, 1, 1e9, 0.3)
+		for _, s := range [][]ChildOrderSlice{tw, vw, as} {
+			if s[n-1].Quantity < 0 {
+				t.Fatalf("n=%d: negative last slice %g", n, s[n-1].Quantity)
+			}
+		}
+	}
+	// No volume in the last hour: the last slice is pure rounding dust.
+	p := DefaultCryptoVWAPProfile()
+	p.HourlyVolumeFraction[23] = 0
+	for q := 0.01; q < 5; q += 0.01 {
+		s, _ := NewVWAPRouter(p, time.Hour).ScheduleSlices(q, 24*time.Hour, time.Unix(0, 0))
+		if s[23].Quantity < 0 {
+			t.Fatalf("vwap q=%g: negative last slice %g", q, s[23].Quantity)
+		}
+	}
+}

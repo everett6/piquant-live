@@ -51,7 +51,7 @@ func (tw *TWAPRouter) ScheduleSlices(totalQuantity float64, totalDuration time.D
 	for i := 0; i < numSlices; i++ {
 		q := sliceQty
 		if i == numSlices-1 {
-			q = totalQuantity - allocated // eliminate float rounding dust
+			q = math.Max(0, totalQuantity-allocated) // eliminate float rounding dust
 		}
 		slices[i] = ChildOrderSlice{
 			Index:          i,
@@ -148,7 +148,7 @@ func (vw *VWAPRouter) ScheduleSlices(totalQuantity float64, totalDuration time.D
 		frac := sliceWeights[i] / sumWeights
 		q := totalQuantity * frac
 		if i == numSlices-1 {
-			q = totalQuantity - allocated
+			q = math.Max(0, totalQuantity-allocated)
 		}
 		slices[i] = ChildOrderSlice{
 			Index:          i,
@@ -186,6 +186,8 @@ func NewAdaptiveShortfallRouter(lambda, eta float64) *AdaptiveShortfallRouter {
 }
 
 // ComputeSchedule calculates child slice trajectory dynamically modulated by live order book depth and VPIN.
+// totalQuantity and top5Depth must be in the same unit (both coins or both USD).
+// shortcut: no $10 minimum per slice, because no price comes in; add it with the first live caller.
 func (is *AdaptiveShortfallRouter) ComputeSchedule(
 	totalQuantity float64,
 	numSlices int,
@@ -222,25 +224,25 @@ func (is *AdaptiveShortfallRouter) ComputeSchedule(
 	} else if liveVpin < 0.25 {
 		effectiveEta *= 0.70 // Calm book: accelerate execution
 	}
-	if top5Depth > 0 && top5Depth < 50000.0 {
-		effectiveEta *= 1.8 // Thin book depth: reduce aggressive slicing
+	if top5Depth > 0 {
+		effectiveEta *= 1 + totalQuantity/top5Depth // a large share of the book costs more: slow down
 	}
 
 	sigma := math.Max(1.0, volatilityBps)
 	kappa := math.Sqrt(lambda * sigma * sigma / effectiveEta)
 	bigT := float64(numSlices)
-	denom := math.Sinh(kappa * bigT)
+	denom := math.Sinh(math.Min(kappa*bigT, 50)) // only used up to 50, where it cannot overflow
 
 	slices := make([]ChildOrderSlice, numSlices)
 
 	// Risk-neutral limit (kappa -> 0): uniform TWAP schedule
-	if kappa*bigT < 1e-4 || math.IsInf(denom, 0) || denom <= 1e-12 {
+	if kappa*bigT < 1e-4 {
 		uniform := totalQuantity / bigT
 		var sum float64
 		for k := 0; k < numSlices; k++ {
 			q := uniform
 			if k == numSlices-1 {
-				q = totalQuantity - sum
+				q = math.Max(0, totalQuantity-sum)
 			}
 			slices[k] = ChildOrderSlice{
 				Index:          k,
@@ -257,7 +259,12 @@ func (is *AdaptiveShortfallRouter) ComputeSchedule(
 	prevRem := totalQuantity
 	var sumAllocated float64
 	for k := 0; k < numSlices-1; k++ {
-		remNext := totalQuantity * math.Sinh(kappa*(bigT-float64(k+1))) / denom
+		var remNext float64
+		if kappa*bigT > 50 {
+			remNext = totalQuantity * math.Exp(-kappa*float64(k+1)) // Sinh overflows; this is its limit
+		} else {
+			remNext = totalQuantity * math.Sinh(kappa*(bigT-float64(k+1))) / denom
+		}
 		if math.IsNaN(remNext) || math.IsInf(remNext, 0) || remNext < 0 {
 			remNext = 0.0
 		}
