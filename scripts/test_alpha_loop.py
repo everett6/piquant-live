@@ -19,22 +19,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import alpha_loop as al  # noqa: E402
 
 REAL_REPO = Path(__file__).resolve().parent.parent
-VPIN = "internal/models/common/vpin.go"
-GO_SRC = """package common
-
-import "math"
-
-const toxicThreshold = 0.70
-
-func clamp(v float64) float64 {
-\treturn math.Min(v, toxicThreshold)
-}
-"""
+CONF = "configs/production.yaml"
 YAML = """engine:
   mode: paper
   gc_percent: 100
 models:
-  buy_threshold: 0.65
+  buy_threshold: 0.70
 exec:
   position_limit: 0.01   # gross cap
   daily_loss_limit: 10.0
@@ -47,12 +37,12 @@ FAKES = {
 env > "$CTL/env"
 [ -e "$CTL/term" ] && kill -TERM "$(cat "$CTL/term")" && sleep 5
 [ -e "$CTL/touch" ] && echo x >> internal/paper/circuit_breaker.go
-if grep -q BROKEN internal/models/common/vpin.go; then echo "vpin.go:7:2: undefined: BROKEN"; exit 2; fi""",
+if grep -q BROKEN configs/production.yaml; then echo "vpin.go:7:2: undefined: BROKEN"; exit 2; fi""",
     "go": """echo "go $*" >> "$CTL/calls"
 case "$1" in
   version) echo "  build vcs.revision=$(cat "$CTL/rev")";;
   test) if [ -e "$CTL/norace" ]; then echo "FATAL: ThreadSanitizer: unsupported VMA range"; exit 1; fi;;
-  build) mkdir -p bin; { echo '#!/bin/sh'; echo "cat $CTL/bench"; echo "# $(grep toxicThreshold internal/models/common/vpin.go | head -1)"; } > bin/piquant; chmod +x bin/piquant;;
+  build) mkdir -p bin; { echo '#!/bin/sh'; echo "cat $CTL/bench"; echo "# $(grep buy_threshold configs/production.yaml | head -1)"; } > bin/piquant; chmod +x bin/piquant;;
 esac""",
     "systemctl": """echo "systemctl $*" >> "$CTL/calls"
 case "$1" in
@@ -71,8 +61,8 @@ def block(path, search, replace, diagnosis="DIAGNOSIS: threshold too loose\n"):
     return f"{diagnosis}FILE: {path}\n<<<SEARCH\n{search}\n===\n{replace}\n>>>REPLACE\n"
 
 
-GOOD = block(VPIN, "const toxicThreshold = 0.70", "const toxicThreshold = 0.60")
-BROKEN = block(VPIN, "const toxicThreshold = 0.70", "const toxicThreshold = BROKEN")
+GOOD = block(CONF, "  buy_threshold: 0.70", "  buy_threshold: 0.60")
+BROKEN = block(CONF, "  buy_threshold: 0.70", "  buy_threshold: BROKEN")
 
 
 class Server(http.server.BaseHTTPRequestHandler):
@@ -108,9 +98,9 @@ class Case(unittest.TestCase):
         for name, body in FAKES.items():
             (bindir / name).write_text("#!/bin/bash\n" + body + "\n")
             (bindir / name).chmod(0o755)
-        for path, body in {VPIN: GO_SRC, "internal/models/common/vpin_test.go": GO_SRC, al.TCA: GO_SRC,
+        for path, body in {"internal/models/common/vpin.go": "package common\n",
                            "internal/paper/circuit_breaker.go": "package paper\n", "scripts/alpha_loop.py": "x\n",
-                           "configs/production.yaml": YAML, ".gitignore": "bin/\ndata/\n"}.items():
+                           CONF: YAML, ".gitignore": "bin/\ndata/\n"}.items():
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_text(body)
 
@@ -127,7 +117,7 @@ class Case(unittest.TestCase):
                  PIQUANT_AUDIT_PATH=str(self.audit), PIQUANT_ALERT_WEBHOOK=url + "/hook/s3cret-webhook",
                  OPENROUTER_API_KEY="sk-or-v1-THESECRETKEY", PIQUANT_SERVICE="", PIQUANT_BASE_BRANCH="",
                  GIT_CONFIG_NOSYSTEM="1")
-        self.patch(OPENROUTER_URL=url + "/chat", INSTALL_PATH=str(t / "usr" / "piquant"), WATCHDOG_S=0.3)
+        self.patch(OPENROUTER_URL=url + "/chat", MIN_NEW_TRADES=20, INSTALL_PATH=str(t / "usr" / "piquant"), WATCHDOG_S=0.3)
         (t / "usr").mkdir()
         self.sh("git init -q -b main && git add -A && git -c user.name=t -c user.email=t@t commit -q -m base")
         self.first = self.sh("git rev-parse HEAD")
@@ -344,9 +334,9 @@ class Preflight(Case):
         self.blocked("checkout is on work")
 
     def test_dirty_tree(self):
-        (self.repo / VPIN).write_text("mine")
+        (self.repo / CONF).write_text("mine")
         self.blocked("uncommitted changes")
-        self.assertEqual((self.repo / VPIN).read_text(), "mine")
+        self.assertEqual((self.repo / CONF).read_text(), "mine")
 
     def test_not_a_repo(self):
         self.env(PIQUANT_REPO_DIR=self.tmp.name)
@@ -462,7 +452,7 @@ class Models(Case):
 
     def test_no_secret_reaches_a_prompt(self):
         self.toxic(last_error="api_key=AKIASECRET sk-or-v1-THESECRETKEY " + os.environ["PIQUANT_ALERT_WEBHOOK"])
-        self.reply(BROKEN, block(VPIN, "const toxicThreshold = BROKEN", "const toxicThreshold = 0.6"))
+        self.reply(BROKEN, block(CONF, "  buy_threshold: BROKEN", "  buy_threshold: 0.6"))
         self.assertEqual(self.loop(), 0)
         sent = json.dumps([b for b, _ in self.server.asked])
         for secret in ("THESECRETKEY", "AKIASECRET", "s3cret-webhook"):
@@ -470,7 +460,7 @@ class Models(Case):
             self.assertNotIn(secret, self.log)
             self.assertNotIn(secret, json.dumps(self.server.alerts))
         self.assertIn("toxic_fill_ratio 0.500 > 0.35", sent)
-        self.assertIn("const toxicThreshold = 0.70", sent)
+        self.assertIn("  buy_threshold: 0.70", sent)
 
     def test_child_processes_get_no_secrets(self):
         self.env(PIQUANT_LIVE_ARM="yes", MY_PASSWORD="p")
@@ -504,18 +494,18 @@ class Edits(Case):
                 al.parse_reply(text)
 
     def test_search_must_match_whole_lines_once(self):
-        for search in ("const toxicThreshold = 0.71", "const toxicThreshold", " const toxicThreshold = 0.70", "", "\n",
-                       "return math.Min(v, toxicThreshold)"):  # the real line starts with a tab
+        for search in ("  buy_threshold: 0.71", "  buy_threshold", " buy_threshold = 0.70", "", "\n",
+                       "gc_percent: 100"):  # the real line is indented
             with self.subTest(search), self.assertRaises(al.BadEdit):
-                al.apply_blocks(self.repo, [(VPIN, search.split("\n"), ["x"])])
-        (self.repo / VPIN).write_text("x\nx\nx\n")
+                al.apply_blocks(self.repo, [(CONF, search.split("\n"), ["x"])])
+        (self.repo / CONF).write_text("x\nx\nx\n")
         with self.assertRaises(al.BadEdit):
-            al.apply_blocks(self.repo, [(VPIN, ["x"], ["y"])])
+            al.apply_blocks(self.repo, [(CONF, ["x"], ["y"])])
 
     def test_blocks_apply_in_order_and_keep_the_rest(self):
-        got = al.apply_blocks(self.repo, [(VPIN, ["const toxicThreshold = 0.70"], ["const a = 1", "const b = 2"]),
-                                          (VPIN, ["const b = 2"], [])])
-        self.assertEqual(got[VPIN], GO_SRC.replace("const toxicThreshold = 0.70", "const a = 1"))
+        got = al.apply_blocks(self.repo, [(CONF, ["  buy_threshold: 0.70"], ["const a = 1", "const b = 2"]),
+                                          (CONF, ["const b = 2"], [])])
+        self.assertEqual(got[CONF], YAML.replace("  buy_threshold: 0.70", "const a = 1"))
 
     def test_path_allowlist(self):
         for path in ("internal/paper/circuit_breaker.go", "scripts/alpha_loop.py", "/etc/piquant/secrets", "Makefile",
@@ -523,34 +513,18 @@ class Edits(Case):
                      "internal/models/common/sub/x.go", "internal/models/mlofi/x.go", "configs/../Makefile",
                      "./internal/models/common/vpin.go", "configs/run.sh", "internal/paper/dryrun.go", "",
                      "internal/models/common/vpin.go\n", "deploy/piquant-alpha-loop.service", ".git/config",
-                     "internal\\paper\\circuit_breaker.go", str(self.repo / VPIN)):
+                     "internal\\paper\\circuit_breaker.go", str(self.repo / CONF),
+                     "internal/models/common/vpin.go", "internal/paper/tca_markout.go"):
             with self.subTest(path), self.assertRaises(al.ForbiddenEdit):
                 al.check_path(self.repo, path)
-        for path in (VPIN, al.TCA, "configs/production.yaml"):
-            al.check_path(self.repo, path)
+        al.check_path(self.repo, CONF)
         with self.assertRaises(al.BadEdit):
-            al.check_path(self.repo, "internal/models/common/new.go")
+            al.check_path(self.repo, "configs/new.yaml")
 
     def test_links_are_refused(self):
         (self.repo / "configs/link.yaml").symlink_to("/etc/hostname")
         with self.assertRaises(al.ForbiddenEdit):
             al.check_path(self.repo, "configs/link.yaml")
-        (self.repo / "internal/models/common/link.go").symlink_to(self.repo / "internal/paper/circuit_breaker.go")
-        with self.assertRaises(al.ForbiddenEdit):
-            al.check_path(self.repo, "internal/models/common/link.go")
-
-    def test_go_code_gets_no_way_out(self):
-        for new in ('import "os"', 'import"os"', 'import x "os/exec"', 'import _ "net/http"', 'import . "syscall"',
-                    'import (\n\t"math"\n\t"os"\n)', 'import ("math"; "unsafe")', 'import /* a */ "os"',
-                    '// /*\nimport "os"\n// */', '/* // */ import "os"', 'import `os`', 'import "\\x6fs"',
-                    'import "C"', 'import "runtime/debug"', 'import "fmt"', 'import "plugin"'):
-            with self.subTest(new), self.assertRaises(al.ForbiddenEdit):
-                al.check_content(VPIN, GO_SRC, GO_SRC.replace('import "math"', new + '\nimport "math"', 1))
-        for new in ("//go:linkname a b", "//go:build ignore", "// +build ignore", "//export F", "//go:embed x"):
-            with self.subTest(new), self.assertRaises(al.ForbiddenEdit):
-                al.check_content(VPIN, GO_SRC, new + "\n" + GO_SRC)
-        al.check_content(VPIN, GO_SRC, GO_SRC.replace('import "math"', 'import (\n\t"math"\n\t"sort"\n\t"time"\n)'))
-        al.check_content(VPIN, GO_SRC.replace("math", "fmt"), GO_SRC.replace("math", "fmt"))
 
     def test_config_safety_keys_are_frozen(self):
         for a, b in (("mode: paper", "mode: live"), ("position_limit: 0.01", "position_limit: 9"),
@@ -562,17 +536,15 @@ class Edits(Case):
             with self.subTest(b), self.assertRaises(al.ForbiddenEdit):
                 self.assertIn(a, YAML)
                 al.check_content("configs/production.yaml", YAML, YAML.replace(a, b))
-        al.check_content("configs/production.yaml", YAML, YAML.replace("buy_threshold: 0.65", "buy_threshold: 0.70"))
+        al.check_content("configs/production.yaml", YAML, YAML.replace("buy_threshold: 0.70", "buy_threshold: 0.75"))
         al.check_content("configs/production.yaml", YAML, YAML.replace("gross cap", "cap"))
 
     def test_real_repo_files(self):
         for kind, names in al.RELEVANT.items():
             for n in names:
                 self.assertTrue((REAL_REPO / al.COMMON / n).is_file(), n)
-        files = [*REAL_REPO.glob("configs/*.yaml"), *(REAL_REPO / al.COMMON).glob("*.go"), REAL_REPO / al.TCA]
+        files = [*REAL_REPO.glob("configs/*.yaml")]
         for f in files:
-            if f.name.endswith("_test.go"):
-                continue
             path, text = str(f.relative_to(REAL_REPO)), f.read_text()
             al.check_path(REAL_REPO, path)
             al.check_content(path, text, text)
@@ -587,6 +559,7 @@ class Edits(Case):
     def test_bench_parser(self):
         self.assertEqual(al.parse_bench("x\n" + BENCH.format(p99="75.7 µs", drops=0)), (75.7, 0))
         self.assertEqual(al.parse_bench(BENCH.format(p99="1.2 ms", drops=3)), (1200.0, 3))
+        self.assertEqual(al.parse_bench("| **" + BENCH.format(p99="75.7 µs", drops=0).replace("Baseline  ", "Baseline** |").replace("75.7 µs", "| 75.7 µs |")), (75.7, 0))
         self.assertIsNone(al.parse_bench("10x Pressure 1 ev/s"))
 
 
@@ -595,7 +568,7 @@ class Experiments(Case):
         self.toxic()
         self.reply(GOOD)
         self.assertEqual(self.loop(), 0, )
-        self.assertIn("toxicThreshold = 0.60", (self.repo / VPIN).read_text())
+        self.assertIn("buy_threshold: 0.60", (self.repo / CONF).read_text())
         self.assertEqual(self.sh("git rev-parse --abbrev-ref HEAD"), "main")
         self.assertEqual(self.sh("git status --porcelain"), "")
         tag = self.sh("git tag")
@@ -609,7 +582,7 @@ class Experiments(Case):
             self.assertIn(cmd, self.calls())
         self.assertEqual(len(self.server.alerts), 1)
         alert = self.server.alerts[0]
-        for text in ("HIGH PRIORITY / DRASTIC CODE MODIFIED", "threshold too loose", "+const toxicThreshold = 0.60",
+        for text in ("threshold too loose", "+  buy_threshold: 0.60",
                      "p99 75.7 µs", "toxic_fill_ratio 0.500 > 0.35",
                      f"git reset --hard {tag} && go build -o bin/piquant ./cmd/piquant && sudo install -Dm755 bin/piquant "
                      f"{al.INSTALL_PATH} && sudo systemctl restart piquant-dryrun.service"):
@@ -620,46 +593,40 @@ class Experiments(Case):
 
     def test_small_config_edit_is_not_drastic(self):
         self.toxic()
-        self.reply(block("configs/production.yaml", "  buy_threshold: 0.65", "  buy_threshold: 0.70"))
+        self.reply(block(CONF, "  buy_threshold: 0.70", "  buy_threshold: 0.75"))
         self.assertEqual(self.loop(), 0)
         self.assertNotIn("DRASTIC", self.server.alerts[0])
 
     def test_large_config_edit_is_drastic(self):
         self.toxic()
-        self.reply(block("configs/production.yaml", "  buy_threshold: 0.65",
-                         "\n".join(["  buy_threshold: 0.65"] + [f"  k{i}: 1" for i in range(16)])))
+        self.reply(block(CONF, "  buy_threshold: 0.70",
+                         "\n".join(["  buy_threshold: 0.70"] + [f"  k{i}: 1" for i in range(16)])))
         self.assertEqual(self.loop(), 0)
         self.assertIn("DRASTIC", self.server.alerts[0])
 
-    def test_measurement_edit_is_flagged(self):
-        self.toxic()
-        self.reply(block(al.TCA, "const toxicThreshold = 0.70", "const toxicThreshold = 0.99"))
-        self.assertEqual(self.loop(), 0)
-        self.assertIn("MEASUREMENT", self.server.alerts[0])
-
     def test_repair_after_a_compile_error(self):
         self.toxic()
-        self.reply(BROKEN, block(VPIN, "const toxicThreshold = BROKEN", "const toxicThreshold = 0.65",
+        self.reply(BROKEN, block(CONF, "  buy_threshold: BROKEN", "  buy_threshold: 0.65",
                                  "DIAGNOSIS: typo fixed\n"))
         self.assertEqual(self.loop(), 0)
         feedback = self.server.asked[1][0]["messages"][-1]["content"]
-        for text in ("undefined: BROKEN", "+const toxicThreshold = BROKEN", "repair 1 of 3"):
+        for text in ("undefined: BROKEN", "+  buy_threshold: BROKEN", "repair 1 of 3"):
             self.assertIn(text, feedback)
-        self.assertIn("0.65", (self.repo / VPIN).read_text())
+        self.assertIn("0.65", (self.repo / CONF).read_text())
         self.assertIn("typo fixed", self.server.alerts[0])
 
     def test_repair_after_a_search_mismatch_applies_nothing_first(self):
         self.toxic()
-        two = block(VPIN, "const toxicThreshold = 0.70", "const toxicThreshold = 0.1") + block(VPIN, "not there", "x")
+        two = block(CONF, "  buy_threshold: 0.70", "  buy_threshold: 0.1") + block(CONF, "not there", "x")
         self.reply(two, GOOD)
         self.assertEqual(self.loop(), 0)
         self.assertIn("matches 0 times", self.server.asked[1][0]["messages"][-1]["content"])
-        self.assertIn("0.60", (self.repo / VPIN).read_text())
+        self.assertIn("0.60", (self.repo / CONF).read_text())
 
     def test_gives_up_after_three_repairs(self):
         self.toxic()
-        again = block(VPIN, "const toxicThreshold = BROKEN", "const toxicThreshold = BROKEN // x")
-        again2 = block(VPIN, "const toxicThreshold = BROKEN // x", "const toxicThreshold = BROKEN")
+        again = block(CONF, "  buy_threshold: BROKEN", "  buy_threshold: BROKENx")
+        again2 = block(CONF, "  buy_threshold: BROKENx", "  buy_threshold: BROKEN")
         self.reply(BROKEN, again, again2, again, GOOD)
         self.assertEqual(self.loop(), 1)
         self.assertEqual(len(self.server.asked), 4)
@@ -692,14 +659,14 @@ class Experiments(Case):
 
     def test_a_no_op_edit_is_not_deployed(self):
         self.toxic()
-        self.reply(block(VPIN, "const toxicThreshold = 0.70", "const toxicThreshold = 0.70"))
+        self.reply(block(CONF, "  buy_threshold: 0.70", "  buy_threshold: 0.70"))
         self.assertEqual(self.loop(), 1)
         self.assert_untouched()
 
     def test_touching_safety_ends_the_experiment_at_once(self):
         for reply in (block("internal/paper/circuit_breaker.go", "package paper", "package x"),
                       block("scripts/alpha_loop.py", "x", "y"),
-                      block(VPIN, 'import "math"', 'import (\n\t"math"\n\t"os"\n)'),
+                      block("internal/models/common/vpin.go", "package common", "package x"),
                       GOOD + block("configs/production.yaml", "  daily_loss_limit: 10.0", "  daily_loss_limit: 999")):
             with self.subTest(reply):
                 self.server.asked.clear()
@@ -739,7 +706,7 @@ class Experiments(Case):
         al.Loop.verify = verify
         self.assertEqual(self.loop(), 1)
         self.assertIn("moved during the run", self.server.alerts[-1])
-        self.assertNotIn("0.60", (self.repo / VPIN).read_text())
+        self.assertNotIn("0.60", (self.repo / CONF).read_text())
 
     def test_sigterm_cleans_up(self):
         self.ctl_set(term=str(os.getpid()))
@@ -805,7 +772,7 @@ class Watchdog(Case):
 
     def test_power_cut_during_the_watchdog_is_undone_by_the_next_run(self):
         self.sh("git tag backup-1")
-        (self.repo / VPIN).write_text(GO_SRC.replace("0.70", "0.60"))
+        (self.repo / CONF).write_text(YAML.replace("0.70", "0.60"))
         self.sh("git -c user.name=t -c user.email=t@t commit -q -am unverified")
         (self.repo / "data").mkdir()
         (self.repo / "data" / "alpha_loop_state.json").write_text('{"pending_tag": "backup-1"}')
@@ -818,10 +785,65 @@ class Watchdog(Case):
 
     def test_power_cut_during_repair_leaves_a_branch_that_is_removed(self):
         self.sh("git checkout -q -b auto-improve-1")
-        (self.repo / VPIN).write_text("half an edit")
+        (self.repo / CONF).write_text("half an edit")
         self.write_audit(self.rec())
         self.assertEqual(self.loop(), 0)
         self.assert_untouched()
+
+
+class Probation(Case):
+    def deploy(self):
+        self.toxic()
+        self.reply(GOOD)
+        self.assertEqual(self.loop(), 0)
+        self.server.alerts.clear()
+        self.assertEqual(self.state()["probation"]["trades"], 100)
+
+    def after(self, **kw):
+        self.write_audit(*[self.rec(**kw)] * 3)
+        return self.loop()
+
+    def test_worse_is_rolled_back(self):
+        self.deploy()
+        self.assertEqual(self.after(total_trades=200, realized_pnl=-5.0), 1)
+        self.assertEqual(self.sh("git rev-parse HEAD"), self.first)
+        self.assertIn("0.70", Path(al.INSTALL_PATH).read_text())
+        self.assertIn("post-deploy degradation after 100 trades: PnL per trade", self.server.alerts[-1])
+        self.assertIsNone(self.state()["probation"])
+        self.assertIsNone(self.state()["pending_tag"])
+
+    def test_more_adverse_selection_is_rolled_back(self):
+        self.deploy()
+        self.assertEqual(self.after(total_trades=200, realized_pnl=5.0, adverse_selection_bps=-1.5), 1)
+        self.assertIn("adverse selection -0.80 -> -1.50", self.server.alerts[-1])
+
+    def test_better_passes(self):
+        self.deploy()
+        self.assertEqual(self.after(total_trades=200, realized_pnl=5.0), 0)
+        self.assertIsNone(self.state()["probation"])
+        self.assertEqual(self.server.alerts, [])
+
+    def test_waits_and_starts_nothing_meanwhile(self):
+        self.deploy()
+        self.assertEqual(self.after(total_trades=199, realized_pnl=-5.0, toxic_fill_ratio=0.5), 0)
+        self.assertIn("99 of 100", self.log)
+        self.patch(PROBATION_S=0)
+        self.assertEqual(self.after(total_trades=100, realized_pnl=-5.0), 0)  # a day without trades proves nothing
+        self.assertIsNotNone(self.state()["probation"])
+        self.assertEqual(self.after(total_trades=101, realized_pnl=-5.0), 1)
+
+    def test_later_work_is_never_reset(self):
+        self.deploy()
+        self.sh("git -c user.name=t -c user.email=t@t commit -q --allow-empty -m mine")
+        head = self.sh("git rev-parse HEAD")
+        self.assertEqual(self.after(total_trades=200, realized_pnl=-5.0), 1)
+        self.assertEqual(self.sh("git rev-parse HEAD"), head)
+        self.assertIn("Not rolled back", self.server.alerts[-1])
+
+    def test_paper_reset_drops_it(self):
+        self.deploy()
+        self.assertEqual(self.after(total_trades=3), 0)
+        self.assertIsNone(self.state()["probation"])
 
 
 class Webhook(Case):
