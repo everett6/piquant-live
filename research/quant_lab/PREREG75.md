@@ -65,3 +65,22 @@ the shorter lag.
   drift estimates, block lengths or coins. FAIL is final.
 
 `run_round75.py` writes `results/round75.json`.
+
+## Result (2026-12-02, run once): FAIL (rules 1, 2 and the median part of 3). Display unchanged (D2).
+| Agreement with hindsight bull/bear | D2 (20% rule) | D3 (halfway) | D3 median lag | D3 flips (undone in 30 d) |
+|---|---|---|---|---|
+| BTC 2016-2025 | 71.0% | **76.2%** | 3.5 days (D2 13) | 299 (270) |
+| ETH | 72.2% | 78.0% | 4 days (D2 9) | 361 (336) |
+| SOL, fresh | 59.6% | **76.1%** | 3 days (D2 10) | 177 (172) |
+| 500 simulated BTC paths, median (5th-95th) | 70.5% (62.7-78.0) | **77.0%** (72.6-81.4) | | |
+| same, no drift | 68.9% | 75.8% (71.8-79.4) | | |
+
+- Rule 3: D3 beat D2 on 97% of simulated paths (needed 95%: met), but the median is 77.0% (needed 80%: not met).
+- Overfitting check: D3's gain on real BTC (+5.2 points) sits at the 38th percentile of the 500 simulated gains, so BTC's
+  history does not flatter it. The gain also holds on SOL (+16.5 points), which it was never picked on.
+- Ceiling: for a random walk without drift, D3 is the best guess for each single day under this label, and it scores
+  75.8% there. So 80% against the +/-20% hindsight labels is most likely out of reach for any rule that sees only past
+  prices. More detector variants would not change that.
+- Cost: D3 changes state about every 11 days on BTC and most changes are undone within 30 days, so it is a poor display.
+- Warm-up: D3 from the last 400 or 300 closes matched the full history on 100% of days (BTC, ETH, SOL).
+D3 is not retried. `results/round75.json` holds every number.
