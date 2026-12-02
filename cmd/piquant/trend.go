@@ -273,8 +273,20 @@ func runTrendCore(ctx context.Context, dir string, gate *paper.TrendGate) {
 		trendMu.Unlock()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "[TREND]", err)
-		} else if up, c, m, ok := st.Regime(50); ok && gate != nil {
-			gate.Set(up, c, m, time.Now())
+		}
+		if gate != nil && st != nil {
+			if up, c, m, ok := st.Regime(50); ok {
+				now := time.Now()
+				if err == nil {
+					gate.Set(up, c, m, now)
+				} else if gate.Snapshot(now).Regime == "UNKNOWN" {
+					// Offline (e.g. a restart during an outage): use the saved regime, aged from its candle's
+					// close, so the gate's 48 h limit still applies to the data, not to this hour's retry.
+					if d, perr := time.Parse("2006-01-02", st.History[len(st.History)-1].Date); perr == nil {
+						gate.Set(up, c, m, d.Add(24*time.Hour))
+					}
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():

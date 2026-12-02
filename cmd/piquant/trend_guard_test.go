@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"piquant-live/internal/collect"
+	"piquant-live/internal/paper"
 	"piquant-live/internal/trend"
 )
 
@@ -89,5 +90,38 @@ func TestDamagedTrendFileIsReportedAndKept(t *testing.T) {
 	b, err := os.ReadFile(path)
 	if err != nil || string(b) != `{"ledgers":` || calls.Load() != 0 {
 		t.Fatalf("damaged file touched: %q err=%v fetches=%d", b, err, calls.Load())
+	}
+}
+
+// A network failure must not leave the trend gate unknown while a saved regime under 48 h old exists.
+func TestTrendGateUsesSavedRegimeWhenOffline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	old := collect.CoinbaseCandlesBase
+	collect.CoinbaseCandlesBase = srv.URL
+	defer func() { collect.CoinbaseCandlesBase = old }()
+
+	dir := t.TempDir()
+	var h []trend.Day
+	t0 := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -60)
+	for i := 0; i < 60; i++ { // rising closes ending yesterday: UP
+		h = append(h, trend.Day{Date: t0.AddDate(0, 0, i).Format("2006-01-02"), Close: 100 + float64(i)})
+	}
+	st := trend.NewState(h[59].Date)
+	st.Seed(h)
+	if err := st.Save(filepath.Join(dir, "trend_state.json")); err != nil {
+		t.Fatal(err)
+	}
+	gate := paper.NewTrendGate(48 * time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	runTrendCore(ctx, dir, gate)
+	if r := gate.Snapshot(time.Now()).Regime; r != "UP" {
+		t.Fatalf("offline with a fresh saved regime: gate %s, want UP", r)
+	}
+	if gate.Snapshot(time.Now().Add(48*time.Hour)).Regime != "UNKNOWN" {
+		t.Fatal("the saved regime must age from its candle's close, not from now")
 	}
 }
