@@ -18,9 +18,11 @@ import (
 // BackupPath is the previous good copy of path.
 func BackupPath(path string) string { return path + ".bak" }
 
+var rename = os.Rename // swapped in a test to stand in for a crash at the last step
+
 // WriteFile replaces path with data without assuming JSON format. Order: write a temp file via os.CreateTemp
-// and fsync it; move any non-empty current file aside to path.bak (empty files go to path.corrupt-<unix nano>);
-// rename the temp file to path; fsync the directory.
+// and fsync it; hard-link any non-empty current file to path.bak (empty files go to path.corrupt-<unix nano>);
+// rename the temp file over path in one step, so path is never missing; fsync the directory.
 func WriteFile(path string, data []byte, perm os.FileMode) error {
 	return writeFile(path, data, perm, func(old []byte) bool {
 		return len(old) > 0
@@ -63,13 +65,20 @@ func writeFile(path string, data []byte, perm os.FileMode, isValidBackup func([]
 		if isValidBackup != nil && !isValidBackup(old) {
 			aside = fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
 		}
-		if err := os.Rename(path, aside); err != nil {
+		// Link, not move: a crash before the rename below must leave the old file at path (e.g. the kill lock).
+		if err := os.Remove(aside); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if err := os.Link(path, aside); err != nil {
+			// shortcut: a filesystem without hard links gets the old move-aside, which has the gap.
+			if err := os.Rename(path, aside); err != nil {
+				return err
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		return err
 	}
 	cleanup = false

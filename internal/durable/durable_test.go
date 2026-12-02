@@ -29,6 +29,22 @@ func TestWriteKeepsThePreviousGoodCopy(t *testing.T) {
 	}
 }
 
+func TestCrashBeforeTheSwapLeavesTheOldFileInPlace(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "KILL_LOCK")
+	if err := WriteJSON(p, map[string]int{"v": 1}, ""); err != nil {
+		t.Fatal(err)
+	}
+	rename = func(string, string) error { return errors.New("power cut") }
+	defer func() { rename = os.Rename }()
+	if err := WriteJSON(p, map[string]int{"v": 2}, ""); err == nil {
+		t.Fatal("want the injected error")
+	}
+	b, err := os.ReadFile(p)
+	if err != nil || !strings.Contains(string(b), "1") {
+		t.Fatalf("old file must stay at path: %q %v", b, err)
+	}
+}
+
 func TestReadFallsBackToTheBackupWhenTheMainFileIsEmptyOrBroken(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "state.json")
 	_ = WriteJSON(p, map[string]int{"v": 1}, " ")
