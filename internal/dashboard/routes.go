@@ -49,6 +49,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/searches/run", s.handleSearchRun)
 	s.mux.HandleFunc("/api/searches/quantum", s.handleQuantumSearchRun)
 	s.mux.HandleFunc("/api/market/risk", s.handleMarketRisk)
+	s.mux.HandleFunc("/api/market/regime", s.handleMarketRegime)
 	s.mux.HandleFunc("/api/models", s.handleModels)
 	s.mux.HandleFunc("/api/datasets", s.handleDatasets)
 	s.mux.HandleFunc("/api/datasets/generate", s.handleDatasetGenerate)
@@ -1081,6 +1082,26 @@ func (s *Server) handleMarketRisk(w http.ResponseWriter, r *http.Request) {
 			"reserve_stress":     "low",
 		},
 	})
+}
+
+// handleMarketRegime returns plain market facts per coin. PREREG73 found no bull/bear detector worth showing.
+func (s *Server) handleMarketRegime(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) == authNone {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	path := filepath.Join(s.resolveTrendDir(), "trend_state.json")
+	st, err := s.cachedTrendState(path)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if st == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "uninitialized", "path": path})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok", "last_date": st.LastDate, "note": trend.RegimeNote, "coins": trend.RegimeFacts(st)})
 }
 
 // handleWorkerEval accepts distributed work-stealing candidate evaluations from Pi 5

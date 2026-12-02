@@ -103,6 +103,8 @@ func runCommand(ctx context.Context, cmd string, args []string) error {
 		err = runBackfillGaps(ctx, args)
 	case "extract":
 		err = runExtract(ctx, args)
+	case "regime":
+		err = runRegimeCommand(args, os.Stdout)
 	case "trend":
 		err = runTrend(args)
 	case "news":
@@ -142,6 +144,7 @@ func usage() {
   piquant dashboard   serve the read-only control panel (Raspberry Pi 3B)
   piquant agent       expose engine status to the panel (Raspberry Pi 5)
   piquant top         live updating Bloomberg/HFT Terminal UI (aliases: monitor, tui)
+  piquant regime      price vs SMA50/200 and distance from high/low per coin (--json); no bull/bear label
   piquant dry-run          launch 14-day autonomous paper money dry run with live public feeds
   piquant backtest-history run 10–15+ year historical multi-regime simulation starting at $1,000
   piquant backtest-ticks   run 2-year microsecond monthly tick-by-tick market-making simulation
