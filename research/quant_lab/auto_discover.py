@@ -815,7 +815,8 @@ def generate_openrouter_candidates(
     recent_feedback: list[str] | None = None,
     latency_profile: dict[str, Any] | None = None,
     prompt_fn: PromptFn | None = None,
-    timeout_s: float = 35.0,
+    timeout_s: float = 90.0,  # openrouter/free often routes to reasoning models that think for a minute
+    attempts: int = 2,
 ) -> tuple[list[str], str | None]:
     """Query OpenRouter chat-completions (supports `:free` models) for MFT/LFT alpha expressions."""
     key = _load_openrouter_key(api_key=api_key)
@@ -839,18 +840,23 @@ def generate_openrouter_candidates(
         "X-Title": "PiQuant Alpha Discovery",
     }
     req = urllib.request.Request(openrouter_url, data=payload, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
+    note = "openrouter not called"
+    for _ in range(max(1, attempts)):  # the free router picks a different model each call, so one retry often helps
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
+            note = f"openrouter unavailable ({exc})"
+            continue
         choices = body.get("choices") or []
-        raw_text = ""
-        if choices and isinstance(choices[0], dict):
-            msg = choices[0].get("message") or {}
-            raw_text = str(msg.get("content") or "")
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        raw_text = str((choice.get("message") or {}).get("content") or "")
         exprs = parse_llm_expressions(raw_text)
-        return exprs[:n_candidates], None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
-        return [], f"openrouter unavailable ({exc})"
+        if exprs:
+            return exprs[:n_candidates], None
+        note = (f"openrouter reply had no formulas (model={body.get('model')}, "
+                f"finish={choice.get('finish_reason')}, chars={len(raw_text)}, error={body.get('error')})")
+    return [], note
 
 
 def generate_symbolic_candidates(n_candidates: int, seed: int = 42) -> list[str]:
