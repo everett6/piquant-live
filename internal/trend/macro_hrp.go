@@ -1536,3 +1536,31 @@ func ComputeQ57FullFundWithMacro(st *State, carryState *carry.State, dtb3ByDate 
 		MacroTargets:          macroScaled,
 	}, true
 }
+
+// SchwabTargetsFromFullFund maps Q57_full_multi_asset_fund_1x sleeve percentages into Schwab ETF/equity targets.
+func SchwabTargetsFromFullFund(full FullFundSummary) []execution.SchwabTargetSpec {
+	specs := make([]execution.SchwabTargetSpec, 0, len(full.MacroTargets)+3)
+	specs = append(specs,
+		execution.SchwabTargetSpec{Symbol: "IBIT", Role: "BTC Spot Proxy (Q57 Crypto)", TargetPct: full.CryptoBTCPortPct},
+		execution.SchwabTargetSpec{Symbol: "ETHA", Role: "ETH Spot Proxy (Q57 Crypto)", TargetPct: full.CryptoETHPortPct},
+	)
+	if full.CryptoSOLPortPct > 0 {
+		specs = append(specs, execution.SchwabTargetSpec{Symbol: "BSOL", Role: "SOL Spot Proxy (Q57 Crypto, staked)",
+			TargetPct: full.CryptoSOLPortPct})
+	}
+	for _, mt := range full.MacroTargets {
+		if mt.TargetPct > 0 {
+			specs = append(specs, execution.SchwabTargetSpec{
+				Symbol:    mt.Symbol,
+				Role:      mt.Role + " (Q57 Macro HRP)",
+				TargetPct: mt.TargetPct,
+			})
+		}
+	}
+	specs = append(specs, execution.SchwabTargetSpec{
+		Symbol:    "SGOV",
+		Role:      "Idle Crypto + Macro T-Bills (0-3m)",
+		TargetPct: full.IdleSGOVPct,
+	})
+	return specs
+}

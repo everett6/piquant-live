@@ -516,21 +516,6 @@ type SchwabPortfolioPlan struct {
 	ExecutionPrinciple string                 `json:"execution_principle"`
 }
 
-// BuildSchwabPlanFromTargets computes target ETF dollar weights (`IBIT`, `ETHA`, `SGOV`) and, when
-// Schwab v1 credentials are configured, refreshes an OAuth2 access token to fetch read-only positions
-// and live NBBO quotes concurrently in order to size passive whole-share limit previews.
-func BuildSchwabPlanFromTargets(
-	ctx context.Context,
-	client *http.Client,
-	creds SchwabCredentials,
-	tokenURL, marketDataBase, traderBase string,
-	portfolioName string,
-	btcPct, ethPct, idleCashPct, carryPct, navUSD float64,
-) SchwabPortfolioPlan {
-	return BuildSchwabMultiAssetPlan(ctx, client, creds, tokenURL, marketDataBase, traderBase, portfolioName,
-		SchwabCryptoTargets(btcPct, ethPct, 0, idleCashPct), carryPct, navUSD)
-}
-
 // SchwabCryptoTargets maps crypto sleeve percentages to spot ETF proxies; BSOL (NYSE Arca, since 2025-10-28) only
 // when the portfolio holds SOL.
 func SchwabCryptoTargets(btcPct, ethPct, solPct, idleCashPct float64) []SchwabTargetSpec {

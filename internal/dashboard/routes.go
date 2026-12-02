@@ -1534,7 +1534,7 @@ func (s *Server) handlePaperTrendBlend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handlePaperSchwabPlan returns a read-only Charles Schwab v1 ETF proxy preview (IBIT, ETHA, SGOV, or full multi-asset Q57 ETFs)
+// handlePaperSchwabPlan returns a read-only Charles Schwab v1 ETF proxy preview (IBIT, ETHA, BSOL when held, SGOV, or full multi-asset Q57 ETFs)
 // aligned to the chosen composite blend (default: Q42_dualspeed_60_40_carry_spot).
 func (s *Server) handlePaperSchwabPlan(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) == authNone {
@@ -1578,24 +1578,7 @@ func (s *Server) handlePaperSchwabPlan(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q57_full_fund equities data unavailable"})
 			return
 		}
-		specs := []execution.SchwabTargetSpec{
-			{Symbol: "IBIT", Role: "BTC Spot Proxy (Q57 Crypto)", TargetPct: full.CryptoBTCPortPct},
-			{Symbol: "ETHA", Role: "ETH Spot Proxy (Q57 Crypto)", TargetPct: full.CryptoETHPortPct},
-		}
-		for _, mt := range full.MacroTargets {
-			if mt.TargetPct > 0 {
-				specs = append(specs, execution.SchwabTargetSpec{
-					Symbol:    mt.Symbol,
-					Role:      mt.Role + " (Q57 Macro HRP)",
-					TargetPct: mt.TargetPct,
-				})
-			}
-		}
-		specs = append(specs, execution.SchwabTargetSpec{
-			Symbol:    "SGOV",
-			Role:      "Idle Crypto + Macro T-Bills (0-3m)",
-			TargetPct: full.IdleSGOVPct,
-		})
+		specs := trend.SchwabTargetsFromFullFund(full)
 		plan := execution.BuildSchwabMultiAssetPlan(
 			r.Context(), client, creds,
 			s.opts.SchwabTokenURL, s.opts.SchwabMarketDataBase, s.opts.SchwabTraderBase,
@@ -1614,10 +1597,11 @@ func (s *Server) handlePaperSchwabPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown or unavailable portfolio selector"})
 		return
 	}
-	plan := execution.BuildSchwabPlanFromTargets(
+	plan := execution.BuildSchwabMultiAssetPlan(
 		r.Context(), client, creds,
-		s.opts.SchwabTokenURL, s.opts.SchwabMarketDataBase, s.opts.SchwabTraderBase,
-		blend.Name, blend.TargetBTCPortPct, blend.TargetETHPortPct, blend.IdleTrendCashPct, blend.CarrySleevePct, navUSD,
+		s.opts.SchwabTokenURL, s.opts.SchwabMarketDataBase, s.opts.SchwabTraderBase, blend.Name,
+		execution.SchwabCryptoTargets(blend.TargetBTCPortPct, blend.TargetETHPortPct, blend.TargetSOLPortPct,
+			blend.IdleTrendCashPct), blend.CarrySleevePct, navUSD,
 	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "ok",

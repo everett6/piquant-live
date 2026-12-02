@@ -160,10 +160,10 @@ func TestSchwabExchangeRefreshAccountsAndPlanPipeline(t *testing.T) {
 		t.Fatalf("loaded credentials mismatch: %+v", loaded)
 	}
 
-	plan := BuildSchwabPlanFromTargets(
+	plan := BuildSchwabMultiAssetPlan(
 		context.Background(), srv.Client(), loaded,
 		srv.URL+"/v1/oauth/token", srv.URL+"/marketdata/v1", srv.URL+"/trader/v1",
-		"Q42_dualspeed_60_40_carry_spot", 30.0, 30.0, 0.0, 40.0, 0,
+		"Q42_dualspeed_60_40_carry_spot", SchwabCryptoTargets(30.0, 30.0, 0, 0.0), 40.0, 0,
 	)
 	if !plan.Connected || plan.AccountHash != "***5432" || plan.NavUSD != 5000.0 {
 		t.Fatalf("unexpected connected plan: %+v", plan)
