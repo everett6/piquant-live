@@ -93,7 +93,7 @@ var Variants = []Variant{
 	{Name: "Q51_btc_eth_sol_volparity_spot", Lev: 1, FeeBps: 2, SlipBps: 1, SMA: 50, ExitSMA: 20, Coherence: true, TriAsset: true, TaperStart: 0.06, TaperFull: 0.20, TaperFloor: 0.40},
 	// PREREG56: Synthesized Quantum Spectral Entropy + Garman-Klass Crash Brake + Dual-Mom Gate + 3% Buffer.
 	{Name: "Q56_quantum_fast_spot_1x", Lev: 1, FeeBps: 2, SlipBps: 1, SMA: 50, ExitSMA: 20, Coherence: true, TriAsset: true, DualMomGate: true, CrashBrake: true, QuantumGate: true, RebalBuffer: 0.03, TaperStart: 0.06, TaperFull: 0.18, TaperFloor: 0.35},
-	// PREREG57 (Round 2 KEEP): López de Prado HRP + Hurst Roughness Variogram + Pre-2024 Frozen Split-Conformal Conviction Gate (Calmar 3.554, Sharpe 2.348, MaxDD -4.93%).
+	// PREREG57 FAIL (rules 2, 3, 5; paper ledger only): López de Prado HRP + Hurst Roughness Variogram + Pre-2024 Frozen Split-Conformal Conviction Gate (Calmar 3.48, Sharpe 1.96, MaxDD -7.21%).
 	{Name: "Q57_hrp_hurst_conformal_spot_1x", Lev: 1, FeeBps: 2, SlipBps: 1, SMA: 50, ExitSMA: 20, Coherence: true, TriAsset: true, HRPWeights: true, ConformalGate: true, RebalBuffer: 0.03, TaperStart: 0.06, TaperFull: 0.20, TaperFloor: 0.40},
 }
 
