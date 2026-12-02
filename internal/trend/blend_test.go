@@ -93,6 +93,18 @@ func TestComputeS36BlendWithCarryAndDTB3(t *testing.T) {
 		t.Fatalf("unexpected after-tax equity: %+v", b)
 	}
 
+	// Days without a carry record earn the T-bill rate on the carry sleeve, not 0%.
+	zero := &carry.State{}
+	for _, d := range []string{"2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-06"} {
+		zero.Days = append(zero.Days, carry.DayRec{Date: d, Ret: 0})
+	}
+	high := map[string]float64{"2024-01-02": 50, "2024-01-03": 50, "2024-01-04": 50, "2024-01-05": 50, "2024-01-06": 50}
+	withZero, _ := ComputeS36Blend(st, zero, high, "S36_safe_qd_spot_1x", "x", &plan)
+	noCarry, _ := ComputeS36Blend(st, nil, high, "S36_safe_qd_spot_1x", "x", &plan)
+	if noCarry.Equity <= withZero.Equity {
+		t.Fatalf("missing carry days must earn bills: no record %v vs 0%% carry %v", noCarry.Equity, withZero.Equity)
+	}
+
 	// Day-0 initialized state before any forward closes still returns valid baseline targets.
 	stEmpty := pairState(t)
 	b0, ok0 := ComputeS36Blend(stEmpty, nil, rates, "S36_safe_qd_spot_1x", "S36_qd_carry_blend_spot", &plan)

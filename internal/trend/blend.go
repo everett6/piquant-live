@@ -410,7 +410,11 @@ func ComputeWeightedBlend(st *State, carryState *carry.State, dtb3ByDate map[str
 		}
 		bills := 0.0
 		if i > 0 {
-			bills = prevIdleCash * (prevRate / 100.0 / 365.0)
+			idle := prevIdleCash
+			if !hasCarry {
+				idle += carryShare // no carry record that day: the carry sleeve sits in T-bills
+			}
+			bills = idle * (prevRate / 100.0 / 365.0)
 		}
 
 		trendRet := legs[0].Weight * d.Ret
