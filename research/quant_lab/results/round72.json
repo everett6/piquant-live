@@ -1,0 +1,209 @@
+{
+  "prereg": "PREREG72",
+  "stage": 1,
+  "n_trials": 855,
+  "window": [
+    "2020-06-01",
+    "2025-06-30"
+  ],
+  "n_days": 1277,
+  "integrity": {
+    "q51_published_2022_geo_monthly": -0.8647151286607954,
+    "kmlm_first": "2020-12-02",
+    "etf_first": {
+      "SGOV": "2020-06-01",
+      "DBMF": "2019-05-08",
+      "KMLM": "2020-12-02",
+      "PDBC": "2014-11-07",
+      "USDU": "2013-12-18"
+    }
+  },
+  "base": {
+    "P": {
+      "cagr_pct": 17.608,
+      "sharpe": 1.496,
+      "max_dd_pct": -8.08
+    },
+    "B": {
+      "cagr_pct": 15.691,
+      "sharpe": 1.43,
+      "max_dd_pct": -10.74
+    },
+    "Q51_US": {
+      "cagr_pct": 28.372,
+      "sharpe": 1.32,
+      "max_dd_pct": -21.22
+    },
+    "SGOV": {
+      "cagr_pct": 2.776,
+      "sharpe": 11.329,
+      "max_dd_pct": -0.03
+    },
+    "P_dsr_855": 0.5652
+  },
+  "stress": {
+    "P": {
+      "cagr_pct": 16.091,
+      "sharpe": 1.399,
+      "max_dd_pct": -8.46
+    },
+    "B": {
+      "cagr_pct": 14.238,
+      "sharpe": 1.33,
+      "max_dd_pct": -11.01
+    }
+  },
+  "blocks_sharpe_P_B": [
+    [
+      2.469,
+      2.182
+    ],
+    [
+      2.46,
+      1.499
+    ],
+    [
+      -1.087,
+      -0.082
+    ],
+    [
+      1.943,
+      1.987
+    ],
+    [
+      0.128,
+      0.692
+    ]
+  ],
+  "checks": {
+    "1_q51us_cagr_gt_sgov_and_sharpe_ge_0p50": true,
+    "2_P_sharpe_ge_B_plus_0p10": false,
+    "3_P_dd_shallower_than_B": true,
+    "4_P_cagr_ge_B_minus_1": true,
+    "5_P_dsr_ge_0p80": false,
+    "6_stress_P_cagr_pos_and_sharpe_ge_B": true,
+    "7_P_sharpe_ge_B_in_3_of_5_blocks": false
+  },
+  "overall_pass": false,
+  "reported": {
+    "q51_cost_drag": {
+      "published_3bps_c1_dtb3": {
+        "cagr_pct": 43.147,
+        "sharpe": 1.768,
+        "max_dd_pct": -19.27
+      },
+      "fee61_c1_dtb3": {
+        "cagr_pct": 34.377,
+        "sharpe": 1.511,
+        "max_dd_pct": -20.85
+      },
+      "fee61_sgov_dtb3": {
+        "cagr_pct": 31.046,
+        "sharpe": 1.403,
+        "max_dd_pct": -20.83
+      },
+      "q51us_fee61_sgov_idle0": {
+        "cagr_pct": 28.372,
+        "sharpe": 1.32,
+        "max_dd_pct": -21.22
+      },
+      "q51us_resting_43p5": {
+        "cagr_pct": 31.013,
+        "sharpe": 1.404,
+        "max_dd_pct": -20.79
+      }
+    },
+    "sleeves": {
+      "SGOV": {
+        "cagr_pct": 2.778,
+        "sharpe": 11.336,
+        "max_dd_pct": -0.03,
+        "corr_with_q51": -0.033
+      },
+      "DBMF": {
+        "cagr_pct": 6.261,
+        "sharpe": 0.552,
+        "max_dd_pct": -20.39,
+        "corr_with_q51": 0.083
+      },
+      "KMLM": {
+        "cagr_pct": 4.468,
+        "sharpe": 0.361,
+        "max_dd_pct": -31.01,
+        "corr_with_q51": -0.019
+      },
+      "PDBC": {
+        "cagr_pct": 14.668,
+        "sharpe": 0.82,
+        "max_dd_pct": -27.63,
+        "corr_with_q51": 0.061
+      },
+      "USDU": {
+        "cagr_pct": 2.378,
+        "sharpe": 0.378,
+        "max_dd_pct": -9.49,
+        "corr_with_q51": -0.116
+      },
+      "Q51": {
+        "cagr_pct": 28.397,
+        "sharpe": 1.32,
+        "max_dd_pct": -21.22,
+        "corr_with_q51": 1.0
+      }
+    },
+    "calendar_years_pct": {
+      "2020": {
+        "P": 25.78,
+        "B": 23.74
+      },
+      "2021": {
+        "P": 46.01,
+        "B": 37.96
+      },
+      "2022": {
+        "P": 1.42,
+        "B": -4.98
+      },
+      "2023": {
+        "P": 11.38,
+        "B": 15.37
+      },
+      "2024": {
+        "P": 8.34,
+        "B": 8.21
+      },
+      "2025": {
+        "P": 1.22,
+        "B": 3.36
+      }
+    },
+    "max_dd_2022_pct": {
+      "P": -7.74,
+      "B": -6.85
+    },
+    "turnover_per_year_P": {
+      "SGOV": 0.0307,
+      "DBMF": 0.0546,
+      "KMLM": 0.056,
+      "PDBC": 0.0445,
+      "USDU": 0.039,
+      "Q51": 0.1529
+    },
+    "cost_pct_per_year_P": {
+      "SGOV": 0.0,
+      "DBMF": 0.003,
+      "KMLM": 0.008,
+      "PDBC": 0.002,
+      "USDU": 0.004,
+      "Q51": 0.093
+    },
+    "cost_pct_per_year_B": {
+      "SGOV": 0.001,
+      "DBMF": 0.0,
+      "KMLM": 0.0,
+      "PDBC": 0.0,
+      "USDU": 0.0,
+      "Q51": 0.086
+    }
+  }
+}

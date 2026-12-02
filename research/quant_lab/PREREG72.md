@@ -97,3 +97,39 @@ nothing about fills of a few hundred dollars on thin ETFs (KMLM, USDU).
 PASS both stages: a paper ledger of P only, with no change to the live engine. FAIL at any stage: closed. No other weights,
 funds (other managed-futures, commodity, dollar or bond ETFs), rebalance rules, cost levels or windows under any number.
 `run_round72.py` writes `results/round72.json`.
+
+## Result, Stage 1 (2026-12-01, `results/round72.json`): **FAIL** (rules 2, 5, 7)
+Integrity passed: every input cut at 2025-06-30, ETF launch, gap and jump checks clean, and the published Q51 2022 figure was
+reproduced exactly (-0.8647151286607954). 1,277 NYSE days, 2020-06-01..2025-06-30. The first attempt crashed while saving the
+file (a numpy bool is not JSON) before printing anything; the same code with only that fixed was run once and is the result.
+
+| base costs | CAGR | Sharpe | Max DD |
+|---|---|---|---|
+| P (Q51-US 50, MF 20, PDBC 10, USDU 10, SGOV 10) | 17.6% | 1.496 | -8.1% |
+| B (Q51-US 50, SGOV 50) | 15.7% | 1.430 | -10.7% |
+| Q51-US alone | 28.4% | 1.320 | -21.2% |
+| SGOV | 2.8% | | |
+
+Rules: 1 PASS (Q51-US beats SGOV, Sharpe 1.32). 2 FAIL (Sharpe +0.066, needed +0.10). 3 PASS (-8.1 vs -10.7). 4 PASS (+1.9
+points). 5 FAIL (DSR 0.565). 6 PASS (stress: P 16.1% / 1.399 against B 14.2% / 1.330). 7 FAIL (P ahead in 2 of 5 blocks:
+Sharpe 2.47/2.18, 2.46/1.50, -1.09/-0.08, 1.94/1.99, 0.13/0.69).
+
+**What the real costs do to Q51** (CAGR / Sharpe, same window): published 43.1% / 1.77 -> 61 bps fee 34.4% / 1.51 -> SGOV
+instead of Binance carry 31.0% / 1.40 -> idle cash at 0% 28.4% / 1.32. The fee costs about 9 points a year, the lost carry 3,
+the unpaid idle cash 3. Resting orders at the PREREG71 fill (43.5 bps) give back about 3 points (31.0% / 1.40).
+
+**Why P fails.** The gain is two years: 2021 (+8 points, the commodity boom) and 2022 (P +1.4% against B -5.0%). P trailed in
+2023 (11.4 vs 15.4) and 2025 H1 (1.2 vs 3.4) and tied 2024. PDBC carried it (14.7% a year); DBMF 6.3%, KMLM 4.5% (Sharpe
+0.36, -31% drawdown), and USDU 2.4%, below T-bills. Every sleeve's correlation with Q51-US is between -0.12 and +0.08, so the
+mix lowers drawdown, but the extra return over T-bills is too small and too concentrated in one commodity cycle. Rebalancing
+costs are tiny (0.1 point a year).
+
+Predictions: rule 1 PASS (right); Sharpe gain under 0.10 (right); DSR under 0.80 (right); "the hedge pays least when needed"
+(partly wrong: P beat B by 6.4 points in 2022, though its 2022 drawdown was deeper, -7.7 vs -6.9).
+
+**What it does not show.** Q51's window has been seen hundreds of times and Q51 was chosen on it, so rule 1 says the real costs
+do not kill it, not that it works. The ETF downloads put 2025-07 onward rows in `~/piquant-data/etf` (unread by any code).
+
+**Decision, as registered:** closed. Stage 2 is not run. No other weights, funds, rebalance rules, cost levels or windows.
+Trials 855. Kept from this test: Q51 at US retail costs is about 28% / 1.32 here, not 43% / 1.77, and resting orders are the
+cheapest part of that gap to win back.
