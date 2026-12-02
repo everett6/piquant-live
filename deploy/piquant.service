@@ -1,0 +1,20 @@
+[Unit]
+Description=PiQuant Autonomous Paper Trading Engine (US futures profile)
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+Type=simple
+User=everett
+WorkingDirectory=/home/everett
+ExecStart=/usr/local/bin/piquant dryrun --region us-futures --symbols BTCUSDT,ETHUSDT --capital 200 --window 30d --monthly-target 7 --target-win-rate 60 --max-drawdown 8 --tax-rate 35.0 --cloud-params=false --flatten-on-shutdown=false
+Restart=always
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+StandardOutput=append:/home/everett/piquant.log
+StandardError=append:/home/everett/piquant.log
+
+[Install]
+WantedBy=multi-user.target

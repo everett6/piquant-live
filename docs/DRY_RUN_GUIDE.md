@@ -121,8 +121,7 @@ Located at the top of the Blotter:
 ```
 
 ### Real-Time Metrics & Rest API
-- `GET /api/paper/dryrun`: Returns complete JSON state including remaining time, positions, win rate, Sharpe ratio, and recent fills.
-- `GET /api/paper/blotter`: Returns live GLFT reservation skews, Hawkes flow imbalance, BOCPD regime probabilities, and Cont-de Larrard queue fill probabilities.
+- `GET /api/paper/dryrun`: Returns complete JSON state including remaining time, positions, win rate, Sharpe ratio, recent fills, the feed watchdog and fill markouts.
 
 ---
 

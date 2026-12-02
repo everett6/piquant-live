@@ -1,16 +1,13 @@
 # PiQuant Systemd Service Files
 
-This directory contains the production systemd service definitions:
+This directory mirrors the live systemd units and drop-ins running on the Raspberry Pi 5:
 
-- `piquant-agent.service`: For Raspberry Pi 5 (authoritative research computer). Runs `piquant agent`.
-- `piquant-dashboard.service`: For Raspberry Pi 3B (dashboard and lightweight worker). Runs `piquant dashboard`.
-- `piquant-alpha-loop.service` / `.timer`: the self-improvement loop, every 2 hours. Read `docs/ALPHA_LOOP.md` first.
+- `piquant.service` + `piquant.service.d/` (`mft-on.conf`, `mft-off.conf`, `zz-piquant-resilience.conf`): Autonomous Paper Trading Engine (`piquant dryrun`).
+- `piquant-collect.service` + `piquant-collect.service.d/zz-piquant-resilience.conf`: Tick + top-10 book recorder (`piquant collect`).
+- `piquant-discover.service` + `piquant-discover.timer`: Nightly causal alpha discovery, shadow paper evaluation, and resting paper ledger update.
+- `piquant-backfill.service`: Nightly tick gap backfill (run before `piquant-discover.service`).
+- `piquant-governor.service`: CPU performance governor lock on boot.
+- `piquant-agent.service`, `piquant-dashboard.service`: not on the Pi today. `make install ROLE=...` and `scripts/install.sh` need them.
 
-### Quick Installation:
-```bash
-# On Pi 5:
-sudo make install ROLE=agent
-
-# On Pi 3B:
-sudo make install ROLE=dashboard
-```
+### Deployment
+Use `scripts/deploy_pi.sh` from the desktop to cross-compile `cmd/piquant`, verify checksums, preserve rollback state, restart services, and verify health.

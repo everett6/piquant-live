@@ -306,14 +306,7 @@ desktop mirror):
 scripts/pipeline_status.sh
 ```
 
-**Sync committed code to the Pi before any research run there.** It refuses if research/ or scripts/ have
-uncommitted changes:
-
-```bash
-scripts/sync_pi.sh
-```
-
-**Install a new binary on the Pi.** It builds a clean copy of the pushed HEAD (uncommitted work is never shipped),
+**Install a new binary and sync nightly research scripts on the Pi.** `scripts/deploy_pi.sh` builds a clean copy of the pushed HEAD (uncommitted work is never shipped),
 checks the copy on the Pi's disk, keeps the old binary, restarts the paper engine, watches both services for 90
 seconds and rolls back if either is unhealthy. `--collect` also restarts the recorder; `--dry-run` installs nothing:
 
@@ -386,7 +379,7 @@ Other CLI commands: `setup`, `doctor`, `dashboard`, `monitor`, `dry-run`, `backt
 | `research/quant_lab/` | `PREREGnn.md` (pre-registrations with results), `strategiesNN.py` + `test_strategiesNN.py`, `run_roundNN.py`, `fetch_roundNN.py`, `lab.py` (data, costs, simulator), `results/`. |
 | `research/NEXT_TESTS.md` | Scheduled tests and operating notes. |
 | `research/AFK_REPORT_*.md` | Reports from unattended work blocks. |
-| `scripts/` | `pipeline_status.sh`, `sync_pi.sh`, `collect_archive.sh`, `merge_desktop_ticks.py`, `wifi-watchdog.sh`, installers, kernel tuning. |
+| `scripts/` | `pipeline_status.sh`, `deploy_pi.sh`, `backup_pi.sh`, `collect_archive.sh`, `merge_desktop_ticks.py`, installers, kernel tuning. |
 | `deploy/` | systemd unit copies. |
 | `docs/` | Deployment, dry run, kernel tuning, remote access, strategy notes (`STRATEGIES.md`, `TRADING_EXPLAINED.md`), tail-risk and tranche analyses. |
 
@@ -554,13 +547,15 @@ Open `http://<your-pi-ip>:8080` in your browser, enter your dashboard token, and
 
 ### Option B: 24/7 Background Systemd Service (Recommended)
 ```bash
-# 1. Install and enable the systemd service
-sudo cp deploy/piquant-dryrun.service /etc/systemd/system/
+# 1. Install and enable the live systemd service and drop-ins
+sudo cp deploy/piquant.service /etc/systemd/system/
+sudo mkdir -p /etc/systemd/system/piquant.service.d
+sudo cp deploy/piquant.service.d/*.conf /etc/systemd/system/piquant.service.d/
 sudo systemctl daemon-reload
-sudo systemctl enable --now piquant-dryrun.service
+sudo systemctl enable --now piquant.service
 
 # 2. Check service status
-sudo systemctl status piquant-dryrun.service
+sudo systemctl status piquant.service
 
 # 3. View live progress report in terminal anytime:
 piquant dry-run --status
@@ -767,11 +762,13 @@ To run your Raspberry Pi 5 24/7 in a closet or desk without a monitor, keyboard,
    echo "performance" | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
    sudo iwconfig wlan0 power off
    ```
-4. **Deploy Autonomous 24/7 Background Service (`piquant-dryrun.service`)**:
+4. **Deploy Autonomous 24/7 Background Service (`piquant.service`)**:
    ```bash
-   sudo cp deploy/piquant-dryrun.service /etc/systemd/system/
+   sudo cp deploy/piquant.service /etc/systemd/system/
+   sudo mkdir -p /etc/systemd/system/piquant.service.d
+   sudo cp deploy/piquant.service.d/*.conf /etc/systemd/system/piquant.service.d/
    sudo systemctl daemon-reload
-   sudo systemctl enable --now piquant-dryrun.service
+   sudo systemctl enable --now piquant.service
    ```
    The engine now starts automatically on boot, restarts on failure, and serves the dashboard continuously at `http://piquant.local:8080`.
 
