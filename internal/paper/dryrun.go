@@ -82,7 +82,9 @@ type DryRunConfig struct {
 	ExpectancyBreakerMinTrades int
 	// MFTEntriesOff stops all new medium-frequency entries (exits still run); the trend core ledger is unaffected.
 	MFTEntriesOff      bool
-	DisableCloudParams bool // Ignore optimal_params.json hot-reloads (cloud/backtest-tuned overrides)
+	DisableCloudParams bool   // Ignore optimal_params.json hot-reloads (cloud/backtest-tuned overrides)
+	AutoRecalibrate    bool   // Enable autonomous parameter recalibration on consecutive losses
+	FeedVenue          string // Configured primary market data venue ("coinbase" or "binance")
 }
 
 // DefaultSymbols is the one default symbol list, shared by the command line, the engine and the feeds.
@@ -200,6 +202,7 @@ type DryRunState struct {
 	UnrealizedPnL          float64                          `json:"unrealized_pnl"`
 	TotalReturnPct         float64                          `json:"total_return_pct"`
 	MaxDrawdownPct         float64                          `json:"max_drawdown_pct"`
+	MaxDrawdownLimitPct    float64                          `json:"max_drawdown_limit_pct"` // Configured breaker limit
 	CircuitHalted          bool                             `json:"circuit_halted"`
 	CircuitHaltReason      string                           `json:"circuit_halt_reason"`
 	TotalTrades            int64                            `json:"total_trades"`
@@ -969,6 +972,9 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 			e.replayJournalSinceCursor()
 		}
 	}
+	if !cfg.AutoRecalibrate && strings.HasPrefix(e.state.SelfAdaptation.Status, "RECALIB_ERROR") {
+		e.state.SelfAdaptation.Status = "MONITORING_CALM"
+	}
 
 	// Clean reset option: clears contaminated legacy trade counts, win rate, realized PnL, positions, and archives old journal
 	if cfg.CleanReset {
@@ -1045,6 +1051,7 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 		e.state.Goal.BenchmarkSymbol = strings.ToUpper(cfg.Symbols[0])
 	}
 
+	e.state.MaxDrawdownLimitPct = cfg.MaxDrawdownPct
 	e.enforceKillLock()
 
 	if stream != nil { // avoid a typed-nil interface
@@ -1384,6 +1391,20 @@ func (e *DryRunEngine) checkFeedLiveness() {
 			e.state.FeedDownSeconds += 0.10
 		}
 	}
+}
+
+// FeedVenue returns the configured primary market data venue name for UI status labels.
+func (e *DryRunEngine) FeedVenue() string {
+	switch strings.ToLower(strings.TrimSpace(e.cfg.FeedVenue)) {
+	case "binance":
+		return "Binance"
+	case "coinbase":
+		return "Coinbase"
+	}
+	if _, ok := e.stream.(*CoinbaseStreamIngestor); ok {
+		return "Coinbase"
+	}
+	return "Coinbase"
 }
 
 // State returns a thread-safe snapshot of the current 14-day dry run state.
@@ -4190,18 +4211,33 @@ func (e *DryRunEngine) simulateTakerFill(symbol string, midPrice float64, alphaB
 	e.simulateTakerFillLocked(symbol, midPrice, alphaBps)
 }
 
-// executeMakerFillLocked executes a passive maker order fill with spread capture. Caller must hold e.mu.
-func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty float64, side string, edgeBps float64, strategy string) {
-	valUSDT := orderPrice * qty
-	feeUSDT := valUSDT * (e.makerFeeBps(symbol) * 1e-4)
+type fillParams struct {
+	symbol      string
+	price       float64
+	qty         float64
+	side        string
+	role        string
+	feeUSDT     float64
+	edgeBps     float64
+	slippageBps float64
+	strategy    string
+	closeSource string
+	midPrice    float64
+}
+
+// applyFillLocked updates position inventory, realized/round-trip PnL, fee tracking,
+// risk/TCA telemetry, and the trade journal for both maker and taker fills.
+// Caller must hold e.mu.
+func (e *DryRunEngine) applyFillLocked(p fillParams) {
+	valUSDT := p.price * p.qty
 
 	if e.state.Positions == nil {
 		e.state.Positions = make(map[string]*Position)
 	}
-	pos := e.state.Positions[symbol]
+	pos := e.state.Positions[p.symbol]
 	if pos == nil {
-		pos = &Position{Symbol: symbol}
-		e.state.Positions[symbol] = pos
+		pos = &Position{Symbol: p.symbol}
+		e.state.Positions[p.symbol] = pos
 	}
 	realizedPnL := 0.0
 	isClosing := false
@@ -4209,13 +4245,13 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 	prevSize := pos.Size
 	prevAbsSize := math.Abs(pos.Size)
 	closeQty := 0.0
-	if side == "BUY" {
+	if p.side == "BUY" {
 		if pos.Size < -1e-7 { // Closing short
 			isClosing = true
-			closeQty = math.Min(-pos.Size, qty)
-			realizedPnL = closeQty * (pos.AvgEntryPrice - orderPrice)
+			closeQty = math.Min(-pos.Size, p.qty)
+			realizedPnL = closeQty * (pos.AvgEntryPrice - p.price)
 		}
-		newSize := pos.Size + qty
+		newSize := pos.Size + p.qty
 		if math.Abs(newSize) < 1e-7 {
 			newSize = 0.0
 			pos.AvgEntryPrice = 0.0
@@ -4224,25 +4260,25 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 			pos.HoldingSec = 0.0
 		} else if newSize > 0 {
 			if pos.Size >= 0 {
-				pos.AvgEntryPrice = (pos.AvgEntryPrice*pos.Size + orderPrice*qty) / newSize
+				pos.AvgEntryPrice = (pos.AvgEntryPrice*pos.Size + p.price*p.qty) / newSize
 			} else {
-				pos.AvgEntryPrice = orderPrice
-				pos.PeakPrice = orderPrice
+				pos.AvgEntryPrice = p.price
+				pos.PeakPrice = p.price
 				pos.TrailingStop = 0.0
 				pos.HoldingSec = 0.0
 			}
 			if pos.PeakPrice <= 0 {
-				pos.PeakPrice = orderPrice
+				pos.PeakPrice = p.price
 			}
 		}
 		pos.Size = newSize
 	} else {
 		if pos.Size > 1e-7 { // Closing long
 			isClosing = true
-			closeQty = math.Min(pos.Size, qty)
-			realizedPnL = closeQty * (orderPrice - pos.AvgEntryPrice)
+			closeQty = math.Min(pos.Size, p.qty)
+			realizedPnL = closeQty * (p.price - pos.AvgEntryPrice)
 		}
-		newSize := pos.Size - qty
+		newSize := pos.Size - p.qty
 		if math.Abs(newSize) < 1e-7 {
 			newSize = 0.0
 			pos.AvgEntryPrice = 0.0
@@ -4251,28 +4287,31 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 			pos.HoldingSec = 0.0
 		} else if newSize < 0 {
 			if pos.Size <= 0 {
-				pos.AvgEntryPrice = (pos.AvgEntryPrice*(-pos.Size) + orderPrice*qty) / (-newSize)
+				pos.AvgEntryPrice = (pos.AvgEntryPrice*(-pos.Size) + p.price*p.qty) / (-newSize)
 			} else {
-				pos.AvgEntryPrice = orderPrice
-				pos.PeakPrice = orderPrice
+				pos.AvgEntryPrice = p.price
+				pos.PeakPrice = p.price
 				pos.TrailingStop = 0.0
 				pos.HoldingSec = 0.0
 			}
 			if pos.PeakPrice <= 0 {
-				pos.PeakPrice = orderPrice
+				pos.PeakPrice = p.price
 			}
 		}
 		pos.Size = newSize
 	}
 
-	// Net PnL after exchange maker fee so WinRate and RealizedPnL reflect real net-of-fee profitability
-	netRealizedPnL := realizedPnL - feeUSDT
+	// Net PnL after exchange fee so WinRate and RealizedPnL reflect real net-of-fee profitability
+	netRealizedPnL := realizedPnL - p.feeUSDT
 	e.state.Cash += netRealizedPnL
 
 	// Round-trip PnL for win/loss classification also carries the entry fees of the closed quantity
 	roundTripPnL := netRealizedPnL
-	closeFee := feeUSDT * closeQty / qty
-	openFee := feeUSDT - closeFee
+	closeFee := 0.0
+	if p.qty > 0 {
+		closeFee = p.feeUSDT * closeQty / p.qty
+	}
+	openFee := p.feeUSDT - closeFee
 	if isClosing && prevAbsSize > 0 {
 		entryShare := pos.EntryFeesUSDT * math.Min(1.0, closeQty/prevAbsSize)
 		pos.EntryFeesUSDT -= entryShare
@@ -4287,29 +4326,36 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 
 	pos.RealizedPnL += netRealizedPnL
 	pos.TotalTrades++
-	pos.MakerTrades++
+	if p.role == "MAKER" {
+		pos.MakerTrades++
+	} else {
+		pos.TakerTrades++
+	}
 	pos.TotalVolumeUSDT += valUSDT
 	if e.riskSafeguard != nil {
 		e.riskSafeguard.OnFill(netRealizedPnL, pos.Size)
 	}
 	if e.tcaTracker != nil {
 		sideInt := int8(1)
-		if side == "SELL" {
+		if p.side == "SELL" {
 			sideInt = -1
 		}
-		mid := pos.MarkPrice
+		mid := p.midPrice
 		if mid <= 0 {
-			mid = orderPrice
+			mid = pos.MarkPrice
 		}
-		e.tcaTracker.RecordFill(uint64(e.state.TotalTrades), symbol, sideInt, orderPrice, mid, time.Now().UnixNano())
+		if mid <= 0 {
+			mid = p.price
+		}
+		e.tcaTracker.RecordFill(uint64(e.state.TotalTrades), p.symbol, sideInt, p.price, mid, time.Now().UnixNano())
 	}
 
 	e.state.RealizedPnL += netRealizedPnL
 	e.state.TotalTrades++
-	if isClosing { // Round-trip closing fill
-		e.recordCloseOutcomeLocked(symbol, roundTripPnL, closeQty*orderPrice, "MAKER_EXIT", true)
+	if isClosing {
+		e.recordCloseOutcomeLocked(p.symbol, roundTripPnL, closeQty*p.price, p.closeSource, true)
 	}
-	e.resetInventorySinceOnZeroOrFlipLocked(symbol, prevSize, pos.Size)
+	e.resetInventorySinceOnZeroOrFlipLocked(p.symbol, prevSize, pos.Size)
 	e.recomputeEquityLocked()
 
 	dataSource := e.state.DataSource
@@ -4319,21 +4365,38 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 
 	rec := TradeRecord{
 		Timestamp:   time.Now().UTC(),
-		Symbol:      symbol,
-		Side:        side,
-		Role:        "MAKER",
-		Price:       orderPrice,
-		Size:        qty,
+		Symbol:      p.symbol,
+		Side:        p.side,
+		Role:        p.role,
+		Price:       p.price,
+		Size:        p.qty,
 		ValueUSDT:   valUSDT,
-		FeeUSDT:     feeUSDT,
-		EdgeBps:     edgeBps,
-		SlippageBps: 0.0,
+		FeeUSDT:     p.feeUSDT,
+		EdgeBps:     p.edgeBps,
+		SlippageBps: p.slippageBps,
 		PnLRealized: netRealizedPnL,
-		Strategy:    strategy,
+		Strategy:    p.strategy,
 		DataSource:  dataSource,
 	}
 
 	e.appendTradeRecord(rec)
+}
+
+// executeMakerFillLocked executes a passive maker order fill with spread capture. Caller must hold e.mu.
+func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty float64, side string, edgeBps float64, strategy string) {
+	feeUSDT := (orderPrice * qty) * (e.makerFeeBps(symbol) * 1e-4)
+	e.applyFillLocked(fillParams{
+		symbol:      symbol,
+		price:       orderPrice,
+		qty:         qty,
+		side:        side,
+		role:        "MAKER",
+		feeUSDT:     feeUSDT,
+		edgeBps:     edgeBps,
+		slippageBps: 0.0,
+		strategy:    strategy,
+		closeSource: "MAKER_EXIT",
+	})
 }
 
 // simulateTakerFillLocked simulates an aggressive taker order. Caller must hold e.mu.
@@ -4455,134 +4518,19 @@ func (e *DryRunEngine) simulateTakerFillLocked(symbol string, midPrice float64, 
 	}
 
 	feeUSDT := valUSDT * (e.cfg.TakerFeeBps * 1e-4)
-
-	prevAbsSize := math.Abs(prevSize)
-	realizedPnL := 0.0
-	isClosing := false
-	closeQty := 0.0
-
-	if side == "BUY" {
-		if pos.Size < -1e-7 {
-			isClosing = true
-			closeQty = math.Min(-pos.Size, qty)
-			realizedPnL = closeQty * (pos.AvgEntryPrice - execPrice)
-		}
-		newSize := pos.Size + qty
-		if math.Abs(newSize) < 1e-7 {
-			newSize = 0.0
-			pos.AvgEntryPrice = 0.0
-			pos.PeakPrice = 0.0
-			pos.TrailingStop = 0.0
-			pos.HoldingSec = 0.0
-		} else if newSize > 0 {
-			if pos.Size >= 0 {
-				pos.AvgEntryPrice = (pos.AvgEntryPrice*pos.Size + execPrice*qty) / newSize
-			} else {
-				pos.AvgEntryPrice = execPrice
-				pos.PeakPrice = execPrice
-				pos.TrailingStop = 0.0
-				pos.HoldingSec = 0.0
-			}
-			if pos.PeakPrice <= 0 {
-				pos.PeakPrice = execPrice
-			}
-		}
-		pos.Size = newSize
-	} else {
-		if pos.Size > 1e-7 {
-			isClosing = true
-			closeQty = math.Min(pos.Size, qty)
-			realizedPnL = closeQty * (execPrice - pos.AvgEntryPrice)
-		}
-		newSize := pos.Size - qty
-		if math.Abs(newSize) < 1e-7 {
-			newSize = 0.0
-			pos.AvgEntryPrice = 0.0
-			pos.PeakPrice = 0.0
-			pos.TrailingStop = 0.0
-			pos.HoldingSec = 0.0
-		} else if newSize < 0 {
-			if pos.Size <= 0 {
-				pos.AvgEntryPrice = (pos.AvgEntryPrice*(-pos.Size) + execPrice*qty) / (-newSize)
-			} else {
-				pos.AvgEntryPrice = execPrice
-				pos.PeakPrice = execPrice
-				pos.TrailingStop = 0.0
-				pos.HoldingSec = 0.0
-			}
-			if pos.PeakPrice <= 0 {
-				pos.PeakPrice = execPrice
-			}
-		}
-		pos.Size = newSize
-	}
-
-	netRealizedPnL := realizedPnL - feeUSDT
-	e.state.Cash += netRealizedPnL
-
-	roundTripPnL := netRealizedPnL
-	closeFee := 0.0
-	if qty > 0 {
-		closeFee = feeUSDT * closeQty / qty
-	}
-	openFee := feeUSDT - closeFee
-	if isClosing && prevAbsSize > 0 {
-		entryShare := pos.EntryFeesUSDT * math.Min(1.0, closeQty/prevAbsSize)
-		pos.EntryFeesUSDT -= entryShare
-		roundTripPnL = (realizedPnL - closeFee) - entryShare
-	}
-	if math.Abs(pos.Size) < 1e-7 {
-		pos.EntryFeesUSDT = 0
-	}
-	if math.Abs(openFee) > 1e-12 && math.Abs(pos.Size) > 1e-7 { // negative on a rebate
-		pos.EntryFeesUSDT += openFee
-	}
-
-	pos.RealizedPnL += netRealizedPnL
-	pos.TotalTrades++
-	pos.TakerTrades++
-	pos.TotalVolumeUSDT += valUSDT
-	if e.riskSafeguard != nil {
-		e.riskSafeguard.OnFill(netRealizedPnL, pos.Size)
-	}
-	if e.tcaTracker != nil {
-		sideInt := int8(1)
-		if side == "SELL" {
-			sideInt = -1
-		}
-		e.tcaTracker.RecordFill(uint64(e.state.TotalTrades), symbol, sideInt, execPrice, midPrice, time.Now().UnixNano())
-	}
-
-	e.state.RealizedPnL += netRealizedPnL
-	e.state.TotalTrades++
-	if isClosing {
-		e.recordCloseOutcomeLocked(symbol, roundTripPnL, closeQty*execPrice, "TAKER_FILL", true)
-	}
-	e.resetInventorySinceOnZeroOrFlipLocked(symbol, prevSize, pos.Size)
-	e.recomputeEquityLocked()
-
-	dataSource := e.state.DataSource
-	if dataSource == "" {
-		dataSource = "live"
-	}
-
-	rec := TradeRecord{
-		Timestamp:   time.Now().UTC(),
-		Symbol:      symbol,
-		Side:        side,
-		Role:        "TAKER",
-		Price:       execPrice,
-		Size:        qty,
-		ValueUSDT:   valUSDT,
-		FeeUSDT:     feeUSDT,
-		EdgeBps:     alphaBps,
-		SlippageBps: slippageBps,
-		PnLRealized: netRealizedPnL,
-		Strategy:    "AdaHedge_Conformal_Taker",
-		DataSource:  dataSource,
-	}
-
-	e.appendTradeRecord(rec)
+	e.applyFillLocked(fillParams{
+		symbol:      symbol,
+		price:       execPrice,
+		qty:         qty,
+		side:        side,
+		role:        "TAKER",
+		feeUSDT:     feeUSDT,
+		edgeBps:     alphaBps,
+		slippageBps: slippageBps,
+		strategy:    "AdaHedge_Conformal_Taker",
+		closeSource: "TAKER_FILL",
+		midPrice:    midPrice,
+	})
 }
 
 // unencumberedSpotCashLocked returns available cash in SpotOnly mode after subtracting

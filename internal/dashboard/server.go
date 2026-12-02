@@ -260,18 +260,8 @@ type Server struct {
 	newsOnce     sync.Once
 	newsPipeline *macro.NewsPipeline
 
-	histSimMu       sync.Mutex
-	histSimCache    map[float64]map[string]any
-	histSimInflight map[float64]*histSimCall
-
 	shutdownOnce sync.Once
 	shutdownCh   chan struct{}
-}
-
-type histSimCall struct {
-	done    chan struct{}
-	payload map[string]any
-	err     error
 }
 
 type dryRunStateCache struct {
@@ -384,21 +374,19 @@ func New(opts Options) (*Server, error) {
 		mode = "simple"
 	}
 	s := &Server{
-		opts:            opts,
-		tel:             telemetry.New(opts.DataDirs...),
-		start:           opts.Now(),
-		mux:             http.NewServeMux(),
-		logger:          log.New(os.Stderr, "dashboard: ", log.LstdFlags),
-		sess:            newSessionStore(opts.SessionTTL),
-		lim:             newLoginLimiter(5, 15*time.Minute),
-		mode:            mode,
-		probeCache:      make(map[string]cachedProbe),
-		delegator:       cluster.NewTaskDelegator(),
-		trendCache:      trendcache.NewTrendCache(),
-		taxCache:        make(map[taxCacheKey]taxCacheEntry),
-		histSimCache:    make(map[float64]map[string]any),
-		histSimInflight: make(map[float64]*histSimCall),
-		shutdownCh:      make(chan struct{}),
+		opts:       opts,
+		tel:        telemetry.New(opts.DataDirs...),
+		start:      opts.Now(),
+		mux:        http.NewServeMux(),
+		logger:     log.New(os.Stderr, "dashboard: ", log.LstdFlags),
+		sess:       newSessionStore(opts.SessionTTL),
+		lim:        newLoginLimiter(5, 15*time.Minute),
+		mode:       mode,
+		probeCache: make(map[string]cachedProbe),
+		delegator:  cluster.NewTaskDelegator(),
+		trendCache: trendcache.NewTrendCache(),
+		taxCache:   make(map[taxCacheKey]taxCacheEntry),
+		shutdownCh: make(chan struct{}),
 	}
 	if opts.DryRun == nil {
 		dataDir := "data"
@@ -716,11 +704,8 @@ func (s *Server) peers(ctx context.Context) []PeerStatus {
 			if p.Role == discovery.RoleDashboard {
 				target = cluster.TargetPi3B
 			}
-			rttUs := float64(row.LatencyMs) * 1000.0
-			if rttUs <= 0 {
-				rttUs = 850.0
-			}
-			s.delegator.UpdateLinkStats(rttUs, 35.0, row.Live)
+			s.delegator.UpdateLinkStats(float64(row.LatencyMs)*1000.0, 0, row.Live)
+			// shortcut: fixed healthy load, only Online is real; feed the peer's telemetry before routing real work by load.
 			s.delegator.UpdateNodeState(target, cluster.NodeHealth{
 				Online:      row.Live,
 				CPUPermille: 320,

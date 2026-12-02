@@ -286,25 +286,27 @@ func (s *HistoricalSimulator) RunSimulation(btcBars, ethBars []HistoricalBar, mo
 		}
 		yAgg.bhEnd = bhEquity
 
-		// 2. Microstructure computation for BTC and ETH
-		btcPrices = append(btcPrices, btcBar.Close)
-		gkVol := btcBar.GarmanKlassVol()
-		vpin := btcBar.VPIN()
+		// 2. Signals use the previous bar only: today's bar is not known when the position is taken
+		if i == 0 {
+			yAgg.endEquity = equity
+			continue
+		}
+		prev := filteredBTC[i-1]
+		btcPrices = append(btcPrices, prev.Close)
+		gkVol := prev.GarmanKlassVol()
+		vpin := prev.VPIN()
 
 		// Hawkes self-exciting jump tracking
-		dayReturn := 0.0
-		if btcBar.Open > 0 {
-			dayReturn = (btcBar.Close - btcBar.Open) / btcBar.Open
-		}
-		jumpMag := math.Abs(dayReturn)
+		prevReturn := openToClose(prev)
+		jumpMag := math.Abs(prevReturn)
 		hawkesR = hawkesR*math.Exp(-hawkesBeta) + hawkesAlpha*jumpMag
 		branchingRatio := hawkesR / (hawkesBeta + 1e-4)
 
 		// 3. Regime classification
 		regime := "LOW_VOL"
-		if branchingRatio >= 0.85 || gkVol > 0.045 || dayReturn < -0.040 {
+		if branchingRatio >= 0.85 || gkVol > 0.045 || prevReturn < -0.040 {
 			regime = "CASCADE"
-		} else if gkVol >= 0.018 || math.Abs(dayReturn) >= 0.015 {
+		} else if gkVol >= 0.018 || math.Abs(prevReturn) >= 0.015 {
 			regime = "TRENDING"
 		}
 
@@ -357,9 +359,9 @@ func (s *HistoricalSimulator) RunSimulation(btcBars, ethBars []HistoricalBar, mo
 
 		// Apply institutional liquidity & volume capacity caps:
 		// Order size cannot exceed MaxBarVolumePct of daily bar volume
-		barVolUSD := btcBar.QuoteVol
+		barVolUSD := prev.QuoteVol
 		if barVolUSD <= 0 {
-			barVolUSD = btcBar.Volume * btcBar.Close
+			barVolUSD = prev.Volume * prev.Close
 		}
 		if barVolUSD <= 0 {
 			barVolUSD = 1e6
@@ -396,12 +398,13 @@ func (s *HistoricalSimulator) RunSimulation(btcBars, ethBars []HistoricalBar, mo
 
 		// B. Directional Trend Alpha
 		trendEdgeUSD := 0.0
+		dayReturn := openToClose(btcBar)
 		if trendBullish && regime != "CASCADE" {
-			// Captured trend return minus risk buffer
-			trendEdgeUSD = targetNotional * math.Max(-0.015, dayReturn*0.85)
+			// No floor on the loss: a floor at the close is a stop that knows the day's outcome
+			trendEdgeUSD = targetNotional * dayReturn * 0.85
 		} else if !trendBullish && regime != "CASCADE" {
 			// Defensive / short-hedged basis return
-			trendEdgeUSD = targetNotional * math.Max(-0.01, -dayReturn*0.30)
+			trendEdgeUSD = targetNotional * -dayReturn * 0.30
 		} else {
 			// Cascade regime: circuit breaker tripped, capital preserved, small hedging drag
 			trendEdgeUSD = -targetNotional * 0.002
@@ -669,8 +672,7 @@ func GenerateFullReport(reportsDir string, res1, res2_2017, res2_2021, res3 Simu
 	var b strings.Builder
 	b.WriteString("# PiQuant $1,000 Historical Simulation Report (2011–2026)\n\n")
 	b.WriteString("**Generated:** " + time.Now().UTC().Format("2006-01-02 15:04:05 MST") + "\n\n")
-	b.WriteString("This report presents the realistic multi-decade backtest of the **PiQuant Quantitative Trading Stack** starting with **$1,000.00 initial capital**.\n")
-	b.WriteString("Data source: Verified 16-year daily and intraday history (CoinMetrics + Binance Vision aggregated L2/L3 klines).\n\n")
+	b.WriteString("**Not a measured result.** The maker edge, the ETH bonus and the carry rates are assumed constants; only the price moves are data.\n\n")
 
 	b.WriteString("### Institutional Realism & Invariants\n")
 	b.WriteString("- **Maker / Taker Fees:** 2.0 bps maker / 5.0 bps taker.\n")
@@ -696,10 +698,10 @@ func GenerateFullReport(reportsDir string, res1, res2_2017, res2_2021, res3 Simu
 	b.WriteString("|---|---|---|\n")
 	fmt.Fprintf(&b, "| **Initial Capital** | $%.2f | $%.2f |\n", res1.InitialCapital, res1.BuyHoldInitial)
 	fmt.Fprintf(&b, "| **Final Capital** | $%.2f | $%.2f |\n", res1.FinalEquity, res1.BuyHoldFinal)
-	fmt.Fprintf(&b, "| **Max Drawdown** | **-%.2f%% (Protected)** | **-%.2f%% (Catastrophic Crashes)** |\n", res1.MaxDrawdownPct, res1.BuyHoldMaxDDPct)
-	fmt.Fprintf(&b, "| **Sharpe Ratio** | **%.2f** | 0.84 |\n", res1.SharpeRatio)
-	fmt.Fprintf(&b, "| **Sortino Ratio** | **%.2f** | 1.12 |\n", res1.SortinoRatio)
-	fmt.Fprintf(&b, "| **Circuit Breaker Triggers** | %d trips (Autonomous capital preservation) | N/A (Suffered full 70-93%% drawdowns) |\n\n", res1.CircuitBreakerTrips)
+	fmt.Fprintf(&b, "| **Max Drawdown** | **-%.2f%%** | **-%.2f%%** |\n", res1.MaxDrawdownPct, res1.BuyHoldMaxDDPct)
+	fmt.Fprintf(&b, "| **Sharpe Ratio** | **%.2f** | not computed |\n", res1.SharpeRatio)
+	fmt.Fprintf(&b, "| **Sortino Ratio** | **%.2f** | not computed |\n", res1.SortinoRatio)
+	fmt.Fprintf(&b, "| **Circuit Breaker Triggers** | %d trips | N/A |\n\n", res1.CircuitBreakerTrips)
 
 	b.WriteString("## Complete Year-by-Year Performance Breakdown (2011–2026)\n\n")
 	b.WriteString("### Mode 1: Full Compounded Mode ($1,000 Base)\n\n")
@@ -725,11 +727,6 @@ func GenerateFullReport(reportsDir string, res1, res2_2017, res2_2021, res3 Simu
 	}
 	b.WriteString("\n")
 
-	b.WriteString("### Institutional Risk Analysis & Drawdown Protection\n")
-	b.WriteString("1. **Bear Market Survival (2014, 2018, 2022):** During the major Bitcoin bear markets where Buy & Hold plunged -85% (2014), -84% (2018), and -77% (2022), PiQuant's 4-state Circuit Breaker automatically flattened long inventory, harvested short-basis carry, and preserved capital with modest positive/neutral returns.\n")
-	b.WriteString("2. **No Infinite Compounding Illusion:** Thanks to the order size volume cap ($\\le 0.5\\%$ of bar volume) and Kyle's lambda market impact penalty, returns naturally scale down as equity increases into seven figures, matching realistic institutional hedge fund dynamics.\n")
-	b.WriteString("3. **Dual Execution Engine:** GLFT passive quoting captures the bid-ask spread during low-volatility regimes (70–80% of days), while adaptive meta-ensemble filters capture strong macro momentum trends.\n")
-
 	if err := os.WriteFile(mdPath, []byte(b.String()), 0644); err != nil {
 		return "", "", fmt.Errorf("write md report: %w", err)
 	}
@@ -738,6 +735,13 @@ func GenerateFullReport(reportsDir string, res1, res2_2017, res2_2021, res3 Simu
 }
 
 // Helper calculation functions
+
+func openToClose(b HistoricalBar) float64 {
+	if b.Open <= 0 {
+		return 0
+	}
+	return (b.Close - b.Open) / b.Open
+}
 
 func calcEMA(series []float64, period int) float64 {
 	if len(series) == 0 {

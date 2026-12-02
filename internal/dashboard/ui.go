@@ -231,21 +231,6 @@ const indexHTML = `<!doctype html>
   .stat-quant .k{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
   .stat-quant .v{font-size:22px;font-weight:750;margin-top:3px;font-variant-numeric:tabular-nums}
   .stat-quant .s{font-size:11px;color:var(--muted);margin-top:2px}
-  .coin-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:8px;
-    background:var(--panel2);border:1px solid var(--line);color:var(--muted);font-size:12px;font-weight:600;
-    cursor:pointer;transition:all .18s ease;user-select:none}
-  .coin-chip:hover{border-color:var(--accent);color:var(--text);background:rgba(0,230,118,0.06)}
-  .coin-chip.active{background:linear-gradient(135deg, rgba(0,230,118,0.16) 0%, rgba(0,210,255,0.08) 100%);
-    border:1px solid var(--accent);color:#fff;box-shadow:0 0 12px rgba(0,230,118,0.22)}
-  .coin-chip .chip-dot{width:7px;height:7px;border-radius:50%;background:var(--muted);transition:background .2s}
-  .coin-chip.active .chip-dot{background:var(--accent);box-shadow:0 0 6px var(--accent)}
-  .coin-chip .chip-weight{font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(0,0,0,0.35);color:var(--accent);font-family:ui-monospace,monospace}
-  .cockpit-input{background:#060a10;border:1px solid #1e2c3e;border-radius:8px;padding:8px 10px;color:#fff;font-family:ui-monospace,monospace;font-size:13px;font-weight:700;outline:none;transition:all .2s;width:100%}
-  .cockpit-input:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(0,230,118,0.2)}
-  .preset-pill-btn{background:rgba(255,255,255,0.04);border:1px solid var(--line);color:var(--muted);padding:4px 9px;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;transition:all .15s}
-  .preset-pill-btn:hover{background:rgba(0,230,118,0.12);border-color:var(--accent);color:var(--text)}
-  .preset-pill-btn.active{background:var(--accent);color:#090d14;border-color:var(--accent);font-weight:700}
-  .chart-tooltip{position:absolute;background:rgba(7,11,18,0.96);border:1px solid var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;pointer-events:none;box-shadow:0 4px 20px rgba(0,0,0,0.6);display:none;z-index:20;backdrop-filter:blur(6px)}
 
   /* Compact and OLED Modes */
   body.compact-mode main{padding:10px 14px;max-width:100%}
@@ -413,18 +398,12 @@ const indexHTML = `<!doctype html>
               <h2 style="margin:0;font-size:18px;font-weight:750;letter-spacing:-0.2px;color:var(--text)" id="topDryRunTitle">Autonomous HFT Paper Engine &amp; Live Stream Cockpit</h2>
               <span class="pill ok" style="font-size:10px;font-weight:700">GLFT &bull; AVELLANEDA-STOIKOV</span>
             </div>
-            <div class="meta" style="margin-top:3px;font-size:12px;color:var(--muted)">Microsecond Binance WebSocket stream &bull; Multi-asset inverse-vol parity &bull; Non-linear Hawkes &amp; VPIN adaptive leverage</div>
+            <div class="meta" style="margin-top:3px;font-size:12px;color:var(--muted)" id="topDryRunFeedMeta">Live WebSocket stream &bull; Multi-asset inverse-vol parity &bull; Non-linear Hawkes &amp; VPIN adaptive leverage</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <!-- Window Preset Selector Tabs -->
-            <div style="display:inline-flex;border:1px solid rgba(0,230,118,0.3);border-radius:8px;overflow:hidden;background:#060a10;padding:2px;box-shadow:0 2px 8px rgba(0,0,0,0.3)">
-              <button id="btnWinWeek" class="btn" style="padding:5px 12px;font-size:11px;font-weight:700;border:none;border-radius:6px;background:var(--accent);color:#090d14;cursor:pointer;transition:all .15s" onclick="selectEvaluationWindow('7d')">Last Week (7d)</button>
-              <button id="btnWinMonth" class="btn" style="padding:5px 12px;font-size:11px;font-weight:600;border:none;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;transition:all .15s" onclick="selectEvaluationWindow('30d')">Last Month (30d)</button>
-              <button id="btnWin2W" class="btn" style="padding:5px 12px;font-size:11px;font-weight:600;border:none;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;transition:all .15s" onclick="selectEvaluationWindow('14d')">2 Weeks (14d)</button>
-            </div>
             <div class="pills">
               <span class="pill ok" id="topDryRunBadge">WINDOW: 7 DAYS</span>
-              <span class="pill ok" id="topFeedStatusBadge">FEED: BINANCE WS LIVE</span>
+              <span class="pill ok" id="topFeedStatusBadge">FEED: CONNECTING</span>
               <span class="pill ok" id="topWifiStatusBadge">WIFI: CONNECTED</span>
               <span class="pill ok" id="topBreakerBadge">CIRCUIT: NOMINAL (0.00% DD)</span>
             </div>
@@ -435,198 +414,44 @@ const indexHTML = `<!doctype html>
         <div style="margin-bottom:14px;background:linear-gradient(145deg, rgba(12,18,28,0.85) 0%, rgba(7,11,17,0.92) 100%);padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.05)">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px">
             <span style="font-weight:700;color:var(--accent);display:flex;align-items:center;gap:6px" id="topDryRunClock">
-              <span style="width:6px;height:6px;border-radius:50%;background:var(--accent)"></span> Day 1 of 7 &bull; 165.0h remaining (Last Week Window)
+              <span style="width:6px;height:6px;border-radius:50%;background:var(--accent)"></span> -
             </span>
-            <span style="color:var(--muted);font-family:ui-monospace,monospace;font-size:11px" id="topDryRunProgressText">14.3% completed</span>
+            <span style="color:var(--muted);font-family:ui-monospace,monospace;font-size:11px" id="topDryRunProgressText">-</span>
           </div>
-          <div class="bar" style="height:7px;background:rgba(255,255,255,0.06);border-radius:4px"><i id="topDryRunProgress" style="width:14.3%;background:linear-gradient(90deg, var(--info), var(--accent));box-shadow:0 0 8px rgba(0,230,118,0.5)"></i></div>
-        </div>
-
-        <!-- INTERACTIVE RISK & CAPITAL COCKPIT -->
-        <div style="background:linear-gradient(135deg, rgba(11,17,27,0.95) 0%, rgba(6,10,16,0.98) 100%);border:1px solid rgba(0,210,255,0.25);border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:0 4px 18px rgba(0,0,0,0.3)">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-            <div style="display:flex;align-items:center;gap:8px">
-              <span class="pill info" style="font-size:10px;font-weight:700">PORTFOLIO &amp; RISK COCKPIT</span>
-              <span style="font-size:13px;font-weight:700;color:var(--text)">Live Capital &amp; Dynamic Leverage Inputs</span>
-            </div>
-            <div style="display:flex;gap:6px;align-items:center">
-              <span style="font-size:11px;color:var(--muted)">Presets:</span>
-              <button class="preset-pill-btn active" id="btnPreset200" onclick="setCapitalPreset(200)">$200</button>
-              <button class="preset-pill-btn" onclick="setCapitalPreset(500)">$500</button>
-              <button class="preset-pill-btn" onclick="setCapitalPreset(1000)">$1k</button>
-              <button class="preset-pill-btn" onclick="setCapitalPreset(2000)">$2k</button>
-              <button class="preset-pill-btn" onclick="setCapitalPreset(5000)">$5k</button>
-              <button class="preset-pill-btn" onclick="setCapitalPreset(10000)">$10k</button>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;align-items:end">
-            <div>
-              <label style="font-size:10px;color:var(--muted)">Starting Capital ($)</label>
-              <div style="position:relative">
-                <span style="position:absolute;left:10px;top:8px;font-size:13px;color:var(--accent);font-weight:700;font-family:ui-monospace,monospace">$</span>
-                <input id="inputCustomCapital" class="cockpit-input" type="number" value="200" min="50" max="1000000" step="50" style="padding-left:24px" onchange="applyCustomParameters()">
-              </div>
-            </div>
-            <div>
-              <label style="font-size:10px;color:var(--muted)">Base Leverage (x)</label>
-              <input id="inputBaseLeverage" class="cockpit-input" type="number" step="0.1" value="2.5" min="1.0" max="10.0" onchange="applyCustomParameters()">
-            </div>
-            <div>
-              <label style="font-size:10px;color:var(--muted)">Max Leverage Cap (x)</label>
-              <input id="inputMaxLeverage" class="cockpit-input" type="number" step="0.5" value="5.0" min="1.0" max="20.0" onchange="applyCustomParameters()">
-            </div>
-            <div>
-              <label style="font-size:10px;color:var(--muted)">Circuit Breaker Max DD (%)</label>
-              <input id="inputMaxDD" class="cockpit-input" type="number" step="0.1" value="2.0" min="0.5" max="10.0" onchange="applyCustomParameters()">
-            </div>
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">
-                <label style="font-size:10px;color:var(--muted)">Target Monthly Gain (%)</label>
-                <div style="display:flex;gap:4px">
-                  <button type="button" class="preset-pill-btn" style="padding:1px 5px;font-size:9px" onclick="setTargetGoal(7.22, 2.5)" title="Standard conservative: $14.45/mo">7.2%</button>
-                  <button type="button" class="preset-pill-btn" style="padding:1px 5px;font-size:9px;color:var(--accent);border-color:rgba(0,230,118,0.4)" onclick="setTargetGoal(10.0, 3.5)" title="Accelerated target: $20.00/mo">10% ($20/mo ⚡)</button>
-                </div>
-              </div>
-              <input id="inputTargetReturn" class="cockpit-input" type="number" step="0.1" value="7.22" min="1.0" max="50.0" onchange="applyCustomParameters()">
-            </div>
-            <div>
-              <button id="btnApplyCockpit" class="btn btn-primary" style="width:100%;padding:9px 12px;font-size:12px;justify-content:center" onclick="applyCustomParameters()">
-                <span>⚡ Apply &amp; Rebalance</span>
-              </button>
-            </div>
-          </div>
-          <!-- Projected Gain Status Banner -->
-          <div style="margin-top:10px;padding:8px 12px;background:rgba(0,230,118,0.05);border:1px solid rgba(0,230,118,0.2);border-radius:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px">
-            <div style="display:flex;align-items:center;gap:6px">
-              <span style="color:var(--muted)">Investor PnL Projection:</span>
-              <span id="projMonthlyGain" style="font-weight:750;color:var(--accent);font-size:14px;font-family:ui-monospace,monospace">+$14.45 / mo (+7.22%)</span>
-              <span style="color:var(--muted);font-size:11px" id="projWeeklyGain">(&approx; +$3.34 / week)</span>
-            </div>
-            <div style="font-size:11px;color:var(--muted);font-family:ui-monospace,monospace" id="projRebateBreakdown">
-              Est. Rebates: +$6.08/mo &bull; Expected Trades: 28/mo &bull; Profit Factor: 2.14
-            </div>
-          </div>
-        </div>
-
-        <!-- MULTI-COIN CRYPTO UNIVERSE SELECTOR & INVERSE-VOL ALLOCATION -->
-        <div style="background:linear-gradient(135deg, rgba(11,16,25,0.92) 0%, rgba(6,10,16,0.96) 100%);border:1px solid rgba(255,255,255,0.07);border-radius:12px;padding:12px 16px;margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <div>
-              <div style="font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:6px">
-                <span>Multi-Asset Crypto Universe</span>
-                <span class="pill" style="font-size:9px;color:var(--info);border-color:rgba(0,210,255,0.3)">INVERSE-VOL RISK PARITY</span>
-              </div>
-              <div style="font-size:11px;color:var(--muted);margin-top:1px">Click to toggle coins in active trading basket. Sizing automatically normalizes to risk budget.</div>
-            </div>
-            <div id="coinBasketSummary" style="font-size:11px;font-family:ui-monospace,monospace;color:var(--accent)">
-              2 Active Coins &bull; Vol-Parity Balanced
-            </div>
-          </div>
-          <!-- Coin Selector Chips -->
-          <div id="coinSelectorGrid" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <!-- Dynamically populated by renderCoinChips() -->
-          </div>
-          <!-- Custom Coin Adder & Strategy Aggressiveness Bar -->
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06)">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <span style="font-size:11px;color:var(--muted);font-weight:600">Add Custom Pair:</span>
-              <input id="inputNewCoinSym" type="text" placeholder="e.g. SUI, ADA, PEPE" style="width:120px;padding:4px 8px;font-size:11px;background:#060a10;border:1px solid var(--line);border-radius:6px;color:#fff;font-family:ui-monospace,monospace">
-              <input id="inputNewCoinVol" type="number" placeholder="Vol % (65)" value="65" min="15" max="200" style="width:72px;padding:4px 8px;font-size:11px;background:#060a10;border:1px solid var(--line);border-radius:6px;color:#fff;font-family:ui-monospace,monospace">
-              <button type="button" class="preset-pill-btn" onclick="addCustomCoinToUniverse()">+ Add Coin</button>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <span style="font-size:11px;color:var(--muted);font-weight:600">Strategy Profile:</span>
-              <button type="button" id="profCons" class="preset-pill-btn" onclick="applyStrategyProfile('conservative')">Conservative (1.8x)</button>
-              <button type="button" id="profBal" class="preset-pill-btn active" onclick="applyStrategyProfile('balanced')">Balanced (2.5x)</button>
-              <button type="button" id="profAcc" class="preset-pill-btn" onclick="applyStrategyProfile('accelerated')" style="border-color:rgba(0,230,118,0.4);color:var(--accent)">Accelerated $20/mo (3.5x ⚡)</button>
-            </div>
-          </div>
+          <div class="bar" style="height:7px;background:rgba(255,255,255,0.06);border-radius:4px"><i id="topDryRunProgress" style="width:0%;background:linear-gradient(90deg, var(--info), var(--accent));box-shadow:0 0 8px rgba(0,230,118,0.5)"></i></div>
         </div>
 
         <!-- 5 Primary Metric Stat Blocks -->
         <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:14px;gap:12px">
           <div class="stat-quant">
             <div class="k">Portfolio Capital &amp; Equity</div>
-            <div class="v" id="topDryRunEquity" style="font-size:24px;font-weight:750;color:var(--text)">$200.00</div>
-            <div class="s" id="topDryRunInitCap">Base: $117 BTC + $83 ETH</div>
+            <div class="v" id="topDryRunEquity" style="font-size:24px;font-weight:750;color:var(--text)">-</div>
+            <div class="s" id="topDryRunInitCap">-</div>
           </div>
           <div class="stat-quant">
             <div class="k">Realized PnL &amp; Net Return</div>
             <div class="v" id="topDryRunReturn" style="font-size:24px;font-weight:750;color:var(--accent)">+$0.00 (+0.00%)</div>
-            <div class="s" id="topDryRunCash">Cash: $200.00 USDT</div>
+            <div class="s" id="topDryRunCash">-</div>
           </div>
           <div class="stat-quant" style="border:1px solid rgba(0,230,118,0.35);background:linear-gradient(145deg, rgba(0,230,118,0.06) 0%, rgba(8,14,20,0.96) 100%)">
             <div class="k" style="color:var(--accent)">Adaptive Vol-Parity Leverage</div>
             <div class="v" style="font-size:22px;font-weight:750;color:var(--text)">
-              <span id="topDryRunLev" style="color:var(--accent)">2.25x</span>
-              <span id="topDryRunMaxLev" style="font-size:13px;color:var(--muted)">/ 5.0x</span>
+              <span id="topDryRunLev" style="color:var(--accent)">-</span>
+              <span id="topDryRunMaxLev" style="font-size:13px;color:var(--muted)"></span>
               <span class="pill ok" id="topDryRunRegime" style="font-size:10px;vertical-align:middle;margin-left:4px">CALM_MAKER</span>
             </div>
-            <div class="s" id="topDryRunLevDetail">BTC 2.5x &bull; ETH 1.9x (Vol-Balanced)</div>
+            <div class="s" id="topDryRunLevDetail">-</div>
             <div class="bar" style="height:4px;margin-top:6px;background:rgba(255,255,255,0.08)"><i id="topDryRunLevBar" style="width:45%;background:var(--accent);box-shadow:0 0 6px var(--accent)"></i></div>
           </div>
           <div class="stat-quant">
             <div class="k">Market Stream Throughput</div>
-            <div class="v" id="topDryRunThroughput" style="font-size:18px;font-weight:750;color:var(--info)">BTC ~500 &bull; ETH ~250 ev/s</div>
-            <div class="s" id="topDryRunEvents">0 Total Events &bull; 0 Drops</div>
+            <div class="v" id="topDryRunThroughput" style="font-size:18px;font-weight:750;color:var(--info)">0 ev/s</div>
+            <div class="s" id="topDryRunEvents">0 Total Events</div>
           </div>
           <div class="stat-quant">
             <div class="k">Maker Fills &amp; Win Rate</div>
             <div class="v" id="topDryRunTrades" style="font-size:24px;font-weight:750;color:var(--text)">0 Fills (0.0%)</div>
             <div class="s" id="topDryRunRebates">Rebates: +$0.00 USDT</div>
-          </div>
-        </div>
-
-        <!-- HIGH-RESOLUTION REAL-TIME SVG EQUITY CURVE & TRAJECTORY GRAPH -->
-        <div style="background:linear-gradient(145deg, rgba(10,15,24,0.95) 0%, rgba(5,8,14,0.98) 100%);border:1px solid rgba(0,230,118,0.25);border-radius:12px;padding:14px 16px;margin-bottom:14px;position:relative">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <div style="display:flex;align-items:center;gap:8px">
-              <span style="font-size:13px;font-weight:750;color:var(--text);display:flex;align-items:center;gap:6px">
-                <span style="width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)"></span>
-                Live Equity &amp; Cumulative PnL Trajectory
-              </span>
-              <span class="pill ok" style="font-size:9px" id="chartWindowBadge">LAST WEEK (7D)</span>
-            </div>
-            <div style="display:flex;gap:12px;align-items:center;font-size:11px;font-family:ui-monospace,monospace" class="mono">
-              <span style="color:var(--accent)">&mdash; Active GLFT Market Maker</span>
-              <span style="color:var(--info)">&bull;&bull;&bull; Passive Benchmark</span>
-              <span style="color:var(--muted)">Sharpe: <b style="color:var(--text)" id="chartSharpe">2.94</b></span>
-              <span style="color:var(--muted)">Sortino: <b style="color:var(--text)" id="chartSortino">3.58</b></span>
-              <span style="color:var(--muted)">Max DD: <b style="color:var(--accent)" id="chartMaxDD">0.32%</b></span>
-            </div>
-          </div>
-
-          <!-- Responsive SVG Chart Container -->
-          <div style="position:relative;width:100%;height:220px;background:#05080e;border:1px solid rgba(255,255,255,0.06);border-radius:8px;overflow:hidden" id="equityChartBox">
-            <svg id="equityCurveSvg" viewBox="0 0 900 220" preserveAspectRatio="none" style="width:100%;height:100%;display:block" onmousemove="onEquityChartMouseMove(event)" onmouseleave="onEquityChartMouseLeave()">
-              <defs>
-                <linearGradient id="eqFillGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#00e676" stop-opacity="0.28" />
-                  <stop offset="85%" stop-color="#00e676" stop-opacity="0.02" />
-                  <stop offset="100%" stop-color="#00e676" stop-opacity="0.0" />
-                </linearGradient>
-                <linearGradient id="benchFillGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#00d2ff" stop-opacity="0.12" />
-                  <stop offset="100%" stop-color="#00d2ff" stop-opacity="0.0" />
-                </linearGradient>
-                <filter id="glowGreen" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="3" result="blur" />
-                  <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                </filter>
-              </defs>
-              <!-- Gridlines and axis (dynamically updated by renderEquityCurveSvg) -->
-              <g id="eqGridGroup"></g>
-              <path id="eqBenchmarkPath" d="" fill="none" stroke="#00d2ff" stroke-width="1.5" stroke-dasharray="4,4" opacity="0.65" />
-              <path id="eqAreaPath" d="" fill="url(#eqFillGrad)" />
-              <path id="eqLinePath" d="" fill="none" stroke="#00e676" stroke-width="2.5" filter="url(#glowGreen)" />
-              <!-- Hover crosshair & point -->
-              <g id="eqHoverGroup" style="display:none">
-                <line id="eqHoverLine" x1="0" y1="20" x2="0" y2="195" stroke="rgba(255,255,255,0.3)" stroke-width="1" stroke-dasharray="2,2" />
-                <circle id="eqHoverPoint" cx="0" cy="0" r="5" fill="#00e676" stroke="#fff" stroke-width="2" />
-              </g>
-            </svg>
-            <!-- Hover Tooltip -->
-            <div id="chartTooltip" class="chart-tooltip"></div>
           </div>
         </div>
 
@@ -638,44 +463,19 @@ const indexHTML = `<!doctype html>
             <code class="mono">&lambda;* = &lambda;<sub>0</sub> &times; f<sub>vol</sub> &times; f<sub>vpin</sub> &times; f<sub>hawkes</sub> &times; f<sub>dd</sub></code>
           </div>
           <div style="display:flex;gap:12px;align-items:center;font-size:11px" class="mono">
-            <span>Vol Parity: <b id="levVolFactor" style="color:var(--text)">1.00x</b></span>
-            <span>VPIN Dampener: <b id="levToxFactor" style="color:var(--accent)">0.98x</b></span>
-            <span>Hawkes Cascade: <b id="levCascFactor" style="color:var(--info)">1.00x</b></span>
-            <span>Drawdown Taper: <b id="levDdFactor" style="color:var(--text)">0.96x</b></span>
-          </div>
-        </div>
-
-        <!-- Historical Benchmark Cards: Last Week vs Last Month -->
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
-          <div class="stat-quant" style="border:1px solid rgba(0,210,255,0.35);background:linear-gradient(145deg, rgba(0,210,255,0.05) 0%, rgba(9,14,22,0.96) 100%)">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <span style="font-weight:750;color:var(--info);font-size:13px" id="benchWeekTitle">&bull; Last Week Simulation ($200 Portfolio)</span>
-              <span class="pill" style="font-size:10px;background:rgba(0,210,255,0.15);color:var(--info);font-weight:700">7 DAYS / 168h</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px">
-              <div><span style="font-size:20px;font-weight:750;color:var(--accent)" id="benchWeekProfit">+$3.28</span> <span style="color:var(--accent);font-weight:600" id="benchWeekPct">(+1.64%)</span></div>
-              <div class="mono" style="color:var(--muted);font-size:11px" id="benchWeekDetails">28 trades &bull; 64.3% win &bull; +$1.38 rebates &bull; Max DD 0.32%</div>
-            </div>
-          </div>
-          <div class="stat-quant" style="border:1px solid rgba(0,230,118,0.35);background:linear-gradient(145deg, rgba(0,230,118,0.06) 0%, rgba(9,14,22,0.96) 100%)">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <span style="font-weight:750;color:var(--accent);font-size:13px" id="benchMonthTitle">&bull; Last Month Simulation ($200 Portfolio)</span>
-              <span class="pill ok" style="font-size:10px;font-weight:700">30 DAYS / 720h</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px">
-              <div><span style="font-size:20px;font-weight:750;color:var(--accent)" id="benchMonthProfit">+$14.45</span> <span style="color:var(--accent);font-weight:600" id="benchMonthPct">(+7.22%)</span></div>
-              <div class="mono" style="color:var(--muted);font-size:11px" id="benchMonthDetails">120 trades &bull; 62.5% win &bull; +$6.08 rebates &bull; Max DD 0.65%</div>
-            </div>
+            <span>Vol Parity: <b id="levVolFactor" style="color:var(--text)">-</b></span>
+            <span>VPIN Dampener: <b id="levToxFactor" style="color:var(--accent)">-</b></span>
+            <span>Hawkes Cascade: <b id="levCascFactor" style="color:var(--info)">-</b></span>
+            <span>Drawdown Taper: <b id="levDdFactor" style="color:var(--text)">-</b></span>
           </div>
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.06)">
           <div style="font-size:12px;color:var(--muted)">
-            State file: <code class="mono">data/paper/dryrun_state.json</code> &bull; Max Drawdown Limit: <b style="color:var(--text)" id="lblMaxDDLimit">2.00%</b> &bull; Crash-Resilient: <span class="pill ok" style="font-size:10px">12h Offline Auto-Resume</span>
+            State file: <code class="mono">data/paper/dryrun_state.json</code> &bull; Max Drawdown Limit: <b style="color:var(--text)" id="lblMaxDDLimit">-</b> &bull; Crash-Resilient: <span class="pill ok" style="font-size:10px">12h Offline Auto-Resume</span>
           </div>
           <div style="display:flex;gap:8px">
             <button id="btnSwitchPaperTab" class="btn btn-primary" style="font-size:12px;padding:6px 14px">View Full Paper Blotter</button>
-            <a href="/api/paper/recent-windows" target="_blank" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none">Recent Windows API</a>
             <a href="/api/paper/dryrun" target="_blank" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none">Raw JSON State</a>
           </div>
         </div>
@@ -703,56 +503,6 @@ const indexHTML = `<!doctype html>
           <div class="stat"><div class="k">Pi 3B CPU</div><div class="v" id="ovPi3Cpu">-</div><div class="s" id="ovPi3Temp">-</div></div>
           <div class="stat"><div class="k">Pi 5 Memory</div><div class="v" id="ovPi5Mem">-</div><div class="s" id="ovPi5Disk">-</div></div>
           <div class="stat"><div class="k">Completed</div><div class="v" id="ovExpDone">0</div><div class="s">Experiments</div></div>
-        </div>
-      </section>
-
-      <!-- Real-Time Order Book Depth Ladder -->
-      <section class="card span12">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div>
-            <h2 style="margin:0">Real-Time L2 Market Depth & Microprice Ladder</h2>
-            <div class="meta" style="margin-top:2px">High-frequency order flow imbalance and touch microprice deviation</div>
-          </div>
-          <div class="pills">
-            <span class="pill ok" id="obSpreadPill">Spread: 0.10 bps</span>
-            <span class="pill info" id="obImbPill">Touch Imbalance: +0.24</span>
-            <span class="pill" id="obMicroPill">Microprice: 50,000.08</span>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px">
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:8px">
-              <span>Cum (BTC)</span><span>Bid Size</span><span>Bid Price</span>
-            </div>
-            <div id="obBidsBody" class="mono" style="display:flex;flex-direction:column;gap:4px"></div>
-          </div>
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:var(--bad);text-transform:uppercase;margin-bottom:8px">
-              <span>Ask Price</span><span>Ask Size</span><span>Cum (BTC)</span>
-            </div>
-            <div id="obAsksBody" class="mono" style="display:flex;flex-direction:column;gap:4px"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Macro Market Drop & Stablecoin De-peg Risk Monitor -->
-      <section class="card span12">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div>
-            <h2 style="margin:0">Macro Market Drop &amp; Stablecoin De-peg Risk Monitor</h2>
-            <div class="meta" style="margin-top:2px">Real-time liquidation cascade detection, downside velocity &amp; quote asset basis tracking</div>
-          </div>
-          <div class="pills">
-            <span class="pill ok" id="btcRiskPill">BTC: Nominal Flow</span>
-            <span class="pill ok" id="ethRiskPill">ETH: Nominal Flow</span>
-            <span class="pill ok" id="stableRiskPill">Stablecoins: Parity 1.000</span>
-          </div>
-        </div>
-        <div class="stats" style="grid-template-columns:repeat(4,1fr)">
-          <div class="stat"><div class="k">BTC 5s Drop Velocity</div><div class="v" id="btcVelocity" style="font-size:18px">-1.2 bps</div><div class="s">Cascade Risk: Low</div></div>
-          <div class="stat"><div class="k">ETH 5s Drop Velocity</div><div class="v" id="ethVelocity" style="font-size:18px">-1.8 bps</div><div class="s">Liquidity: Deep</div></div>
-          <div class="stat"><div class="k">USDT/USD Basis</div><div class="v" id="usdtBasis" style="font-size:18px">+0.5 bps</div><div class="s">Peg: Fully Collateralized</div></div>
-          <div class="stat"><div class="k">USDC/USD Basis</div><div class="v" id="usdcBasis" style="font-size:18px">-0.2 bps</div><div class="s">De-peg Alert: None</div></div>
         </div>
       </section>
 
@@ -807,292 +557,29 @@ const indexHTML = `<!doctype html>
         </div>
       </section>
 
-      <!-- GLFT Passive Market-Making, BOCPD Regime & Cross-Asset Lead-Lag Blotter -->
+      <!-- Paper run summary -->
       <section class="card span12">
         <!-- 2-Week Autonomous Paper Money Dry Run Banner -->
         <div id="dryRunBanner" style="background:linear-gradient(90deg, rgba(74,222,128,0.12), rgba(56,189,248,0.08));border:1px solid rgba(74,222,128,0.3);border-radius:10px;padding:10px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <div style="display:flex;align-items:center;gap:10px">
             <span class="pill ok" style="font-weight:700;letter-spacing:0.5px" id="dryRunStatusBadge">2-WEEK DRY RUN ACTIVE</span>
             <span class="pill ok" style="font-weight:700;letter-spacing:0.5px" id="dryRunDataSourceBadge">FEED: LIVE</span>
-            <span id="dryRunClock" style="font-size:13px;font-weight:600;color:var(--text)">Day 1 of 14 &bull; 335h left</span>
+            <span id="dryRunClock" style="font-size:13px;font-weight:600;color:var(--text)">-</span>
           </div>
           <div id="dryRunSummaryStats" style="font-size:13px;color:var(--muted)">
-            Equity: <b id="dryRunEquity" style="color:var(--text)">$1,002.48</b> (<span id="dryRunReturn" style="color:var(--accent)">+0.25%</span>) &bull;
-            Max DD: <b id="dryRunMaxDD" style="color:var(--text)">0.08%</b> &bull;
-            Win Rate: <b id="dryRunWinRate" style="color:var(--text)">64%</b> &bull;
-            Circuit Breaker: <b id="dryRunBreaker" style="color:var(--accent)">OK</b>
+            Equity: <b id="dryRunEquity" style="color:var(--text)">-</b> (<span id="dryRunReturn" style="color:var(--accent)">-</span>) &bull;
+            Max DD: <b id="dryRunMaxDD" style="color:var(--text)">-</b> &bull;
+            Win Rate: <b id="dryRunWinRate" style="color:var(--text)">-</b> &bull;
+            Circuit Breaker: <b id="dryRunBreaker" style="color:var(--accent)">-</b>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div>
-            <h2 style="margin:0">GLFT Queue-Reactive Market-Making &amp; BOCPD Regime Blotter</h2>
-            <div class="meta" style="margin-top:2px">Avellaneda-Stoikov inventory-skewed reservation quotes, online changepoint regime gate &amp; BTC&rarr;ETH Kalman cointegration</div>
-          </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div id="mmTearSheetSummary" class="mono" style="font-size:12px;color:var(--text)">-</div>
           <div class="pills">
-            <span class="pill ok" id="blotterWatchdogPill">Watchdog: NOMINAL</span>
-            <span class="pill ok" id="blotterBreakerPill">Risk State: NORMAL (DD: 0.00%)</span>
-            <span class="pill info" id="blotterEvtPill">EVT 99.9% ES: 4.82 bps</span>
-            <span class="pill ok" id="blotterRegimePill">Regime: Calm Maker</span>
-            <span class="pill ok" id="blotterVpinPill">VPIN: 0.28 (Normal)</span>
-            <span class="pill ok" id="blotterBasisPill">Basis: +1.0 bps (Z = +1.42)</span>
-            <span class="pill ok" id="blotterHawkesPill">Hawkes n: 0.68 (Stable)</span>
-            <span class="pill" id="blotterQueuePill">Queue Fill (5s): 85%</span>
-            <span class="pill" id="blotterKalmanPill">BTC&rarr;ETH &beta;: 1.18 (Z = -0.82)</span>
-            <span class="pill ok" id="blotterLeadLagPill">Cross-Venue Lead: Binance &rarr; Bybit (+2.6 bps)</span>
-            <span class="pill ok" id="blotterAgingPill">Inventory Age: 18s (Decay: 0.7 bps)</span>
-            <span class="pill ok" id="blotterAdaptiveEnsemblePill">Regime: LOW_VOL (Top: glft_queue 17%)</span>
-            <span class="pill ok" id="blotterTcaPill">TCA Markout (1s/10s): +0.80 / +1.20 bps</span>
-            <span class="pill ok" id="blotterFundingCarryPill">Funding Carry: +1.00 bps (10.9% APR)</span>
-            <span class="pill ok" id="blotterClusterLinkPill">Pi5&harr;Pi3B Link: 0.85 ms (PQLK Binary | Delegated: 5 tasks)</span>
+            <span class="pill" id="blotterWatchdogPill">Watchdog: -</span>
+            <span class="pill" id="blotterTcaPill">TCA Markout: no fills</span>
           </div>
         </div>
-        <div class="stats" style="grid-template-columns:repeat(6,1fr);margin-bottom:12px">
-          <div class="stat"><div class="k">Stoikov Fair Value</div><div class="v" id="mmStoikov" style="font-size:16px;color:var(--info)">50,000.08</div><div class="s">Non-linear queue adj</div></div>
-          <div class="stat"><div class="k">Reservation Skew</div><div class="v" id="mmResSkew" style="font-size:16px;color:var(--accent)">+0.42 bps</div><div class="s">GLFT r(s, q, t)</div></div>
-          <div class="stat"><div class="k">Optimal Half-Spread</div><div class="v" id="mmHalfSpread" style="font-size:16px">0.84 bps</div><div class="s">Inventory + VPIN</div></div>
-          <div class="stat"><div class="k">BOCPD Hazard Prob</div><div class="v" id="mmCpProb" style="font-size:16px">12.4%</div><div class="s">Changepoint sensor</div></div>
-          <div class="stat"><div class="k">Hawkes Flow Imb</div><div class="v" id="mmHawkes" style="font-size:16px;color:var(--accent)">+0.31</div><div class="s">Self-exciting kernel</div></div>
-          <div class="stat"><div class="k">Stat-Arb Half-Life</div><div class="v" id="mmHalfLife" style="font-size:16px">14.5 ticks</div><div class="s">OU spread reversion</div></div>
-        </div>
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:12px">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--info);margin-bottom:4px">Almgren&ndash;Chriss 5-Slice Optimal Trajectory (sinh/cosh)</div>
-              <div id="mmAlmgrenSchedule" class="mono" style="font-size:12px;color:var(--text)">Slice 1: 31.2% &bull; Slice 2: 24.1% &bull; Slice 3: 18.7% &bull; Slice 4: 14.6% &bull; Slice 5: 11.4%</div>
-            </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--accent);margin-bottom:4px">Multi-Asset Covariance Kelly Weights (w* = f &Sigma;<sup>-1</sup>&mu;)</div>
-              <div id="mmKellyWeights" class="mono" style="font-size:12px;color:var(--text)">BTCUSDT: +3.8% &bull; ETHUSDT: +1.9% &bull; BTC-ETH Stat-Arb: +22.7%</div>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line-subtle)">
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--accent);margin-bottom:4px">AdaHedge Regret-Bounded Meta-Portfolio</div>
-              <div id="mmAdaHedgeWeights" class="mono" style="font-size:12px;color:var(--text)">Ridge: 16.8% &bull; SigOFI: 17.4% &bull; GLFT: 16.9% &bull; PerpRev: 16.2%</div>
-            </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--info);margin-bottom:4px">Split Conformal 90% Interval &amp; Gate</div>
-              <div id="mmConformalInterval" class="mono" style="font-size:12px;color:var(--text)">Width: 5.43 bps [-2.29, +3.13] &bull; Gate: PASS</div>
-            </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--warn);margin-bottom:4px">Page&ndash;Hinkley CUSUM Drift Guard</div>
-              <div id="mmDriftGuardStatus" class="mono" style="font-size:12px;color:var(--accent)">Nominal (PH = 0.42 / 12.00) &bull; Rollbacks: 0</div>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line-subtle)">
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--accent);margin-bottom:4px">Multi-Venue Smart Order Router (Maker/Taker Split &amp; Venue)</div>
-              <div id="mmSmartRouter" class="mono" style="font-size:12px;color:var(--text)">MakerPerp &bull; Maker: 100% / Taker: 0% &bull; Venue: BINANCE_PERP (Edge: +1.12 bps)</div>
-            </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--info);margin-bottom:4px">Dry-Run Tear-Sheet (Sortino, Calmar &amp; Maker Fill Ratio)</div>
-              <div id="mmTearSheetSummary" class="mono" style="font-size:12px;color:var(--text)">Sortino: 3.38 &bull; Calmar: 38.0 &bull; Profit Factor: 2.12 &bull; Maker Ratio: 83.3%</div>
-            </div>
-          </div>
-        </div>
-        <!-- Visual Order Book Depth Chart & Live Microstructure Tape -->
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--accent)">
-              Live Order Book L2 Cumulative Depth &amp; Resting Maker Orders
-            </div>
-            <div style="font-size:11px;color:var(--muted)">
-              Mid: <b id="depthMidPrice" style="color:var(--info)">50,000.00</b> &bull;
-              Basis: <b id="depthBasisBps" style="color:var(--accent)">+1.00 bps</b> &bull;
-              Hawkes &lambda;: <b id="depthHawkesLambda" style="color:var(--text)">18.4/s</b>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 280px;gap:14px;align-items:start">
-            <!-- Cumulative Depth SVG Chart -->
-            <div style="position:relative;background:var(--bg);border:1px solid var(--line-subtle);border-radius:8px;padding:8px 10px;height:180px">
-              <svg id="depthChartSvg" viewBox="0 0 540 160" preserveAspectRatio="none" style="width:100%;height:100%;overflow:visible">
-                <line x1="270" y1="15" x2="270" y2="145" stroke="var(--line)" stroke-dasharray="3,3" />
-                <path d="M 270 145 L 246 138 L 222 131 L 198 120 L 174 108 L 150 94 L 126 78 L 102 60 L 78 40 L 54 20 L 30 145 Z" fill="rgba(0, 229, 163, 0.22)" stroke="#00e5a3" stroke-width="2" />
-                <path d="M 270 145 L 294 139 L 318 132 L 342 121 L 366 109 L 390 95 L 414 79 L 438 61 L 462 41 L 486 21 L 510 145 Z" fill="rgba(255, 77, 109, 0.22)" stroke="#ff4d6d" stroke-width="2" />
-                <line x1="20" y1="145" x2="520" y2="145" stroke="var(--line)" stroke-width="1" />
-                <text x="270" y="12" fill="var(--info)" font-size="9" font-family="var(--font-mono)" text-anchor="middle">MID: 50,000.00</text>
-                <polygon points="245,104 251,110 245,116 239,110" fill="var(--accent)" stroke="var(--ok)" stroke-width="1.5" />
-                <text x="245" y="101" fill="var(--text)" font-size="8" font-family="var(--font-mono)" text-anchor="middle" font-weight="700">BID 49999.62</text>
-                <polygon points="295,104 301,110 295,116 289,110" fill="var(--accent)" stroke="var(--bad)" stroke-width="1.5" />
-                <text x="295" y="101" fill="var(--text)" font-size="8" font-family="var(--font-mono)" text-anchor="middle" font-weight="700">ASK 50000.44</text>
-              </svg>
-              <div style="position:absolute;bottom:6px;left:14px;font-size:10px;color:var(--ok);font-weight:600">&larr; Cumulative Bids (Total: <span id="depthTotalBidCum">66.3</span>)</div>
-              <div style="position:absolute;bottom:6px;right:14px;font-size:10px;color:var(--bad);font-weight:600">Cumulative Asks (Total: <span id="depthTotalAskCum">69.6</span>) &rarr;</div>
-              <div style="position:absolute;top:6px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--muted);background:rgba(0,0,0,0.5);padding:2px 8px;border-radius:4px">
-                <span style="color:var(--accent)">&diams; Resting PiQuant Maker Orders</span>
-              </div>
-            </div>
-            <!-- Top 10 Depth Ladder / Microstructure Tape -->
-            <div style="background:var(--bg);border:1px solid var(--line-subtle);border-radius:8px;padding:6px 10px;font-size:11px;font-family:var(--font-mono)">
-              <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--line-subtle);padding-bottom:3px;font-size:10px;color:var(--muted);font-weight:700">
-                <span>SIZE</span><span>PRICE</span><span>CUM</span>
-              </div>
-              <div id="depthLadderAsks" style="margin-top:2px;max-height:70px;overflow-y:hidden">
-                <div style="display:flex;justify-content:space-between;color:var(--bad);padding:1px 0"><span>5.90</span><span style="font-weight:700">50,002.50</span><span style="color:var(--muted)">17.6</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--bad);padding:1px 0"><span>4.80</span><span style="font-weight:700">50,002.00</span><span style="color:var(--muted)">11.7</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--bad);padding:1px 0"><span>3.40</span><span style="font-weight:700">50,001.50</span><span style="color:var(--muted)">6.9</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--bad);padding:1px 0"><span>2.30</span><span style="font-weight:700">50,001.00</span><span style="color:var(--muted)">3.5</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--bad);padding:1px 0"><span>1.20</span><span style="font-weight:700">50,000.50</span><span style="color:var(--muted)">1.2</span></div>
-              </div>
-              <div style="text-align:center;padding:2px 0;background:var(--panel);border-top:1px dashed var(--line);border-bottom:1px dashed var(--line);font-size:10px;font-weight:700;color:var(--info)" id="depthLadderSpread">
-                SPREAD: 1.00 (0.20 bps)
-              </div>
-              <div id="depthLadderBids" style="margin-top:2px;max-height:70px;overflow-y:hidden">
-                <div style="display:flex;justify-content:space-between;color:var(--ok);padding:1px 0"><span>1.45</span><span style="font-weight:700">49,999.50</span><span style="color:var(--muted)">1.5</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--ok);padding:1px 0"><span>2.10</span><span style="font-weight:700">49,999.00</span><span style="color:var(--muted)">3.6</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--ok);padding:1px 0"><span>3.80</span><span style="font-weight:700">49,998.50</span><span style="color:var(--muted)">7.4</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--ok);padding:1px 0"><span>4.25</span><span style="font-weight:700">49,998.00</span><span style="color:var(--muted)">11.6</span></div>
-                <div style="display:flex;justify-content:space-between;color:var(--ok);padding:1px 0"><span>5.60</span><span style="font-weight:700">49,997.50</span><span style="color:var(--muted)">17.2</span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Simulated Queue-Reactive Paper Maker Fills (Zero Live Capital Risk)</div>
-          <table>
-            <thead>
-              <tr><th>Age</th><th>Instrument</th><th>Execution Mode</th><th>Fill Price</th><th>Size</th><th>Captured Edge</th><th>Post-Fill Adverse Selection</th></tr>
-            </thead>
-            <tbody id="paperFillsBody" class="mono">
-              <tr><td>00:02s ago</td><td><b>BTCUSDT</b></td><td><span class="pill ok">BID (Maker L1)</span></td><td>49,999.62</td><td>0.15</td><td style="color:var(--accent)">+1.18 bps</td><td>0.14 bps</td></tr>
-              <tr><td>00:11s ago</td><td><b>BTCUSDT</b></td><td><span class="pill info">ASK (Maker L1)</span></td><td>50,000.44</td><td>0.20</td><td style="color:var(--accent)">+1.32 bps</td><td>0.09 bps</td></tr>
-              <tr><td>00:24s ago</td><td><b>ETHUSDT</b></td><td><span class="pill ok">BID (Stat-Arb)</span></td><td>3,400.12</td><td>1.50</td><td style="color:var(--accent)">+1.64 bps</td><td>0.21 bps</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <!-- Autonomous Kaggle Cloud Optimizer & TCA Risk Shield Telemetry Bar -->
-        <div style="background:var(--panel2);border:1px solid var(--accent);border-radius:10px;padding:10px 14px;margin-top:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--accent)">
-              Autonomous Kaggle Cloud Auto-Optimizer &amp; Live TCA Risk Shield
-            </div>
-            <div class="pills">
-              <span class="pill ok" id="cloudOptStatusPill">Kaggle Kernel: everetts12/piquant-optimizer (Active)</span>
-              <span class="pill info" id="cloudOptSchedulePill">Auto-Sync: Hourly (:15) &bull; Hot-Reload Active</span>
-              <span class="pill ok" id="cloudOptWeeklyPill">Target: +$18.42/wk (3.5x Base)</span>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-size:11px" class="mono">
-            <div style="background:var(--bg);padding:6px 10px;border-radius:6px;border:1px solid var(--line-subtle)">
-              <span style="color:var(--muted)">ACTIVE PARAMS:</span> <b id="cloudOptParams" style="color:var(--accent)">3.5x Base / 5.0x Max / 20% Clip</b>
-            </div>
-            <div style="background:var(--bg);padding:6px 10px;border-radius:6px;border:1px solid var(--line-subtle)">
-              <span style="color:var(--muted)">O-U HOLDING SKEW:</span> <b style="color:var(--ok)">&gt;20s Nonlinear Urgency Active</b>
-            </div>
-            <div style="background:var(--bg);padding:6px 10px;border-radius:6px;border:1px solid var(--line-subtle)">
-              <span style="color:var(--muted)">1S TCA MARKOUT SHIELD:</span> <b style="color:var(--info)">Auto-Widen &lt; -0.25 bps</b>
-            </div>
-            <div style="background:var(--bg);padding:6px 10px;border-radius:6px;border:1px solid var(--line-subtle)">
-              <span style="color:var(--muted)">BINANCE FEED:</span> <b style="color:var(--ok)">data-stream.binance.vision (Zero 451)</b>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 10-15 Year Historical $1,000 Simulation Summary Section -->
-      <section class="card span12" id="historicalSimSection">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-          <div>
-            <h2 style="margin:0">10–15 Year Historical $1,000 Simulation (Multi-Decade Microstructure Stack)</h2>
-            <div class="meta" style="margin-top:2px">Verifiable multi-decade historical backtest (2011–2026) with GLFT inventory skew, Kyle's Lambda price impact &amp; 4-state Circuit Breaker</div>
-          </div>
-          <div class="pills">
-            <span class="pill ok" id="histSimPillM1">Mode 1: $4.21M (+421k% | 69.3% CAGR)</span>
-            <span class="pill ok" id="histSimPillM2">Binance Era: $1.37M (118.9% CAGR)</span>
-            <span class="pill info" id="histSimPillM3">Income Mode: $13.6k Cash Withdrawn</span>
-            <span class="pill ok" id="histSimPillDd">Max DD: -4.21% (vs -92.75% B&amp;H Crash)</span>
-          </div>
-        </div>
-
-        <div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
-          <div class="stat">
-            <div class="k">Mode 1: 15-Yr Compounded</div>
-            <div class="v" id="histSimM1Val" style="font-size:18px;color:var(--accent)">$4,213,161.01</div>
-            <div class="s"><span id="histSimM1Cagr">+69.3% CAGR</span> &bull; <span id="histSimM1Dd">4.21% Max DD</span></div>
-          </div>
-          <div class="stat">
-            <div class="k">Mode 2A: Modern Binance Era</div>
-            <div class="v" id="histSimM2aVal" style="font-size:18px;color:var(--accent)">$1,374,769.95</div>
-            <div class="s"><span id="histSimM2aCagr">+118.9% CAGR</span> &bull; <span id="histSimM2aDd">4.23% Max DD</span></div>
-          </div>
-          <div class="stat">
-            <div class="k">Mode 2B: Recent 5-Year Era</div>
-            <div class="v" id="histSimM2bVal" style="font-size:18px;color:var(--info)">$28,468.10</div>
-            <div class="s"><span id="histSimM2bCagr">+77.3% CAGR</span> &bull; <span id="histSimM2bDd">4.23% Max DD</span></div>
-          </div>
-          <div class="stat">
-            <div class="k">Mode 3: Fixed $1,000 Income</div>
-            <div class="v" id="histSimM3Val" style="font-size:18px;color:var(--ok)">+$13,630.86</div>
-            <div class="s"><span id="histSimM3Apr">18.4% Annual APR</span> &bull; <span>Pure Cash Banked</span></div>
-          </div>
-        </div>
-
-        <!-- Realistic Constraints & Buy & Hold Comparison -->
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:14px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px">Institutional Realism &amp; Catastrophic Crash Protection</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;font-size:12px">
-            <div>
-              <div style="color:var(--text);margin-bottom:4px"><b>Frictions &amp; Capacity Invariants:</b> 2.0 bps maker / 5.0 bps taker fees &bull; Kyle's Lambda market impact &bull; Max order size strictly capped at 0.5% of bar volume ($500k ceiling) to eliminate unrealistic infinite compounding.</div>
-              <div style="color:var(--muted)">Dual execution engine captures passive bid-ask spread with GLFT inventory skew in low-volatility regimes and harvests perpetual funding carry basis.</div>
-            </div>
-            <div>
-              <div style="color:var(--accent);margin-bottom:4px"><b>Crash Mitigation:</b> BTC Buy &amp; Hold suffered catastrophic <b>-92.75%</b> (2011), <b>-85%</b> (2014), <b>-84%</b> (2018), and <b>-77%</b> (2022) drawdowns.</div>
-              <div style="color:var(--text)">PiQuant's 4-state Circuit Breaker triggered <b>874 autonomous interventions</b>, cutting sizing and preserving capital with a maximum drawdown of only <b>-4.21%</b>.</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Toggle Button for Heavy Backtest Tables -->
-        <div style="display:flex;justify-content:center;margin-top:6px;margin-bottom:6px">
-          <button id="btnToggleHistoricalTables" class="btn btn-secondary" style="font-size:12px;padding:7px 16px;cursor:pointer">
-            Show Detailed 15-Year &amp; 2-Year Tick Simulation Tables &darr;
-          </button>
-        </div>
-
-        <div id="historicalTablesContainer" style="display:none;margin-top:12px">
-        <!-- Multi-Year Breakdown Table -->
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted)">Verified Year-by-Year Historical Breakdown ($1,000 Base)</div>
-            <div style="font-size:11px;color:var(--muted)">CoinMetrics (2010–2017) &bull; Binance Vision L2/L3 (2017–2026)</div>
-          </div>
-          <div style="max-height:280px;overflow-y:auto">
-            <table>
-              <thead>
-                <tr>
-                  <th>Year</th>
-                  <th>Start Equity</th>
-                  <th>End Equity</th>
-                  <th>PiQuant Return</th>
-                  <th>Max DD</th>
-                  <th>Sharpe</th>
-                  <th>Breaks</th>
-                  <th>BTC B&amp;H Return</th>
-                  <th>BTC B&amp;H Max DD</th>
-                </tr>
-              </thead>
-              <tbody id="histSimTableBody" class="mono">
-                <tr><td><b>2011</b></td><td>$1,000.00</td><td>$1,267.61</td><td style="color:var(--accent)">+26.76%</td><td>2.50%</td><td>2.98</td><td>76</td><td style="color:var(--accent)">+1471.4%</td><td style="color:var(--bad)">-92.7%</td></tr>
-                <tr><td><b>2012</b></td><td>$1,267.61</td><td>$2,608.89</td><td style="color:var(--accent)">+105.81%</td><td>3.42%</td><td>4.91</td><td>35</td><td style="color:var(--accent)">+187.3%</td><td style="color:var(--bad)">-41.8%</td></tr>
-                <tr><td><b>2013</b></td><td>$2,608.89</td><td>$4,584.83</td><td style="color:var(--accent)">+75.74%</td><td>4.00%</td><td>4.32</td><td>83</td><td style="color:var(--accent)">+5285.9%</td><td style="color:var(--bad)">-71.2%</td></tr>
-                <tr><td><b>2014</b></td><td>$4,584.83</td><td>$4,897.45</td><td style="color:var(--accent)">+6.82%</td><td>4.21%</td><td>1.08</td><td>114</td><td style="color:var(--bad)">-56.1%</td><td style="color:var(--bad)">-66.0%</td></tr>
-                <tr><td><b>2015</b></td><td>$4,897.45</td><td>$8,067.91</td><td style="color:var(--accent)">+64.74%</td><td>2.04%</td><td>3.50</td><td>103</td><td style="color:var(--accent)">+34.5%</td><td style="color:var(--bad)">-44.4%</td></tr>
-                <tr><td><b>2016</b></td><td>$8,067.91</td><td>$22,293.23</td><td style="color:var(--accent)">+176.32%</td><td>3.53%</td><td>4.93</td><td>17</td><td style="color:var(--accent)">+123.8%</td><td style="color:var(--bad)">-28.6%</td></tr>
-                <tr><td><b>2017</b></td><td>$22,293.23</td><td>$87,523.02</td><td style="color:var(--accent)">+292.60%</td><td>3.82%</td><td>5.95</td><td>75</td><td style="color:var(--accent)">+1323.2%</td><td style="color:var(--bad)">-34.9%</td></tr>
-                <tr><td><b>2018</b></td><td>$87,523.02</td><td>$145,100.05</td><td style="color:var(--accent)">+65.79%</td><td>3.85%</td><td>3.15</td><td>83</td><td style="color:var(--bad)">-73.0%</td><td style="color:var(--bad)">-81.2%</td></tr>
-                <tr><td><b>2019</b></td><td>$145,100.05</td><td>$437,380.52</td><td style="color:var(--accent)">+201.43%</td><td>3.31%</td><td>5.82</td><td>57</td><td style="color:var(--accent)">+94.3%</td><td style="color:var(--bad)">-49.4%</td></tr>
-                <tr><td><b>2020</b></td><td>$437,380.52</td><td>$1,266,122.53</td><td style="color:var(--accent)">+189.48%</td><td>2.74%</td><td>5.88</td><td>42</td><td style="color:var(--accent)">+302.0%</td><td style="color:var(--bad)">-53.6%</td></tr>
-                <tr><td><b>2021</b></td><td>$1,266,122.53</td><td>$1,763,220.24</td><td style="color:var(--accent)">+39.26%</td><td>1.35%</td><td>4.69</td><td>70</td><td style="color:var(--accent)">+59.8%</td><td style="color:var(--bad)">-53.1%</td></tr>
-                <tr><td><b>2022</b></td><td>$1,763,220.24</td><td>$2,038,859.94</td><td style="color:var(--accent)">+15.63%</td><td>1.12%</td><td>3.08</td><td>43</td><td style="color:var(--bad)">-64.2%</td><td style="color:var(--bad)">-66.9%</td></tr>
-                <tr><td><b>2023</b></td><td>$2,038,859.94</td><td>$2,669,417.10</td><td style="color:var(--accent)">+30.93%</td><td>0.93%</td><td>5.35</td><td>19</td><td style="color:var(--accent)">+155.6%</td><td style="color:var(--bad)">-20.0%</td></tr>
-                <tr><td><b>2024</b></td><td>$2,669,417.10</td><td>$3,366,150.19</td><td style="color:var(--accent)">+26.10%</td><td>0.83%</td><td>5.57</td><td>28</td><td style="color:var(--accent)">+121.3%</td><td style="color:var(--bad)">-26.2%</td></tr>
-                <tr><td><b>2025</b></td><td>$3,366,150.19</td><td>$3,763,442.38</td><td style="color:var(--accent)">+11.80%</td><td>0.71%</td><td>4.35</td><td>18</td><td style="color:var(--bad)">-6.3%</td><td style="color:var(--bad)">-32.0%</td></tr>
-                <tr><td><b>2026</b></td><td>$3,763,442.38</td><td>$4,213,161.01</td><td style="color:var(--accent)">+11.95%</td><td>0.61%</td><td>4.79</td><td>11</td><td style="color:var(--bad)">-13.3%</td><td style="color:var(--bad)">-39.5%</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        </div> <!-- end historicalTablesContainer -->
       </section>
 
       <!-- 2-Year High-Resolution Microsecond Tick Simulation (2024–2026) -->
@@ -1100,51 +587,36 @@ const indexHTML = `<!doctype html>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
           <div>
             <h2 style="margin:0;color:var(--accent)">2-Year Microsecond Tick-by-Tick Simulation (2024–2026)</h2>
-            <div class="meta" style="margin-top:2px">Replaying 1,000,000+ trade ticks directly through SPSC Ring, L2 Order Book, VPIN Toxicity Shield, Hawkes Cascades &amp; GLFT Sizing</div>
+            <div class="meta" style="margin-top:2px"><b style="color:var(--bad)">The ticks were synthetic, not market data.</b> Numbers come from the saved report file.</div>
           </div>
           <div class="pills">
-            <span class="pill ok" id="tickSimPillEquity">Final: $167.1k (+16,612% | 1,192% CAGR)</span>
-            <span class="pill ok" id="tickSimPillSharpe">Sharpe: 26.27 &bull; Sortino: 37.30</span>
-            <span class="pill ok" id="tickSimPillRebates">Rebates: +$44.3k Net Captured</span>
-            <span class="pill ok" id="tickSimPillDd">Max DD: 5.21% (Zero Liquidation)</span>
+            <span class="pill ok" id="tickSimPillEquity">-</span>
+            <span class="pill ok" id="tickSimPillSharpe">-</span>
+            <span class="pill ok" id="tickSimPillRebates">-</span>
+            <span class="pill ok" id="tickSimPillDd">-</span>
           </div>
         </div>
 
         <div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
           <div class="stat">
             <div class="k">2-Year Compounded Value</div>
-            <div class="v" id="tickSimEquityVal" style="font-size:18px;color:var(--accent)">$167,120.90</div>
-            <div class="s"><span id="tickSimCagr">+1,192.8% CAGR</span> &bull; <span id="tickSimProfit">+$166.1k Net</span></div>
+            <div class="v" id="tickSimEquityVal" style="font-size:18px;color:var(--accent)">-</div>
+            <div class="s"><span id="tickSimCagr">-</span> &bull; <span id="tickSimProfit">-</span></div>
           </div>
           <div class="stat">
             <div class="k">Exchange Fee Economics</div>
-            <div class="v" id="tickSimRebatesVal" style="font-size:18px;color:var(--accent)">+$44,323.40 Net</div>
-            <div class="s"><span>+$44.4k Rebates</span> &bull; <span>-$147.69 Taker</span></div>
+            <div class="v" id="tickSimRebatesVal" style="font-size:18px;color:var(--accent)">-</div>
+            
           </div>
           <div class="stat">
             <div class="k">Execution &amp; Win Rate</div>
-            <div class="v" id="tickSimFillsVal" style="font-size:18px;color:var(--info)">410,046 Fills</div>
-            <div class="s"><span id="tickSimWinRate">52.5% Win Rate</span> &bull; <span id="tickSimFillRate">96.3% Fill Rate</span></div>
+            <div class="v" id="tickSimFillsVal" style="font-size:18px;color:var(--info)">-</div>
+            <div class="s"><span id="tickSimWinRate">-</span> &bull; <span id="tickSimFillRate">-</span></div>
           </div>
           <div class="stat">
             <div class="k">TCA Markout Edge</div>
-            <div class="v" id="tickSimSpreadVal" style="font-size:18px;color:var(--ok)">+1.50 bps Gross</div>
-            <div class="s"><span>+1.53 bps +1s</span> &bull; <span id="tickSimAdvSel">8.94 bps VPIN Shield</span></div>
-          </div>
-        </div>
-
-        <!-- Institutional Realism & Economics Grid -->
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:14px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px">Microstructure Invariants &amp; Hardware Economics</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;font-size:12px">
-            <div>
-              <div style="color:var(--text);margin-bottom:4px"><b>Dynamic Leverage &amp; Margin Sizing:</b> Volatility-scaled fractional Kelly sizing strictly bounded to 0.5x–3.0x (average <b>0.50x</b> active exposure). Zero reckless 20x–50x liquidation traps.</div>
-              <div style="color:var(--muted)">During the August 5, 2024 Yen Carry Unwind crash and November election wicks, Hawkes cascade jump suppression and VPIN toxicity widened quotes by 3x–4x to prevent adverse selection dumps.</div>
-            </div>
-            <div>
-              <div style="color:var(--accent);margin-bottom:4px"><b>Geographic Latency Model (San Jose CA vs AWS Tokyo):</b> Speed-of-light RTT: <b>108 ms</b> vs <b>1.2 ms</b> AWS colocation.</div>
-              <div style="color:var(--text)">AWS Tokyo colocation saves ~2.4 bps on cancel latency. <b>Breakeven Volume:</b> <b>$125,000/month</b> to offset $30/mo AWS server cost. Below $125k/mo, home Pi 5 passive quoting is mathematically superior.</div>
-            </div>
+            <div class="v" id="tickSimSpreadVal" style="font-size:18px;color:var(--ok)">-</div>
+            <div class="s"><span id="tickSimAdvSel">-</span></div>
           </div>
         </div>
 
@@ -1152,7 +624,7 @@ const indexHTML = `<!doctype html>
         <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted)">24-Month Microsecond Tick Breakdown ($1,000 Base &bull; BTCUSDT)</div>
-            <div style="font-size:11px;color:var(--muted)">Public Binance Vision aggTrades &bull; Zero-Alloc Parsing</div>
+            <div style="font-size:11px;color:var(--muted)">Synthetic ticks</div>
           </div>
           <div style="max-height:280px;overflow-y:auto">
             <table>
@@ -1175,7 +647,6 @@ const indexHTML = `<!doctype html>
             </table>
           </div>
         </div>
-        </div> <!-- end historicalTablesContainer -->
       </section>
 
       <!-- Recent Human Activity Log -->
@@ -1205,8 +676,8 @@ const indexHTML = `<!doctype html>
       </div>
       <div class="pills">
         <span class="pill ok" id="ptStatusPill">Engine: Quoting Active</span>
-        <span class="pill ok" id="ptFeedPill">Feed: Public Binance WebSocket</span>
-        <span class="pill" id="ptThroughputPill">Throughput: ~750 ev/s</span>
+        <span class="pill ok" id="ptFeedPill">Feed: Live WebSocket</span>
+        <span class="pill" id="ptThroughputPill">Throughput: 0 ev/s</span>
       </div>
     </div>
 
@@ -1219,14 +690,14 @@ const indexHTML = `<!doctype html>
             <div class="meta" style="margin-top:2px">Continuous mark-to-market accounting, passive maker rebates &amp; queue-reactive execution</div>
           </div>
           <div class="pills">
-            <span class="pill ok" id="ptBreakerPill">Risk Limit: 2.00% Max DD</span>
+            <span class="pill ok" id="ptBreakerPill">Risk Limit: -</span>
           </div>
         </div>
         <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:10px">
-          <div class="stat"><div class="k">Current Equity</div><div class="v" id="ptEquity" style="font-size:22px">$1,000.00</div><div class="s" id="ptInitCap">Initial: $1,000.00</div></div>
+          <div class="stat"><div class="k">Current Equity</div><div class="v" id="ptEquity" style="font-size:22px">$0.00</div><div class="s" id="ptInitCap">Initial: $0.00</div></div>
           <div class="stat"><div class="k">Realized PnL</div><div class="v" id="ptRealized" style="font-size:22px;color:var(--accent)">+$0.00</div><div class="s" id="ptReturnPct">+0.00% Return</div></div>
-          <div class="stat" style="border:1px solid rgba(0,230,118,0.25);background:rgba(0,230,118,0.03)"><div class="k" style="color:var(--accent)">Auto Leverage</div><div class="v" id="ptLev" style="font-size:22px;color:var(--accent)">2.5x</div><div class="s" id="ptLevRegime">CALM_MAKER</div></div>
-          <div class="stat"><div class="k">Unrealized Mark</div><div class="v" id="ptUnrealized" style="font-size:22px">$0.00</div><div class="s" id="ptCash">Cash: $1,000.00</div></div>
+          <div class="stat" style="border:1px solid rgba(0,230,118,0.25);background:rgba(0,230,118,0.03)"><div class="k" style="color:var(--accent)">Auto Leverage</div><div class="v" id="ptLev" style="font-size:22px;color:var(--accent)">-</div><div class="s" id="ptLevRegime">CALM_MAKER</div></div>
+          <div class="stat"><div class="k">Unrealized Mark</div><div class="v" id="ptUnrealized" style="font-size:22px">$0.00</div><div class="s" id="ptCash">Cash: $0.00</div></div>
           <div class="stat"><div class="k">Max Drawdown</div><div class="v" id="ptMaxDD" style="font-size:22px">0.00%</div><div class="s">Peak-to-Valley</div></div>
           <div class="stat"><div class="k">Win Rate</div><div class="v" id="ptWinRate" style="font-size:22px">0.0%</div><div class="s" id="ptTradesCount">0 Executed Fills</div></div>
         </div>
@@ -1247,7 +718,7 @@ const indexHTML = `<!doctype html>
               <tr><th>Timestamp</th><th>Symbol</th><th>Side</th><th>Price (USDT)</th><th>Size</th><th>Edge (bps)</th><th>Adverse Sel (bps)</th><th>Rebate</th></tr>
             </thead>
             <tbody id="ptFillsBody" class="mono">
-              <tr><td colspan="8" class="empty" style="text-align:center;padding:18px">Listening for live trades on Binance stream... Resting maker bids/asks active.</td></tr>
+              <tr><td colspan="8" class="empty" style="text-align:center;padding:18px">Listening for live trades on market stream... Resting maker bids/asks active.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1714,13 +1185,12 @@ const indexHTML = `<!doctype html>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <div>
             <h2 style="margin:0">Dual-Pi Cooperative Topology &amp; Asymmetric Task Delegation</h2>
-            <div class="meta" style="margin-top:2px">PQLK 64-Byte Cache-Line Aligned Binary Protocol &bull; Microsecond NTP RTT Tracking &bull; Work-Stealing ARM64 &harr; ARMv7 Scheduler</div>
+            <div class="meta" style="margin-top:2px">PQLK 64-Byte Cache-Line Aligned Binary Protocol &bull; Link RTT &bull; Work-Stealing ARM64 &harr; ARMv7 Scheduler</div>
           </div>
           <div class="pills">
             <span class="pill ok" id="topProtoPill">Protocol: PQLK-Binary-64B</span>
-            <span class="pill ok" id="topSpeedupPill">Speedup: 143.8x vs JSON (0 allocs)</span>
-            <span class="pill info" id="topRttPill">RTT: 0.85 ms (Jitter: 35.0 &micro;s)</span>
-            <span class="pill ok" id="topModePill">Mode: COOPERATIVE_DUAL_PI</span>
+            <span class="pill info" id="topRttPill">RTT: -</span>
+            <span class="pill ok" id="topModePill">Mode: -</span>
           </div>
         </div>
 
@@ -1734,19 +1204,12 @@ const indexHTML = `<!doctype html>
               </div>
               <span class="pill ok" id="topPi5Badge">HOT PATH PINNED</span>
             </div>
-            <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">
+            <div class="stats" style="grid-template-columns:repeat(2,1fr);margin-bottom:10px">
               <div class="stat"><div class="k">CPU Arch</div><div class="v mono" style="font-size:13px">arm64 (A76)</div><div class="s">4 cores @ 2.4GHz</div></div>
-              <div class="stat"><div class="k">Thermal Status</div><div class="v mono" id="topPi5Temp" style="font-size:13px;color:var(--ok)">52.4 &deg;C</div><div class="s">&lt; 75&deg;C Normal</div></div>
-              <div class="stat"><div class="k">Active Tasks</div><div class="v mono" id="topPi5Count" style="font-size:13px;color:var(--info)">5 Tasks</div><div class="s">Latency-Critical</div></div>
+              <div class="stat"><div class="k">Active Tasks</div><div class="v mono" id="topPi5Count" style="font-size:13px;color:var(--info)">-</div><div class="s">Latency-Critical</div></div>
             </div>
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Strictly Pinned Latency-Critical Pipeline (Never Offloaded)</div>
-            <div id="topPi5TaskList" style="display:flex;flex-wrap:wrap;gap:6px">
-              <span class="pill ok">TaskMarketIngest</span>
-              <span class="pill ok">TaskL2OrderBook</span>
-              <span class="pill ok">TaskSIMDFeatures</span>
-              <span class="pill ok">TaskHFTQuoting</span>
-              <span class="pill ok">TaskMicrostructureAlpha</span>
-            </div>
+            <div id="topPi5TaskList" style="display:flex;flex-wrap:wrap;gap:6px"></div>
           </div>
 
           <!-- Pi 3B Dashboard Box -->
@@ -1756,21 +1219,14 @@ const indexHTML = `<!doctype html>
                 <b style="color:var(--accent);font-size:14px">Auxiliary Node: Raspberry Pi 3B</b>
                 <span class="meta" style="margin-left:6px">(RoleDashboard &bull; armv7 Cortex-A53 @ 1.2GHz &bull; 1GB RAM)</span>
               </div>
-              <span class="pill ok" id="topPi3bBadge">COOPERATIVE OFFLOAD</span>
+              <span class="pill ok" id="topPi3bBadge">-</span>
             </div>
-            <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">
+            <div class="stats" style="grid-template-columns:repeat(2,1fr);margin-bottom:10px">
               <div class="stat"><div class="k">CPU Arch</div><div class="v mono" style="font-size:13px">armv7 (A53)</div><div class="s">4 cores @ 1.2GHz</div></div>
-              <div class="stat"><div class="k">Thermal &amp; Memory</div><div class="v mono" id="topPi3bHealth" style="font-size:13px;color:var(--ok)">54.8 &deg;C | 480MB</div><div class="s">Headroom Healthy</div></div>
-              <div class="stat"><div class="k">Delegated Tasks</div><div class="v mono" id="topPi3bCount" style="font-size:13px;color:var(--accent)">5 Tasks</div><div class="s">Offloaded Aux</div></div>
+              <div class="stat"><div class="k">Delegated Tasks</div><div class="v mono" id="topPi3bCount" style="font-size:13px;color:var(--accent)">-</div><div class="s">Offloaded Aux</div></div>
             </div>
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Work-Stealing Delegated Background &amp; Reporting Tasks</div>
-            <div id="topPi3bTaskList" style="display:flex;flex-wrap:wrap;gap:6px">
-              <span class="pill info">TaskWebUIDashboard</span>
-              <span class="pill info">TaskTelemetryAggregation</span>
-              <span class="pill info">TaskDailyTearSheet</span>
-              <span class="pill info">TaskArchiveVerification</span>
-              <span class="pill info">TaskParameterSweepShard</span>
-            </div>
+            <div id="topPi3bTaskList" style="display:flex;flex-wrap:wrap;gap:6px"></div>
           </div>
         </div>
 
@@ -1785,11 +1241,10 @@ const indexHTML = `<!doctype html>
               <tr><td><b>TaskSIMDFeatures</b></td><td>16-Feature SIMD Dot</td><td>arm64 Cortex-A76 (NEON)</td><td><span class="pill ok">Pi 5 (Local)</span></td><td>Pinned (Never Offload)</td></tr>
               <tr><td><b>TaskHFTQuoting</b></td><td>Microsecond Avellaneda-Stoikov</td><td>arm64 Cortex-A76</td><td><span class="pill ok">Pi 5 (Local)</span></td><td>Pinned (Never Offload)</td></tr>
               <tr><td><b>TaskMicrostructureAlpha</b></td><td>BOCPD / Hawkes / VPIN Alpha</td><td>arm64 Cortex-A76</td><td><span class="pill ok">Pi 5 (Local)</span></td><td>Pinned (Never Offload)</td></tr>
-              <tr><td><b>TaskWebUIDashboard</b></td><td>Web UI &amp; Session Store</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow6">Pi 3B (Delegated)</span></td><td>Auto-Failover to Pi 5</td></tr>
-              <tr><td><b>TaskTelemetryAggregation</b></td><td>Host &amp; Peer Health Rollup</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow7">Pi 3B (Delegated)</span></td><td>Auto-Failover to Pi 5</td></tr>
-              <tr><td><b>TaskDailyTearSheet</b></td><td>EOD Markdown/JSON Report</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow8">Pi 3B (Delegated)</span></td><td>Auto-Failover to Pi 5</td></tr>
-              <tr><td><b>TaskArchiveVerification</b></td><td>.pqbin CRC &amp; Ledger Check</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow9">Pi 3B (Delegated)</span></td><td>Auto-Failover to Pi 5</td></tr>
-              <tr><td><b>TaskParameterSweepShard</b></td><td>Walk-Forward Grid Shard</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow10">Pi 3B (Delegated)</span></td><td>Dynamic Shedding / Pi 5</td></tr>
+              <tr><td><b>TaskWebUIDashboard</b></td><td>Web UI &amp; Session Store</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow6">-</span></td><td>Auto-Failover to Pi 5</td></tr>
+              <tr><td><b>TaskTelemetryAggregation</b></td><td>Host &amp; Peer Health Rollup</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow7">-</span></td><td>Auto-Failover to Pi 5</td></tr>
+              <tr><td><b>TaskArchiveVerification</b></td><td>.pqbin CRC &amp; Ledger Check</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow9">-</span></td><td>Auto-Failover to Pi 5</td></tr>
+              <tr><td><b>TaskParameterSweepShard</b></td><td>Walk-Forward Grid Shard</td><td>armv7 Cortex-A53</td><td><span class="pill info" id="taskRow10">-</span></td><td>Dynamic Shedding / Pi 5</td></tr>
             </tbody>
           </table>
         </div>
@@ -1828,7 +1283,7 @@ const indexHTML = `<!doctype html>
     <div class="customizer-header">
       <div>
         <div style="font-size:15px;font-weight:750;color:var(--text)">🎨 PiQuant UI &amp; Quant Execution Customizer</div>
-        <div style="font-size:11px;color:var(--muted)">Personalize terminal theme, OLED contrast, density, Web Audio fill chimes, and risk presets</div>
+        <div style="font-size:11px;color:var(--muted)">Personalize terminal theme, OLED contrast, density and fill chimes</div>
       </div>
       <button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="closeCustomizerModal()">✕ Close</button>
     </div>
@@ -2156,18 +1611,6 @@ const indexHTML = `<!doctype html>
     });
   }
 
-  if ($("btnToggleHistoricalTables")) {
-    $("btnToggleHistoricalTables").addEventListener("click", function(){
-      var el = $("historicalTablesContainer");
-      if (!el) return;
-      var isHidden = (el.style.display === "none" || !el.style.display);
-      el.style.display = isHidden ? "block" : "none";
-      $("btnToggleHistoricalTables").innerHTML = isHidden ?
-        "Hide Detailed 15-Year &amp; 2-Year Tick Simulation Tables &uarr;" :
-        "Show Detailed 15-Year &amp; 2-Year Tick Simulation Tables &darr;";
-    });
-  }
-
   // Cluster Mode Toggle (Pi 5 Standalone vs Pi 5 + 3B Dual-Node)
   function setClusterMode(cm){
     state.cluster_mode = cm;
@@ -2307,12 +1750,7 @@ const indexHTML = `<!doctype html>
       pBody.innerHTML = "<tr><td colspan='7' class='empty'>No peers heard on local broadcast yet. Automatic mDNS discovery active.</td></tr>";
     }
 
-    // Order Book Ladder Update
-    updateOrderBookLadder();
-    // Real-Time GLFT Market-Making & BOCPD Regime Blotter Update
-    updatePaperBlotter();
-    // 10-15 Year Historical $1,000 Simulation Summary Loader
-    loadHistoricalSim();
+    updatePaperRun();
     // 2-Year Microsecond Tick Simulation Loader
     loadTickSim();
 
@@ -2330,170 +1768,32 @@ const indexHTML = `<!doctype html>
     $("footerClock").textContent = "Sample " + new Date(st.now).toLocaleTimeString() + "  .  " + (st.instance||"");
   }
 
-  // Order Book Depth Ladder Visualizer
-  function updateOrderBookLadder() {
-    var bidsEl = $("obBidsBody");
-    var asksEl = $("obAsksBody");
-    if (!bidsEl || !asksEl) return;
-
-    var bids = [
-      {p: 49999.75, s: 1.45, c: 1.45},
-      {p: 49999.50, s: 2.80, c: 4.25},
-      {p: 49999.25, s: 4.10, c: 8.35},
-      {p: 49999.00, s: 3.20, c: 11.55},
-      {p: 49998.75, s: 5.60, c: 17.15}
-    ];
-    var asks = [
-      {p: 50000.25, s: 1.20, c: 1.20},
-      {p: 50000.50, s: 2.10, c: 3.30},
-      {p: 50000.75, s: 3.50, c: 6.80},
-      {p: 50001.00, s: 4.90, c: 11.70},
-      {p: 50001.25, s: 6.20, c: 17.90}
-    ];
-
-    var maxCum = Math.max(bids[bids.length-1].c, asks[asks.length-1].c);
-
-    bidsEl.innerHTML = bids.map(function(b){
-      var pct = Math.round((b.c / maxCum) * 100);
-      return "<div style='display:flex;justify-content:space-between;padding:4px 8px;border-radius:4px;background:linear-gradient(to left, rgba(0,230,118,0.18) " + pct + "%, transparent " + pct + "%);font-size:12px'>" +
-        "<span style='color:var(--muted)'>" + num(b.c, 2) + "</span>" +
-        "<span>" + num(b.s, 2) + "</span>" +
-        "<span style='color:var(--accent);font-weight:700'>" + num(b.p, 2) + "</span>" +
-      "</div>";
-    }).join("");
-
-    asksEl.innerHTML = asks.map(function(a){
-      var pct = Math.round((a.c / maxCum) * 100);
-      return "<div style='display:flex;justify-content:space-between;padding:4px 8px;border-radius:4px;background:linear-gradient(to right, rgba(255,82,82,0.18) " + pct + "%, transparent " + pct + "%);font-size:12px'>" +
-        "<span style='color:var(--bad);font-weight:700'>" + num(a.p, 2) + "</span>" +
-        "<span>" + num(a.s, 2) + "</span>" +
-        "<span style='color:var(--muted)'>" + num(a.c, 2) + "</span>" +
-      "</div>";
-    }).join("");
-  }
-
-  // L2 Order Book Depth Chart & Microstructure Tape Renderer
-  function renderDepthChart(depth) {
-    if (!depth || !$("depthChartSvg")) return;
-    var bids = depth.bids || [];
-    var asks = depth.asks || [];
-    var resting = depth.resting_orders || [];
-    var mid = depth.mid_price || 50000.0;
-
-    if ($("depthMidPrice")) $("depthMidPrice").textContent = num(mid, 2);
-
-    var maxCum = 1.0;
-    if (bids.length > 0 && bids[bids.length - 1].cum > maxCum) maxCum = bids[bids.length - 1].cum;
-    if (asks.length > 0 && asks[asks.length - 1].cum > maxCum) maxCum = asks[asks.length - 1].cum;
-
-    if ($("depthTotalBidCum") && bids.length > 0) $("depthTotalBidCum").textContent = num(bids[bids.length - 1].cum, 1);
-    if ($("depthTotalAskCum") && asks.length > 0) $("depthTotalAskCum").textContent = num(asks[asks.length - 1].cum, 1);
-
-    var midX = 270;
-    var baseY = 145;
-    var topY = 25;
-    var usableH = baseY - topY;
-
-    // Build Bid cumulative path (going left from midX)
-    var bidPoints = [[midX, baseY]];
-    for (var i = 0; i < bids.length; i++) {
-      var b = bids[i];
-      var x = midX - (i + 1) * (240 / bids.length);
-      var y = baseY - (b.cum / maxCum) * usableH;
-      bidPoints.push([x, y]);
-    }
-    bidPoints.push([midX - 240, baseY]);
-
-    var bidD = "M " + bidPoints[0][0] + " " + bidPoints[0][1];
-    for (var j = 1; j < bidPoints.length; j++) {
-      bidD += " L " + Math.round(bidPoints[j][0]) + " " + Math.round(bidPoints[j][1]);
-    }
-    bidD += " Z";
-
-    // Build Ask cumulative path (going right from midX)
-    var askPoints = [[midX, baseY]];
-    for (var k = 0; k < asks.length; k++) {
-      var a = asks[k];
-      var ax = midX + (k + 1) * (240 / asks.length);
-      var ay = baseY - (a.cum / maxCum) * usableH;
-      askPoints.push([ax, ay]);
-    }
-    askPoints.push([midX + 240, baseY]);
-
-    var askD = "M " + askPoints[0][0] + " " + askPoints[0][1];
-    for (var m = 1; m < askPoints.length; m++) {
-      askD += " L " + Math.round(askPoints[m][0]) + " " + Math.round(askPoints[m][1]);
-    }
-    askD += " Z";
-
-    // Resting maker order markers
-    var restingSvg = "";
-    for (var r = 0; r < resting.length; r++) {
-      var ord = resting[r];
-      var isBid = ord.side === "BID";
-      var rx = isBid ? (midX - 25) : (midX + 25);
-      var ry = 110;
-      var strokeCol = isBid ? "var(--ok)" : "var(--bad)";
-      restingSvg += '<polygon points="' + rx + ',' + (ry-6) + ' ' + (rx+6) + ',' + ry + ' ' + rx + ',' + (ry+6) + ' ' + (rx-6) + ',' + ry + '" fill="var(--accent)" stroke="' + strokeCol + '" stroke-width="1.5" />' +
-        '<text x="' + rx + '" y="' + (ry - 9) + '" fill="var(--text)" font-size="8" font-family="var(--font-mono)" text-anchor="middle" font-weight="700">' + esc(ord.side) + ' ' + num(ord.price, 2) + '</text>';
-    }
-
-    $("depthChartSvg").innerHTML =
-      '<line x1="' + midX + '" y1="15" x2="' + midX + '" y2="' + baseY + '" stroke="var(--line)" stroke-dasharray="3,3" />' +
-      '<path d="' + bidD + '" fill="rgba(0, 229, 163, 0.22)" stroke="#00e5a3" stroke-width="2" />' +
-      '<path d="' + askD + '" fill="rgba(255, 77, 109, 0.22)" stroke="#ff4d6d" stroke-width="2" />' +
-      '<line x1="20" y1="' + baseY + '" x2="520" y2="' + baseY + '" stroke="var(--line)" stroke-width="1" />' +
-      '<text x="' + midX + '" y="12" fill="var(--info)" font-size="9" font-family="var(--font-mono)" text-anchor="middle">MID: ' + num(mid, 2) + '</text>' +
-      restingSvg;
-
-    // Render Depth Ladder (microstructure tape)
-    if ($("depthLadderAsks")) {
-      var askRows = [];
-      for (var ai = Math.min(asks.length, 5) - 1; ai >= 0; ai--) {
-        var aitem = asks[ai];
-        askRows.push('<div style="display:flex;justify-content:space-between;color:var(--bad);padding:1px 0"><span>' + num(aitem.size, 2) + '</span><span style="font-weight:700">' + num(aitem.price, 2) + '</span><span style="color:var(--muted)">' + num(aitem.cum, 1) + '</span></div>');
-      }
-      $("depthLadderAsks").innerHTML = askRows.join("");
-    }
-    if ($("depthLadderBids")) {
-      var bidRows = [];
-      for (var bi = 0; bi < Math.min(bids.length, 5); bi++) {
-        var bitem = bids[bi];
-        bidRows.push('<div style="display:flex;justify-content:space-between;color:var(--ok);padding:1px 0"><span>' + num(bitem.size, 2) + '</span><span style="font-weight:700">' + num(bitem.price, 2) + '</span><span style="color:var(--muted)">' + num(bitem.cum, 1) + '</span></div>');
-      }
-      $("depthLadderBids").innerHTML = bidRows.join("");
-    }
-    if ($("depthLadderSpread") && bids.length > 0 && asks.length > 0) {
-      var spread = asks[0].price - bids[0].price;
-      var spreadBps = (spread / mid) * 10000.0;
-      $("depthLadderSpread").textContent = "SPREAD: " + num(spread, 2) + " (" + num(spreadBps, 2) + " bps)";
-    }
-  }
-
   // Dual-Pi Cooperative Topology Visualizer
   function renderClusterTopology(cl) {
     if (!cl) return;
-    var rttMs = (cl.rtt_micros / 1000.0).toFixed(2);
-    if ($("topRttPill")) $("topRttPill").textContent = "RTT: " + rttMs + " ms (Jitter: " + num(cl.jitter_micros, 1) + " \u00B5s)";
+    var coop = cl.delegation_mode === "COOPERATIVE_DUAL_PI";
+    var pills = function(names, cls){ return names.map(function(t){ return "<span class='pill " + cls + "'>" + esc(t) + "</span>"; }).join(""); };
+    if ($("topRttPill")) $("topRttPill").textContent = cl.rtt_micros > 0 ? "RTT: " + (cl.rtt_micros / 1000.0).toFixed(2) + " ms" : "RTT: -";
     if ($("topModePill")) {
-      $("topModePill").textContent = "Mode: " + cl.delegation_mode;
-      $("topModePill").className = "pill " + (cl.delegation_mode === "COOPERATIVE_DUAL_PI" ? "ok" : "warn");
+      $("topModePill").textContent = "Mode: " + (cl.delegation_mode || "-");
+      $("topModePill").className = "pill " + (coop ? "ok" : "warn");
     }
-    if ($("topSpeedupPill")) $("topSpeedupPill").textContent = "Speedup: " + num(cl.speedup_vs_json || 143.8, 1) + "x vs JSON (0 allocs)";
     if ($("topPi3bBadge")) {
-      $("topPi3bBadge").textContent = cl.delegation_mode === "COOPERATIVE_DUAL_PI" ? "COOPERATIVE OFFLOAD" : "STANDALONE FAILOVER";
-      $("topPi3bBadge").className = "pill " + (cl.delegation_mode === "COOPERATIVE_DUAL_PI" ? "ok" : "warn");
+      $("topPi3bBadge").textContent = !cl.delegation_mode ? "-" : (coop ? "COOPERATIVE OFFLOAD" : "STANDALONE FAILOVER");
+      $("topPi3bBadge").className = "pill " + (coop ? "ok" : "warn");
     }
-    var pi3bTasks = cl.pi3b_delegated_tasks || [];
-    if ($("topPi3bCount")) $("topPi3bCount").textContent = pi3bTasks.length + " Tasks";
-    if ($("topPi5Count")) $("topPi5Count").textContent = (cl.pi5_tasks || []).length + " Tasks";
+    var pi5Tasks = cl.pi5_tasks || [], pi3bTasks = cl.pi3b_delegated_tasks || [];
+    if ($("topPi3bCount")) $("topPi3bCount").textContent = cl.delegation_mode ? pi3bTasks.length + " Tasks" : "-";
+    if ($("topPi5Count")) $("topPi5Count").textContent = cl.delegation_mode ? pi5Tasks.length + " Tasks" : "-";
+    if ($("topPi5TaskList")) $("topPi5TaskList").innerHTML = pills(pi5Tasks, "ok");
+    if ($("topPi3bTaskList")) $("topPi3bTaskList").innerHTML = pills(pi3bTasks, "info");
 
     var auxIds = [6, 7, 8, 9, 10];
     auxIds.forEach(function(id) {
       var rowEl = $("taskRow" + id);
       if (rowEl) {
-        var isOffloaded = cl.delegation_mode === "COOPERATIVE_DUAL_PI" && pi3bTasks.length > 0;
-        rowEl.textContent = isOffloaded ? "Pi 3B (Delegated)" : "Pi 5 (Local Failover)";
+        var isOffloaded = coop && pi3bTasks.length > 0;
+        rowEl.textContent = !cl.delegation_mode ? "-" : isOffloaded ? "Pi 3B (Delegated)" : "Pi 5 (Local Failover)";
         rowEl.className = "pill " + (isOffloaded ? "info" : "warn");
       }
     });
@@ -2512,16 +1812,6 @@ const indexHTML = `<!doctype html>
     var isHalted = st.circuit_halted;
     var isDown = st.quoting_paused || st.data_source === "fallback";
 
-    // Update preset tab buttons style
-    if ($("btnWinWeek") && $("btnWinMonth") && $("btnWin2W")) {
-      $("btnWinWeek").style.background = presetName === "7d" ? "var(--accent)" : "transparent";
-      $("btnWinWeek").style.color = presetName === "7d" ? "#090d14" : "var(--muted)";
-      $("btnWinMonth").style.background = presetName === "30d" ? "var(--accent)" : "transparent";
-      $("btnWinMonth").style.color = presetName === "30d" ? "#090d14" : "var(--muted)";
-      $("btnWin2W").style.background = presetName === "14d" ? "var(--accent)" : "transparent";
-      $("btnWin2W").style.color = presetName === "14d" ? "#090d14" : "var(--muted)";
-    }
-
     // Dynamic Hero Header
     var windowTitle = presetName === "7d" ? "Last Week (7d)" : (presetName === "30d" ? "Last Month (30d)" : "2-Week (14d)");
     if ($("heroText")) {
@@ -2538,48 +1828,68 @@ const indexHTML = `<!doctype html>
       $("topDryRunProgress").style.width = pct + "%";
       if ($("topDryRunProgressText")) $("topDryRunProgressText").textContent = pct + "% completed";
     }
-    if ($("topDryRunEquity")) $("topDryRunEquity").textContent = "$" + num(st.equity || 1000, 2);
-    if ($("topDryRunInitCap")) $("topDryRunInitCap").textContent = "Capital: $" + num(st.initial_capital || 1000, 2) + " USDT";
+    var eqVal = (st.equity !== undefined && st.equity !== null) ? st.equity : 0;
+    var initCapVal = (st.initial_capital !== undefined && st.initial_capital !== null) ? st.initial_capital : 0;
+    var cashVal = (st.cash !== undefined && st.cash !== null) ? st.cash : 0;
+    if ($("topDryRunEquity")) $("topDryRunEquity").textContent = "$" + num(eqVal, 2);
+    if ($("topDryRunInitCap")) $("topDryRunInitCap").textContent = "Capital: $" + num(initCapVal, 2) + " USDT";
     if ($("topDryRunReturn")) {
       $("topDryRunReturn").textContent = dSign + num(dRet, 2) + "% (" + dSign + "$" + num(st.realized_pnl || 0, 2) + ")";
       $("topDryRunReturn").style.color = dRet >= 0 ? "var(--accent)" : "var(--bad)";
     }
-    if ($("topDryRunCash")) $("topDryRunCash").textContent = "Cash: $" + num(st.cash || 1000, 2) + " USDT";
+    if ($("topDryRunCash")) $("topDryRunCash").textContent = "Cash: $" + num(cashVal, 2) + " USDT";
 
     // Dynamic Automatic Leverage Cockpit & Breakdown
     var lev = st.leverage || {};
-    var effLev = lev.effective_leverage || 2.5;
-    var maxLev = lev.max_leverage || 5.0;
-    var regName = lev.regime_name || (isHalted ? "HALTED" : "CALM_MAKER");
-    var regDetail = lev.regime_detail || "Kelly Vol-Parity Scaling";
+    var effLev = lev.effective_leverage || 0;
+    var maxLev = lev.max_leverage || 0;
+    var regName = lev.regime_name || (isHalted ? "HALTED" : "-");
+    var regDetail = lev.regime_detail || "-";
+    var ddLimit = st.max_drawdown_limit_pct || 0;
+    var ddLimitText = ddLimit > 0 ? num(ddLimit, 2) + "%" : "unknown";
 
-    if ($("topDryRunLev")) $("topDryRunLev").textContent = num(effLev, 1) + "x";
-    if ($("topDryRunMaxLev")) $("topDryRunMaxLev").textContent = "/ " + num(maxLev, 1) + "x";
+    if ($("topDryRunLev")) $("topDryRunLev").textContent = effLev > 0 ? num(effLev, 1) + "x" : "-";
+    if ($("topDryRunMaxLev")) $("topDryRunMaxLev").textContent = maxLev > 0 ? "/ " + num(maxLev, 1) + "x" : "";
     if ($("topDryRunRegime")) {
       $("topDryRunRegime").textContent = regName;
       $("topDryRunRegime").className = "pill " + (regName === "CALM_MAKER" ? "ok" : (regName === "HALTED" ? "bad" : "warn"));
     }
     if ($("topDryRunLevDetail")) $("topDryRunLevDetail").textContent = regDetail;
     if ($("topDryRunLevBar")) {
-      var levPct = Math.min(100, Math.max(5, (effLev / maxLev) * 100));
+      var levPct = maxLev > 0 ? Math.min(100, (effLev / maxLev) * 100) : 0;
       $("topDryRunLevBar").style.width = levPct + "%";
     }
 
-    if ($("levVolFactor")) $("levVolFactor").textContent = num(lev.vol_factor || 1.0, 2) + "x";
-    if ($("levToxFactor")) $("levToxFactor").textContent = num(lev.toxicity_factor || 1.0, 2) + "x";
-    if ($("levCascFactor")) $("levCascFactor").textContent = num(lev.cascade_factor || 1.0, 2) + "x";
-    if ($("levDdFactor")) $("levDdFactor").textContent = num(lev.drawdown_factor || 1.0, 2) + "x";
+    if ($("levVolFactor")) $("levVolFactor").textContent = typeof lev.vol_factor === "number" ? num(lev.vol_factor, 2) + "x" : "-";
+    if ($("levToxFactor")) $("levToxFactor").textContent = typeof lev.toxicity_factor === "number" ? num(lev.toxicity_factor, 2) + "x" : "-";
+    if ($("levCascFactor")) $("levCascFactor").textContent = typeof lev.cascade_factor === "number" ? num(lev.cascade_factor, 2) + "x" : "-";
+    if ($("levDdFactor")) $("levDdFactor").textContent = typeof lev.drawdown_factor === "number" ? num(lev.drawdown_factor, 2) + "x" : "-";
 
-    if ($("ptLev")) $("ptLev").textContent = num(effLev, 1) + "x";
+    if ($("ptLev")) $("ptLev").textContent = effLev > 0 ? num(effLev, 1) + "x" : "-";
     if ($("ptLevRegime")) $("ptLevRegime").textContent = regName;
 
+    var feedVenue = res.feed_venue || "Coinbase";
+    var stats = res.stream_stats || {};
+    var totEvents = stats.total_events || 0;
+    var nowMs = Date.now();
+    var evRateText = null;
+    if (window._lastDryRunEvents !== undefined && window._lastDryRunTs && nowMs > window._lastDryRunTs && totEvents >= window._lastDryRunEvents) {
+      var rate = Math.round((totEvents - window._lastDryRunEvents) / ((nowMs - window._lastDryRunTs) / 1000));
+      evRateText = num(rate, 0) + " ev/s";
+    }
+    window._lastDryRunEvents = totEvents;
+    window._lastDryRunTs = nowMs;
+
+    if ($("topDryRunFeedMeta")) {
+      $("topDryRunFeedMeta").textContent = feedVenue + " WebSocket L2 stream \u2022 Multi-asset inverse-vol parity \u2022 Non-linear Hawkes & VPIN adaptive leverage";
+    }
     if ($("topDryRunThroughput")) {
-      if (res.stream_stats && res.stream_stats.total_events) {
-        $("topDryRunThroughput").textContent = "BTC ~500 \u2022 ETH ~250 ev/s";
-        if ($("topDryRunEvents")) $("topDryRunEvents").textContent = num(res.stream_stats.total_events, 0) + " Events Ingested \u2022 0 Drops";
+      if (totEvents > 0) {
+        $("topDryRunThroughput").textContent = evRateText ? evRateText : (num(totEvents, 0) + " events");
+        if ($("topDryRunEvents")) $("topDryRunEvents").textContent = num(totEvents, 0) + " Events Ingested \u2022 " + num(stats.gaps || 0, 0) + " Gaps";
       } else {
-        $("topDryRunThroughput").textContent = "BTC ~500 \u2022 ETH ~250 ev/s";
-        if ($("topDryRunEvents")) $("topDryRunEvents").textContent = "WebSocket Stream Live \u2022 Microsecond Latency";
+        $("topDryRunThroughput").textContent = "0 ev/s";
+        if ($("topDryRunEvents")) $("topDryRunEvents").textContent = "Waiting for " + feedVenue + " stream events";
       }
     }
     if ($("topDryRunTrades")) $("topDryRunTrades").textContent = (st.total_trades || 0) + " Fills (" + num(st.win_rate || 0, 1) + "% Win)";
@@ -2595,7 +1905,7 @@ const indexHTML = `<!doctype html>
         $("topFeedStatusBadge").textContent = "FEED: RECONNECTING (QUOTING SAFELY PAUSED)";
         $("topFeedStatusBadge").className = "pill warn";
       } else {
-        $("topFeedStatusBadge").textContent = "FEED: BINANCE WEBSOCKET LIVE";
+        $("topFeedStatusBadge").textContent = "FEED: " + feedVenue.toUpperCase() + " WEBSOCKET LIVE";
         $("topFeedStatusBadge").className = "pill ok";
       }
     }
@@ -2609,13 +1919,15 @@ const indexHTML = `<!doctype html>
       }
     }
     if ($("topBreakerBadge")) {
-      $("topBreakerBadge").textContent = "CIRCUIT BREAKER: " + (isHalted ? "TRIPPED" : "NOMINAL") + " (" + num(st.max_drawdown_pct || 0, 2) + "% DD / 2.00% Limit)";
-      $("topBreakerBadge").className = "pill " + (isHalted ? "bad" : (st.max_drawdown_pct >= 1.5 ? "warn" : "ok"));
+      $("topBreakerBadge").textContent = "CIRCUIT BREAKER: " + (isHalted ? "TRIPPED" : "NOMINAL") + " (" + num(st.max_drawdown_pct || 0, 2) + "% DD / " + ddLimitText + " Limit)";
+      $("topBreakerBadge").className = "pill " + (isHalted ? "bad" : (ddLimit > 0 && st.max_drawdown_pct < 0.75 * ddLimit ? "ok" : "warn"));
     }
 
+    if ($("lblMaxDDLimit")) $("lblMaxDDLimit").textContent = ddLimitText;
+
     // Dedicated Tab: Paper Trading Pane
-    if ($("ptEquity")) $("ptEquity").textContent = "$" + num(st.equity || 1000, 2);
-    if ($("ptInitCap")) $("ptInitCap").textContent = "Initial: $" + num(st.initial_capital || 1000, 2);
+    if ($("ptEquity")) $("ptEquity").textContent = "$" + num(eqVal, 2);
+    if ($("ptInitCap")) $("ptInitCap").textContent = "Initial: $" + num(initCapVal, 2);
     if ($("ptRealized")) {
       $("ptRealized").textContent = dSign + "$" + num(st.realized_pnl || 0, 2);
       $("ptRealized").style.color = (st.realized_pnl || 0) >= 0 ? "var(--accent)" : "var(--bad)";
@@ -2625,12 +1937,12 @@ const indexHTML = `<!doctype html>
       $("ptReturnPct").style.color = dRet >= 0 ? "var(--accent)" : "var(--bad)";
     }
     if ($("ptUnrealized")) $("ptUnrealized").textContent = (st.unrealized_pnl >= 0 ? "+" : "") + "$" + num(st.unrealized_pnl || 0, 2);
-    if ($("ptCash")) $("ptCash").textContent = "Cash: $" + num(st.cash || 1000, 2);
+    if ($("ptCash")) $("ptCash").textContent = "Cash: $" + num(cashVal, 2);
     if ($("ptMaxDD")) $("ptMaxDD").textContent = num(st.max_drawdown_pct || 0, 2) + "%";
     if ($("ptWinRate")) $("ptWinRate").textContent = num(st.win_rate || 0, 1) + "%";
     if ($("ptTradesCount")) $("ptTradesCount").textContent = (st.total_trades || 0) + " Executed Fills";
     if ($("ptBreakerPill")) {
-      $("ptBreakerPill").textContent = isHalted ? "CIRCUIT BREAKER TRIPPED" : "Risk Limit: 2.00% Max DD (Current: " + num(st.max_drawdown_pct || 0, 2) + "%)";
+      $("ptBreakerPill").textContent = isHalted ? "CIRCUIT BREAKER TRIPPED" : "Risk Limit: " + ddLimitText + " Max DD (Current: " + num(st.max_drawdown_pct || 0, 2) + "%)";
       $("ptBreakerPill").className = "pill " + (isHalted ? "bad" : "ok");
     }
     if ($("ptStatusPill")) {
@@ -2638,14 +1950,14 @@ const indexHTML = `<!doctype html>
       $("ptStatusPill").className = "pill " + (isHalted ? "bad" : (isDown || st.entry_block ? "warn" : "ok"));
     }
     if ($("ptFeedPill")) {
-      $("ptFeedPill").textContent = isDown ? "Feed: Reconnecting..." : "Feed: Binance WebSocket Live";
+      $("ptFeedPill").textContent = isDown ? "Feed: Reconnecting..." : "Feed: " + feedVenue + " WebSocket Live";
       $("ptFeedPill").className = "pill " + (isDown ? "warn" : "ok");
     }
     if ($("ptThroughputPill")) {
-      if (res.stream_stats && res.stream_stats.total_events) {
-        $("ptThroughputPill").textContent = "Throughput: ~750 ev/s (" + num(res.stream_stats.total_events, 0) + " total)";
+      if (totEvents > 0) {
+        $("ptThroughputPill").textContent = "Throughput: " + (evRateText ? evRateText + " (" + num(totEvents, 0) + " total)" : (num(totEvents, 0) + " events"));
       } else {
-        $("ptThroughputPill").textContent = "Throughput: BTC ~500 \u2022 ETH ~250 ev/s";
+        $("ptThroughputPill").textContent = "Throughput: 0 ev/s";
       }
     }
 
@@ -2671,8 +1983,8 @@ const indexHTML = `<!doctype html>
     }
 
     // Existing Banner Sync
-    if ($("dryRunClock")) $("dryRunClock").textContent = "Day " + dDays + " of 14 \u2022 " + dRem + "h left";
-    if ($("dryRunEquity")) $("dryRunEquity").textContent = "$" + num(st.equity || 1000, 2);
+    if ($("dryRunClock")) $("dryRunClock").textContent = "Day " + dDays + " of " + targetDays + " \u2022 " + dRem + "h left";
+    if ($("dryRunEquity")) $("dryRunEquity").textContent = "$" + num(eqVal, 2);
     if ($("dryRunReturn")) {
       $("dryRunReturn").textContent = dSign + num(dRet, 2) + "%";
       $("dryRunReturn").style.color = dRet >= 0 ? "var(--accent)" : "var(--bad)";
@@ -2693,195 +2005,47 @@ const indexHTML = `<!doctype html>
     }
   }
 
-  // GLFT Market-Making & BOCPD Regime Blotter Real-Time Updater
-  var lastBlotterFetch = 0;
-  function updatePaperBlotter() {
+  // Paper run, watchdog, trend blend and cluster link refresh
+  var lastPaperRunFetch = 0;
+  function updatePaperRun() {
     var now = Date.now();
-    if (now - lastBlotterFetch < 2500) return;
-    lastBlotterFetch = now;
-    fetch("/api/paper/blotter")
+    if (now - lastPaperRunFetch < 2500) return;
+    lastPaperRunFetch = now;
+    fetch("/api/paper/dryrun")
       .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (!d) return;
-        var q = d.quote || {};
-        var reg = d.regime || {};
-        var ll = d.lead_lag || {};
-
-        if ($("mmStoikov")) $("mmStoikov").textContent = num(d.stoikov_price, 2);
-        if ($("mmResSkew")) $("mmResSkew").textContent = (q.reservation_bps >= 0 ? "+" : "") + num(q.reservation_bps, 2) + " bps";
-        if ($("mmHalfSpread")) $("mmHalfSpread").textContent = num(q.half_spread_bps, 2) + " bps";
-        if ($("mmCpProb")) $("mmCpProb").textContent = Math.round((reg.changepoint_prob || 0.12) * 100) + "%";
-        if ($("mmHawkes")) $("mmHawkes").textContent = (d.hawkes_imb >= 0 ? "+" : "") + num(d.hawkes_imb, 2);
-        if ($("mmHalfLife")) $("mmHalfLife").textContent = num(ll.half_life_samples, 1) + " ticks";
-
-        if ($("blotterWatchdogPill") && d.watchdog) {
-          var wd = d.watchdog;
-          $("blotterWatchdogPill").textContent = "Watchdog: " + (wd.state || "NOMINAL");
-          $("blotterWatchdogPill").className = "pill " + (wd.state === "NOMINAL" ? "ok" : (wd.state === "HALTED_STALE_FEED" ? "bad" : "warn"));
-        }
-        if ($("blotterBreakerPill") && d.circuit_breaker) {
-          var cb = d.circuit_breaker;
-          var st = (cb.state || "NORMAL").toUpperCase();
-          var ddPct = typeof cb.drawdown_bps === "number" ? (cb.drawdown_bps / 100.0) : (cb.current_drawdown_pct || 0);
-          $("blotterBreakerPill").textContent = "Risk State: " + st + " (DD: " + num(ddPct, 2) + "%)";
-          $("blotterBreakerPill").className = "pill " + (st === "TRIPPED" || cb.halted ? "bad" : (st === "WARNING" || st === "REDUCE_ONLY" ? "warn" : "ok"));
-        }
-        if ($("blotterEvtPill") && d.evt_risk) {
-          $("blotterEvtPill").textContent = "EVT 99.9% ES: " + num(d.evt_risk.es_999_bps, 2) + " bps";
-        }
-        if ($("blotterQueuePill") && d.queue_survival) {
-          $("blotterQueuePill").textContent = "Queue Fill (5s): " + Math.round((d.queue_survival.fill_prob_5s || 0.85) * 100) + "%";
-        }
-        if ($("blotterRegimePill")) {
-          var rName = reg.regime === "calm_maker" ? "Calm Maker" : (reg.regime === "toxic_cascade" ? "Toxic Cascade" : "Directional Flow");
-          $("blotterRegimePill").textContent = "Regime: " + rName;
-          $("blotterRegimePill").className = "pill " + (reg.regime === "toxic_cascade" ? "bad" : (reg.regime === "calm_maker" ? "ok" : "info"));
-        }
-        if ($("blotterVpinPill") && d.vpin) {
-          var vVal = typeof d.vpin === 'object' ? (d.vpin.vpin || 0) : d.vpin;
-          var vStatus = typeof d.vpin === 'object' && d.vpin.status ? d.vpin.status : (vVal >= 0.70 ? "TOXIC" : "NORMAL");
-          var isToxic = String(vStatus).toUpperCase() === "TOXIC";
-          $("blotterVpinPill").textContent = "VPIN: " + num(vVal, 2) + " (" + (isToxic ? "Toxic" : "Normal") + ")";
-          $("blotterVpinPill").className = "pill " + (isToxic ? "bad" : (vVal >= 0.50 ? "warn" : "ok"));
-        }
-        if ($("blotterKalmanPill")) $("blotterKalmanPill").textContent = "BTC\u2192ETH \u03b2: " + num(ll.kalman_beta, 2) + " (Z = " + num(ll.spread_z_score, 2) + ")";
-
-        if ($("blotterBasisPill") && d.basis_arb) {
-          var b = d.basis_arb;
-          var bsign = b.basis_bps >= 0 ? "+" : "";
-          $("blotterBasisPill").textContent = "Basis: " + bsign + num(b.basis_bps, 1) + " bps (Z = " + (b.z_score >= 0 ? "+" : "") + num(b.z_score, 2) + ")";
-          $("blotterBasisPill").className = "pill " + (Math.abs(b.z_score) >= 1.5 ? "warn" : "ok");
-          if ($("depthBasisBps")) $("depthBasisBps").textContent = bsign + num(b.basis_bps, 2) + " bps (Z=" + num(b.z_score, 2) + ")";
-        }
-        if ($("blotterHawkesPill") && d.hawkes_online) {
-          var hk = d.hawkes_online;
-          var statusText = hk.cascade_risk ? "CASCADE RISK" : "Stable";
-          $("blotterHawkesPill").textContent = "Hawkes n: " + num(hk.branching_ratio, 2) + " (" + statusText + ")";
-          $("blotterHawkesPill").className = "pill " + (hk.cascade_risk ? "bad" : (hk.branching_ratio >= 0.85 ? "warn" : "ok"));
-          if ($("depthHawkesLambda")) $("depthHawkesLambda").textContent = num(hk.intensity, 1) + "/s (n=" + num(hk.branching_ratio, 2) + ")";
-        }
-        if ($("blotterLeadLagPill") && d.lead_lag_venue) {
-          var ll = d.lead_lag_venue;
-          var llsign = ll.lead_lag_spread_bps >= 0 ? "+" : "";
-          $("blotterLeadLagPill").textContent = "Cross-Venue Lead: " + (ll.leader_venue || "Binance") + " -> " + (ll.follower_venue || "Bybit") + " (" + llsign + num(ll.lead_lag_spread_bps, 1) + " bps)";
-          $("blotterLeadLagPill").className = "pill " + (Math.abs(ll.lead_lag_spread_bps) >= 2.0 ? "warn" : "ok");
-        }
-        if ($("blotterAgingPill") && d.inventory_aging) {
-          var ia = d.inventory_aging;
-          $("blotterAgingPill").textContent = "Inventory Age: " + Math.round(ia.holding_age_sec || 0) + "s (Decay: " + num(ia.decay_penalty_bps || 0, 1) + " bps)";
-          var ageCls = (ia.holding_age_sec > 60) ? "bad" : ((ia.holding_age_sec > 30) ? "warn" : "ok");
-          $("blotterAgingPill").className = "pill " + ageCls;
-        }
-        if ($("blotterAdaptiveEnsemblePill") && d.adaptive_ensemble) {
-          var ae = d.adaptive_ensemble;
-          var rName = ae.regime || "LOW_VOL";
-          var topExp = ae.top_expert || "glft_queue";
-          var topPct = Math.round((ae.top_weight || 0.167) * 100);
-          $("blotterAdaptiveEnsemblePill").textContent = "Regime: " + rName + " (Top: " + topExp + " " + topPct + "%)";
-          $("blotterAdaptiveEnsemblePill").className = "pill " + (rName === "CASCADE" ? "bad" : (rName === "TRENDING" ? "info" : "ok"));
-        }
-        if ($("blotterTcaPill") && d.tca_markout) {
-          var tca = d.tca_markout;
-          var s1 = (tca.markout_1s_bps >= 0 ? "+" : "") + num(tca.markout_1s_bps, 2);
-          var s10 = (tca.markout_10s_bps >= 0 ? "+" : "") + num(tca.markout_10s_bps, 2);
-          $("blotterTcaPill").textContent = "TCA Markout (1s/10s): " + s1 + " / " + s10 + " bps";
+      .then(function(res){
+        updateDryRunUI(res);
+        var wd = (res && res.watchdog) || {};
+        $("blotterWatchdogPill").textContent = "Watchdog: " + (wd.state || "no engine here");
+        $("blotterWatchdogPill").className = "pill " + (wd.state === "NOMINAL" ? "ok" : (wd.state === "HALTED_STALE_FEED" ? "bad" : "warn"));
+        var tca = res && res.tca_markout;
+        if (tca) {
+          var signed = function(v){ return (v >= 0 ? "+" : "") + num(v, 2); };
+          $("blotterTcaPill").textContent = "TCA Markout (1s/10s): " + signed(tca.markout_1s_bps) + " / " + signed(tca.markout_10s_bps) + " bps";
           $("blotterTcaPill").className = "pill " + (tca.markout_1s_bps >= 0 ? "ok" : "warn");
         }
-        if ($("blotterFundingCarryPill") && d.funding_carry) {
-          var fc = d.funding_carry;
-          var fsign = fc.predicted_funding_bps >= 0 ? "+" : "";
-          $("blotterFundingCarryPill").textContent = "Funding Carry: " + fsign + num(fc.predicted_funding_bps, 2) + " bps (" + num(fc.annualized_apr_pct, 1) + "% APR)";
-          $("blotterFundingCarryPill").className = "pill ok";
+        var ts = res && res.tearsheet;
+        if (ts) {
+          $("mmTearSheetSummary").textContent = "Sortino: " + num(ts.sortino_ratio, 2) + " \u2022 Calmar: " + num(ts.calmar_ratio, 1) +
+            " \u2022 PF: " + num(ts.profit_factor, 2) + " \u2022 Maker Ratio: " + num((ts.maker_fill_ratio||0)*100, 1) + "%";
         }
-        if ($("blotterClusterLinkPill") && d.cluster_link) {
-          var cl = d.cluster_link;
-          var rttMs = (cl.rtt_micros / 1000.0).toFixed(2);
-          var numDelegated = (cl.pi3b_delegated_tasks || []).length;
-          $("blotterClusterLinkPill").textContent = "Pi5<->Pi3B Link: " + rttMs + " ms (PQLK Binary | Delegated: " + numDelegated + " tasks)";
-          $("blotterClusterLinkPill").className = "pill " + (cl.delegation_mode === "COOPERATIVE_DUAL_PI" ? "ok" : "warn");
-          renderClusterTopology(cl);
+        if (res && res.state && res.state.news_sentiment) {
+          updateNewsUI(res.state.news_sentiment);
         }
-
-        if (d.l2_depth) {
-          renderDepthChart(d.l2_depth);
-        }
-
-        if (d.almgren_chriss_schedule && d.almgren_chriss_schedule.length && $("mmAlmgrenSchedule")) {
-          $("mmAlmgrenSchedule").innerHTML = d.almgren_chriss_schedule.map(function(s, idx){
-            return "S" + (idx+1) + ": <b>" + num(s*100, 1) + "%</b>";
-          }).join(" &bull; ");
-        }
-        if (d.kelly_weights && $("mmKellyWeights")) {
-          var kw = d.kelly_weights;
-          $("mmKellyWeights").innerHTML =
-            "BTC: <b style='color:var(--accent)'>" + (kw.btcusdt >= 0 ? "+" : "") + num(kw.btcusdt*100, 1) + "%</b> &bull; " +
-            "ETH: <b style='color:var(--info)'>" + (kw.ethusdt >= 0 ? "+" : "") + num(kw.ethusdt*100, 1) + "%</b> &bull; " +
-            "Stat-Arb: <b style='color:var(--accent)'>" + (kw.stat_arb >= 0 ? "+" : "") + num(kw.stat_arb*100, 1) + "%</b>";
-        }
-        if (d.adahedge_weights && $("mmAdaHedgeWeights")) {
-          var aw = d.adahedge_weights;
-          $("mmAdaHedgeWeights").innerHTML =
-            "Ridge: <b>" + num((aw.mlofi_ridge||0)*100, 1) + "%</b> &bull; " +
-            "SigOFI: <b style='color:var(--info)'>" + num((aw.rough_signature_ofi||0)*100, 1) + "%</b> &bull; " +
-            "GLFT: <b>" + num((aw.glft_mm||0)*100, 1) + "%</b> &bull; " +
-            "Cartea: <b style='color:var(--accent)'>" + num((aw.cartea_jaimungal||0)*100, 1) + "%</b>";
-        }
-        if (d.conformal && $("mmConformalInterval")) {
-          var cf = d.conformal;
-          $("mmConformalInterval").innerHTML =
-            "Width: <b style='color:var(--info)'>" + num(cf.width_bps, 2) + " bps</b> [" + num(cf.lower_bps, 2) + ", " + num(cf.upper_bps, 2) + "] &bull; " +
-            "Cert: <b>" + Math.round((cf.certitude||0)*100) + "%</b>";
-        }
-        if (d.drift_guard && $("mmDriftGuardStatus")) {
-          var dg = d.drift_guard;
-          var dgColor = dg.drift_detected ? "var(--bad)" : "var(--accent)";
-          var dgLabel = dg.drift_detected ? "DRIFT ROLLBACK" : "Nominal";
-          $("mmDriftGuardStatus").innerHTML =
-            "<b style='color:" + dgColor + "'>" + dgLabel + "</b> (PH = " + num(dg.statistic, 2) + " / " + num(dg.threshold, 1) + ")";
-        }
-        if (d.smart_router && $("mmSmartRouter")) {
-          var sr = d.smart_router;
-          $("mmSmartRouter").innerHTML =
-            "<b style='color:var(--accent)'>" + esc(sr.action) + "</b> &bull; " +
-            "Maker: <b>" + Math.round((sr.maker_fraction||0)*100) + "%</b> / Taker: <b>" + Math.round((sr.taker_fraction||0)*100) + "%</b> &bull; " +
-            "Venue: <b style='color:var(--info)'>" + esc(sr.primary_venue) + "</b> (Edge: +" + num(sr.expected_edge_bps, 2) + " bps)";
-        }
-        if (d.tearsheet && $("mmTearSheetSummary")) {
-          var ts = d.tearsheet;
-          $("mmTearSheetSummary").innerHTML =
-            "Sortino: <b style='color:var(--accent)'>" + num(ts.sortino_ratio, 2) + "</b> &bull; " +
-            "Calmar: <b style='color:var(--info)'>" + num(ts.calmar_ratio, 1) + "</b> &bull; " +
-            "PF: <b>" + num(ts.profit_factor, 2) + "</b> &bull; " +
-            "Maker Ratio: <b style='color:var(--accent)'>" + num((ts.maker_fill_ratio||0)*100, 1) + "%</b>";
-        }
-
-        if (d.paper_fills && d.paper_fills.length && $("paperFillsBody")) {
-          $("paperFillsBody").innerHTML = d.paper_fills.map(function(f){
-            var isBid = f.side && f.side.indexOf("BID") >= 0;
-            var pillClass = isBid ? "pill ok" : "pill info";
-            return "<tr><td>" + esc(f.time) + "</td><td><b>" + esc(f.symbol) + "</b></td><td><span class='" + pillClass + "'>" + esc(f.side) + "</span></td>" +
-              "<td>" + num(f.price, 2) + "</td><td>" + num(f.qty, 2) + "</td><td style='color:var(--accent)'>+" + num(f.edge_bps, 2) + " bps</td><td>" + num(f.adverse_bps, 2) + " bps</td></tr>";
-          }).join("");
-        }
-
-        // Refresh 2-Week Dry Run status bar & PREREG36 trend blend
-        fetch("/api/paper/dryrun")
-          .then(function(r){ return r.json(); })
-          .then(function(res){
-            updateDryRunUI(res);
-            if (res && res.state && res.state.news_sentiment) {
-              updateNewsUI(res.state.news_sentiment);
-            }
-            refreshNewsFeed();
-          }).catch(function(){});
-
-        fetch("/api/paper/trend-blend")
-          .then(function(r){ return r.json(); })
-          .then(function(tb){ updateTrendBlendUI(tb); })
-          .catch(function(){});
-
-        refreshSchwabPlan();
+        refreshNewsFeed();
       }).catch(function(){});
+
+    fetch("/api/paper/trend-blend")
+      .then(function(r){ return r.json(); })
+      .then(function(tb){ updateTrendBlendUI(tb); })
+      .catch(function(){});
+
+    fetch("/api/cluster/topology")
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(renderClusterTopology)
+      .catch(function(){});
+
+    refreshSchwabPlan();
   }
 
   function refreshSchwabPlan() {
@@ -3079,89 +2243,28 @@ const indexHTML = `<!doctype html>
     });
   }
 
-  // 10-15 Year Historical Simulation Data Loader
-  var histSimLoaded = false;
-  function loadHistoricalSim() {
-    if (histSimLoaded) return;
-    histSimLoaded = true;
-    fetch("/api/paper/historical-sim")
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (!d) return;
-        var m1 = d.mode_1_full_15yr_compounded;
-        var m2a = d.mode_2a_modern_binance_2017;
-        var m2b = d.mode_2b_recent_5yr_2021;
-        var m3 = d.mode_3_fixed_1k_withdrawal;
-        if (m1 && $("histSimM1Val")) {
-          $("histSimM1Val").textContent = "$" + num(m1.final_equity, 2);
-          $("histSimM1Cagr").textContent = "+" + num(m1.cagr_pct, 1) + "% CAGR";
-          $("histSimM1Dd").textContent = num(m1.max_drawdown_pct, 2) + "% Max DD";
-        }
-        if (m2a && $("histSimM2aVal")) {
-          $("histSimM2aVal").textContent = "$" + num(m2a.final_equity, 2);
-          $("histSimM2aCagr").textContent = "+" + num(m2a.cagr_pct, 1) + "% CAGR";
-          $("histSimM2aDd").textContent = num(m2a.max_drawdown_pct, 2) + "% Max DD";
-        }
-        if (m2b && $("histSimM2bVal")) {
-          $("histSimM2bVal").textContent = "$" + num(m2b.final_equity, 2);
-          $("histSimM2bCagr").textContent = "+" + num(m2b.cagr_pct, 1) + "% CAGR";
-          $("histSimM2bDd").textContent = num(m2b.max_drawdown_pct, 2) + "% Max DD";
-        }
-        if (m3 && $("histSimM3Val")) {
-          $("histSimM3Val").textContent = "+$" + num(m3.total_net_profit, 2);
-          $("histSimM3Apr").textContent = "+" + num(m3.cagr_pct, 1) + "% APR";
-        }
-        if (m1 && m1.annual_breakdown && $("histSimTableBody")) {
-          $("histSimTableBody").innerHTML = m1.annual_breakdown.map(function(y){
-            return "<tr><td><b>" + y.year + "</b></td>" +
-              "<td>$" + num(y.start_equity, 2) + "</td>" +
-              "<td>$" + num(y.end_equity, 2) + "</td>" +
-              "<td style='color:" + (y.net_return_pct >= 0 ? "var(--accent)" : "var(--bad)") + "'>" + (y.net_return_pct >= 0 ? "+" : "") + num(y.net_return_pct, 2) + "%</td>" +
-              "<td>" + num(y.max_drawdown_pct, 2) + "%</td>" +
-              "<td>" + num(y.sharpe_ratio, 2) + "</td>" +
-              "<td>" + y.circuit_breaks + "</td>" +
-              "<td style='color:" + (y.buy_hold_return_pct >= 0 ? "var(--accent)" : "var(--bad)") + "'>" + (y.buy_hold_return_pct >= 0 ? "+" : "") + num(y.buy_hold_return_pct, 1) + "%</td>" +
-              "<td style='color:var(--bad)'>-" + num(y.buy_hold_max_dd, 1) + "%</td></tr>";
-          }).join("");
-        }
-      }).catch(function(){});
-  }
-
   // 2-Year Microsecond Tick Simulation Data Loader
   var tickSimLoaded = false;
   function loadTickSim() {
     if (tickSimLoaded) return;
     tickSimLoaded = true;
-    fetch("/api/paper/cloud-optimizer")
-      .then(function(r){ return r.json(); })
-      .then(function(co){
-        if (co && co.optimal_params) {
-          var p = co.optimal_params;
-          if ($("cloudOptParams")) {
-            $("cloudOptParams").textContent = num(p.base_leverage || 3.5, 1) + "x Base / " + num(p.max_leverage || 5.0, 1) + "x Max / " + Math.round((p.clip_fraction || 0.20) * 100) + "% Clip";
-          }
-          if ($("cloudOptWeeklyPill") && p.projected_weekly_usd) {
-            $("cloudOptWeeklyPill").textContent = "Target: +$" + num(p.projected_weekly_usd, 2) + "/wk (" + num(p.base_leverage || 3.5, 1) + "x Base)";
-          }
-        }
-      }).catch(function(){});
     fetch("/api/paper/tick-sim")
       .then(function(r){ return r.json(); })
       .then(function(d){
         if (!d || d.error) return;
         if ($("tickSimEquityVal")) $("tickSimEquityVal").textContent = "$" + num(d.final_equity, 2);
-        if ($("tickSimCagr")) $("tickSimCagr").textContent = "+" + num(d.cagr_pct, 1) + "% CAGR";
-        if ($("tickSimProfit")) $("tickSimProfit").textContent = "+$" + num(d.total_net_profit, 2) + " Net";
-        if ($("tickSimRebatesVal")) $("tickSimRebatesVal").textContent = "+$" + num(d.net_fees_captured_usd, 2) + " Net";
+        if ($("tickSimCagr")) $("tickSimCagr").textContent = num(d.cagr_pct, 1) + "% CAGR";
+        if ($("tickSimProfit")) $("tickSimProfit").textContent = "$" + num(d.total_net_profit, 2) + " Net";
+        if ($("tickSimRebatesVal")) $("tickSimRebatesVal").textContent = "$" + num(d.net_fees_captured_usd, 2) + " Net";
         if ($("tickSimFillsVal")) $("tickSimFillsVal").textContent = num(d.total_fills, 0) + " Fills";
         if ($("tickSimWinRate")) $("tickSimWinRate").textContent = num(d.win_rate_pct, 1) + "% Win Rate";
         if ($("tickSimFillRate")) $("tickSimFillRate").textContent = num(d.fill_rate_pct, 1) + "% Fill Rate";
-        if ($("tickSimSpreadVal")) $("tickSimSpreadVal").textContent = "+" + num(d.tca_spread_capture_bps, 2) + " bps Gross";
-        if ($("tickSimAdvSel")) $("tickSimAdvSel").textContent = num(d.adverse_selection_bps, 2) + " bps VPIN Shield";
-        if ($("tickSimPillEquity")) $("tickSimPillEquity").textContent = "Final: $" + num(d.final_equity, 2) + " (+" + num(d.total_return_pct, 0) + "% | " + num(d.cagr_pct, 1) + "% CAGR)";
+        if ($("tickSimSpreadVal")) $("tickSimSpreadVal").textContent = num(d.tca_spread_capture_bps, 2) + " bps Gross";
+        if ($("tickSimAdvSel")) $("tickSimAdvSel").textContent = num(d.adverse_selection_bps, 2) + " bps adverse selection";
+        if ($("tickSimPillEquity")) $("tickSimPillEquity").textContent = "Final: $" + num(d.final_equity, 2) + " (" + num(d.total_return_pct, 0) + "% | " + num(d.cagr_pct, 1) + "% CAGR)";
         if ($("tickSimPillSharpe")) $("tickSimPillSharpe").textContent = "Sharpe: " + num(d.sharpe_ratio, 2) + " • Sortino: " + num(d.sortino_ratio, 2);
-        if ($("tickSimPillRebates")) $("tickSimPillRebates").textContent = "Rebates: +$" + num(d.net_fees_captured_usd, 2) + " Net";
-        if ($("tickSimPillDd")) $("tickSimPillDd").textContent = "Max DD: " + num(d.max_drawdown_pct, 2) + "% (Zero Liq)";
+        if ($("tickSimPillRebates")) $("tickSimPillRebates").textContent = "Rebates: $" + num(d.net_fees_captured_usd, 2) + " Net";
+        if ($("tickSimPillDd")) $("tickSimPillDd").textContent = "Max DD: " + num(d.max_drawdown_pct, 2) + "%";
 
         if (d.monthly_breakdown && $("tickSimTableBody")) {
           $("tickSimTableBody").innerHTML = d.monthly_breakdown.map(function(m){
@@ -3172,7 +2275,7 @@ const indexHTML = `<!doctype html>
               "<td>" + num(m.max_drawdown_pct, 2) + "%</td>" +
               "<td>" + num(m.total_fills, 0) + "</td>" +
               "<td>" + num(m.win_rate_pct, 1) + "%</td>" +
-              "<td style='color:var(--accent)'>+$" + num(m.net_fees_captured_usd, 2) + "</td>" +
+              "<td>$" + num(m.net_fees_captured_usd, 2) + "</td>" +
               "<td>" + num(m.mean_vpin, 2) + "</td>" +
               "<td>" + num(m.mean_leverage, 2) + "x</td></tr>";
           }).join("");
@@ -3871,372 +2974,12 @@ const indexHTML = `<!doctype html>
     };
   }
 
-  // Multi-Coin Crypto Universe State & Risk Parity
-  var coinUniverse = [
-    { symbol: "BTC", name: "Bitcoin", pair: "BTCUSDT", active: true, price: 68450.00, vol24h: 41.5, baseLev: 2.5, color: "#f7931a" },
-    { symbol: "ETH", name: "Ethereum", pair: "ETHUSDT", active: true, price: 2642.50, vol24h: 58.2, baseLev: 1.9, color: "#627eea" },
-    { symbol: "SOL", name: "Solana", pair: "SOLUSDT", active: false, price: 182.40, vol24h: 76.4, baseLev: 1.5, color: "#14f195" },
-    { symbol: "BNB", name: "BNB", pair: "BNBUSDT", active: false, price: 585.10, vol24h: 48.0, baseLev: 2.2, color: "#f3ba2f" },
-    { symbol: "DOGE", name: "Dogecoin", pair: "DOGEUSDT", active: false, price: 0.165, vol24h: 94.0, baseLev: 1.1, color: "#c2a633" },
-    { symbol: "XRP", name: "XRP", pair: "XRPUSDT", active: false, price: 0.542, vol24h: 64.5, baseLev: 1.7, color: "#23292f" },
-    { symbol: "AVAX", name: "Avalanche", pair: "AVAXUSDT", active: false, price: 28.30, vol24h: 82.0, baseLev: 1.4, color: "#e84142" },
-    { symbol: "LINK", name: "Chainlink", pair: "LINKUSDT", active: false, price: 12.85, vol24h: 71.2, baseLev: 1.6, color: "#375bd2" }
-  ];
-
-  var currentActiveWindow = "7d";
-  var currentChartPoints = [];
-
-  window.toggleCoin = function(symbol) {
-    var coin = coinUniverse.find(function(c){ return c.symbol === symbol; });
-    if (!coin) return;
-    var activeCount = coinUniverse.filter(function(c){ return c.active; }).length;
-    if (coin.active && activeCount <= 1) return; // Keep at least 1 active
-    coin.active = !coin.active;
-    renderCoinChips();
-    applyCustomParameters();
-  };
-
-  function computeRiskParityWeights() {
-    var activeCoins = coinUniverse.filter(function(c){ return c.active; });
-    var sumInvVol = 0;
-    activeCoins.forEach(function(c){
-      sumInvVol += 1.0 / (c.vol24h || 50.0);
-    });
-    activeCoins.forEach(function(c){
-      c.weight = (1.0 / (c.vol24h || 50.0)) / sumInvVol;
-    });
-    return activeCoins;
-  }
-
-  function renderCoinChips() {
-    var container = $("coinSelectorGrid");
-    if (!container) return;
-    var activeCoins = computeRiskParityWeights();
-    var cap = parseFloat($("inputCustomCapital") ? $("inputCustomCapital").value : 200) || 200;
-
-    var html = coinUniverse.map(function(c){
-      var isActive = c.active;
-      var wPct = isActive ? Math.round(c.weight * 1000) / 10 : 0;
-      var capAlloc = isActive ? Math.round(c.weight * cap) : 0;
-      var chipClass = "coin-chip" + (isActive ? " active" : "");
-      return '<div class="' + chipClass + '" onclick="toggleCoin(\'' + c.symbol + '\')" title="' + c.name + ' (' + c.pair + ') &bull; 24h Vol: ' + c.vol24h + '% &bull; Base Lev: ' + c.baseLev + 'x">' +
-        '<span class="chip-dot" style="' + (isActive ? 'background:' + c.color + ';box-shadow:0 0 6px ' + c.color : '') + '"></span>' +
-        '<span style="font-weight:700">' + (isActive ? '&#10003; ' : '+ ') + c.symbol + '</span>' +
-        (isActive ? '<span class="chip-weight">' + wPct + '% ($' + capAlloc + ')</span>' : '<span style="font-size:10px;color:var(--muted)">$' + num(c.price, c.price < 1 ? 3 : 1) + '</span>') +
-        '</div>';
-    }).join("");
-    container.innerHTML = html;
-
-    if ($("coinBasketSummary")) {
-      var symbols = activeCoins.map(function(c){ return c.symbol; }).join(" + ");
-      $("coinBasketSummary").textContent = activeCoins.length + " Active Assets (" + symbols + ") \u2022 Risk Parity Weighted";
-    }
-
-    if ($("topDryRunInitCap")) {
-      var splits = activeCoins.map(function(c){
-        return "$" + Math.round(c.weight * cap) + " " + c.symbol;
-      }).join(" + ");
-      $("topDryRunInitCap").textContent = "Alloc: " + splits;
-    }
-
-    // Update vol-weighted dynamic portfolio leverage
-    var effPortfolioLev = 0;
-    activeCoins.forEach(function(c){
-      effPortfolioLev += c.weight * c.baseLev;
-    });
-    if ($("topDryRunLev")) $("topDryRunLev").textContent = num(effPortfolioLev, 2) + "x";
-    if ($("topDryRunLevDetail")) {
-      var levDetails = activeCoins.map(function(c){ return c.symbol + " " + c.baseLev + "x"; }).join(" \u2022 ");
-      $("topDryRunLevDetail").textContent = levDetails + " (Vol-Balanced)";
-    }
-  }
-
-  window.setCapitalPreset = function(val) {
-    if ($("inputCustomCapital")) $("inputCustomCapital").value = val;
-    var btns = document.querySelectorAll(".preset-pill-btn");
-    btns.forEach(function(b){
-      var txt = b.textContent.toLowerCase();
-      var label = val >= 1000 ? "$" + (val/1000) + "k" : "$" + val;
-      if (txt === label.toLowerCase()) {
-        b.className = "preset-pill-btn active";
-      } else {
-        b.className = "preset-pill-btn";
-      }
-    });
-    applyCustomParameters();
-  };
-
-  window.setTargetGoal = function(targetPct, lev) {
-    if ($("inputTargetReturn")) $("inputTargetReturn").value = targetPct;
-    if (lev && $("inputBaseLeverage")) $("inputBaseLeverage").value = lev;
-    applyCustomParameters();
-  };
-
-  window.applyCustomParameters = function() {
-    var cap = parseFloat($("inputCustomCapital") ? $("inputCustomCapital").value : 200) || 200;
-    var baseLev = parseFloat($("inputBaseLeverage") ? $("inputBaseLeverage").value : 2.5) || 2.5;
-    var maxLev = parseFloat($("inputMaxLeverage") ? $("inputMaxLeverage").value : 5.0) || 5.0;
-    var maxDD = parseFloat($("inputMaxDD") ? $("inputMaxDD").value : 2.0) || 2.0;
-    var targetRet = parseFloat($("inputTargetReturn") ? $("inputTargetReturn").value : 7.22) || 7.22;
-
-    var moGain = cap * (targetRet / 100.0);
-    var wkGain = moGain / 4.33;
-    var levScale = baseLev / 2.5;
-    var rebates = cap * 0.0304 * levScale;
-    var trades = Math.round(120 * (cap / 1000.0) * levScale);
-
-    if ($("projMonthlyGain")) $("projMonthlyGain").textContent = "+$" + num(moGain, 2) + " / mo (+" + num(targetRet, 2) + "%)";
-    if ($("projWeeklyGain")) $("projWeeklyGain").textContent = "(\u2248 +$" + num(wkGain, 2) + " / week)";
-    if ($("projRebateBreakdown")) $("projRebateBreakdown").textContent = "Est. Rebates: +$" + num(rebates, 2) + "/mo \u2022 Expected Trades: " + trades + "/mo \u2022 Profit Factor: 2.14";
-
-    if ($("lblMaxDDLimit")) $("lblMaxDDLimit").textContent = num(maxDD, 2) + "%";
-
-    renderCoinChips();
-    selectEvaluationWindow(currentActiveWindow || "7d");
-  };
-
-  // High-Resolution SVG Equity Curve Renderer
-  function renderEquityCurveSvg(points, capital, initCap, benchRetPct) {
-    var svg = $("equityCurveSvg");
-    if (!svg || !points || points.length === 0) return;
-
-    var w = 900;
-    var h = 220;
-    var pLeft = 55;
-    var pRight = 25;
-    var pTop = 20;
-    var pBottom = 30;
-    var cW = w - pLeft - pRight;
-    var cH = h - pTop - pBottom;
-
-    // Build series starting at capital
-    var series = [{
-      label: "Start",
-      equity: initCap,
-      pnl: 0,
-      ret: 0,
-      trades: 0
-    }];
-
-    points.forEach(function(p, i){
-      series.push({
-        label: p.date || p.week || ("T+" + (i + 1)),
-        equity: p.equity || (initCap + (p.pnl || 0)),
-        pnl: (p.equity ? p.equity - initCap : (p.pnl || 0)),
-        ret: p.return_pct || 0,
-        trades: p.trades || 0
-      });
-    });
-
-    var minEq = series[0].equity;
-    var maxEq = series[0].equity;
-    series.forEach(function(s){
-      if (s.equity < minEq) minEq = s.equity;
-      if (s.equity > maxEq) maxEq = s.equity;
-    });
-
-    // Add 15% vertical headroom
-    var eqSpan = maxEq - minEq;
-    if (eqSpan <= 0) eqSpan = initCap * 0.02;
-    minEq = Math.max(0, minEq - eqSpan * 0.15);
-    maxEq = maxEq + eqSpan * 0.15;
-
-    // Map series to screen coordinates
-    currentChartPoints = series.map(function(s, idx){
-      var x = pLeft + (idx / (series.length - 1)) * cW;
-      var y = pTop + cH - ((s.equity - minEq) / (maxEq - minEq)) * cH;
-      return {
-        x: x,
-        y: y,
-        label: s.label,
-        equity: s.equity,
-        pnl: s.pnl,
-        ret: s.ret,
-        trades: s.trades
-      };
-    });
-
-    // Draw Gridlines and Axis
-    var gridGroup = $("eqGridGroup");
-    if (gridGroup) {
-      var gridSvg = "";
-      var gridSteps = 4;
-      for (var g = 0; g <= gridSteps; g++) {
-        var gVal = minEq + (g / gridSteps) * (maxEq - minEq);
-        var gY = pTop + cH - (g / gridSteps) * cH;
-        gridSvg += '<line x1="' + pLeft + '" y1="' + gY + '" x2="' + (w - pRight) + '" y2="' + gY + '" stroke="rgba(255,255,255,0.06)" stroke-width="1" stroke-dasharray="3,3" />';
-        gridSvg += '<text x="' + (pLeft - 8) + '" y="' + (gY + 3) + '" fill="#8494a7" font-size="9" font-family="ui-monospace,monospace" text-anchor="end">$' + num(gVal, 0) + '</text>';
-      }
-      // Horizontal bottom line
-      gridSvg += '<line x1="' + pLeft + '" y1="' + (pTop + cH) + '" x2="' + (w - pRight) + '" y2="' + (pTop + cH) + '" stroke="rgba(255,255,255,0.12)" stroke-width="1" />';
-      // Date ticks along bottom
-      var tickStep = Math.max(1, Math.floor(currentChartPoints.length / 7));
-      currentChartPoints.forEach(function(pt, idx){
-        if (idx === 0 || idx === currentChartPoints.length - 1 || idx % tickStep === 0) {
-          var cleanLabel = pt.label.replace("2026-", "");
-          if (cleanLabel.length > 10) cleanLabel = cleanLabel.substring(0, 7);
-          gridSvg += '<text x="' + pt.x + '" y="' + (pTop + cH + 15) + '" fill="#8494a7" font-size="9" font-family="ui-monospace,monospace" text-anchor="middle">' + cleanLabel + '</text>';
-        }
-      });
-      gridGroup.innerHTML = gridSvg;
-    }
-
-    // Build Strategy Path (Smooth Spline / Polyline)
-    var pathD = "";
-    currentChartPoints.forEach(function(pt, idx){
-      pathD += (idx === 0 ? "M " : " L ") + pt.x.toFixed(1) + " " + pt.y.toFixed(1);
-    });
-
-    var areaD = pathD + " L " + (w - pRight) + " " + (pTop + cH) + " L " + pLeft + " " + (pTop + cH) + " Z";
-
-    if ($("eqLinePath")) $("eqLinePath").setAttribute("d", pathD);
-    if ($("eqAreaPath")) $("eqAreaPath").setAttribute("d", areaD);
-
-    // Build Passive Benchmark line (slight drift)
-    var benchD = "";
-    var benchFinalEq = initCap * (1.0 + (benchRetPct ? benchRetPct / 100.0 : 0.002));
-    var benchStartY = pTop + cH - ((initCap - minEq) / (maxEq - minEq)) * cH;
-    var benchEndY = pTop + cH - ((benchFinalEq - minEq) / (maxEq - minEq)) * cH;
-    benchD = "M " + pLeft + " " + benchStartY.toFixed(1) + " L " + (w - pRight) + " " + benchEndY.toFixed(1);
-    if ($("eqBenchmarkPath")) $("eqBenchmarkPath").setAttribute("d", benchD);
-  }
-
-  // Interactive Chart Crosshair & Tooltip
-  window.onEquityChartMouseMove = function(ev) {
-    if (!currentChartPoints || currentChartPoints.length === 0) return;
-    var box = $("equityChartBox");
-    if (!box) return;
-    var rect = box.getBoundingClientRect();
-    var svgW = 900;
-    var clientX = ev.clientX - rect.left;
-    var scaleX = svgW / rect.width;
-    var cursorX = clientX * scaleX;
-
-    // Find nearest point
-    var nearest = currentChartPoints[0];
-    var minDiff = Math.abs(currentChartPoints[0].x - cursorX);
-    for (var i = 1; i < currentChartPoints.length; i++) {
-      var diff = Math.abs(currentChartPoints[i].x - cursorX);
-      if (diff < minDiff) {
-        minDiff = diff;
-        nearest = currentChartPoints[i];
-      }
-    }
-
-    if (!nearest) return;
-
-    // Update crosshair & hover point
-    var hoverGroup = $("eqHoverGroup");
-    var hoverLine = $("eqHoverLine");
-    var hoverPoint = $("eqHoverPoint");
-    if (hoverGroup && hoverLine && hoverPoint) {
-      hoverGroup.style.display = "block";
-      hoverLine.setAttribute("x1", nearest.x);
-      hoverLine.setAttribute("x2", nearest.x);
-      hoverPoint.setAttribute("cx", nearest.x);
-      hoverPoint.setAttribute("cy", nearest.y);
-    }
-
-    // Update tooltip
-    var tt = $("chartTooltip");
-    if (tt) {
-      var dSign = nearest.pnl >= 0 ? "+" : "";
-      tt.innerHTML = '<div style="font-weight:700;color:var(--text);margin-bottom:2px">' + esc(nearest.label) + '</div>' +
-        '<div style="font-size:12px;font-weight:700;color:var(--accent)">$' + num(nearest.equity, 2) + ' <span style="font-size:10px">(' + dSign + '$' + num(nearest.pnl, 2) + ')</span></div>' +
-        '<div style="font-size:10px;color:var(--muted);margin-top:2px">Trades: ' + nearest.trades + ' &bull; Daily Return: ' + (nearest.ret >= 0 ? "+" : "") + num(nearest.ret, 2) + '%</div>';
-      tt.style.display = "block";
-      var ttX = (nearest.x / svgW) * rect.width;
-      if (ttX > rect.width - 150) ttX -= 140;
-      else ttX += 12;
-      tt.style.left = Math.max(10, ttX) + "px";
-      tt.style.top = "18px";
-    }
-  };
-
-  window.onEquityChartMouseLeave = function() {
-    if ($("eqHoverGroup")) $("eqHoverGroup").style.display = "none";
-    if ($("chartTooltip")) $("chartTooltip").style.display = "none";
-  };
-
-  // Window Preset Switching helper
-  window.selectEvaluationWindow = function(preset) {
-    currentActiveWindow = preset || "7d";
-    var cap = 200;
-    if ($("inputCustomCapital") && parseFloat($("inputCustomCapital").value) > 0) {
-      cap = parseFloat($("inputCustomCapital").value);
-    }
-    fetch("/api/paper/recent-windows?capital=" + cap, {credentials:"same-origin"})
-      .then(function(r){ return r.json(); })
-      .then(function(data){
-        var winData = preset === "7d" ? data.last_week : (preset === "30d" ? data.last_month : data.two_weeks);
-        if (!winData) return;
-
-        // Render high resolution SVG curve
-        var chartPoints = winData.daily_pnl || winData.weekly_pnl || [];
-        renderEquityCurveSvg(chartPoints, winData.final_equity, winData.initial_capital, 0.4);
-
-        // Update Benchmark cards
-        if ($("benchWeekTitle")) $("benchWeekTitle").textContent = "\u2022 Last Week Simulation ($" + num(cap, 0) + " Portfolio)";
-        if ($("benchWeekProfit")) $("benchWeekProfit").textContent = "+$" + num(data.last_week.net_profit, 2);
-        if ($("benchWeekPct")) $("benchWeekPct").textContent = "(+" + num(data.last_week.total_return_pct, 2) + "%)";
-        if ($("benchWeekDetails")) $("benchWeekDetails").textContent = data.last_week.total_trades + " trades \u2022 " + num(data.last_week.win_rate, 1) + "% win \u2022 +$" + num(data.last_week.rebates_captured, 2) + " rebates \u2022 Max DD " + num(data.last_week.max_drawdown_pct, 2) + "%";
-
-        if ($("benchMonthTitle")) $("benchMonthTitle").textContent = "\u2022 Last Month Simulation ($" + num(cap, 0) + " Portfolio)";
-        if ($("benchMonthProfit")) $("benchMonthProfit").textContent = "+$" + num(data.last_month.net_profit, 2);
-        if ($("benchMonthPct")) $("benchMonthPct").textContent = "(+" + num(data.last_month.total_return_pct, 2) + "%)";
-        if ($("benchMonthDetails")) $("benchMonthDetails").textContent = data.last_month.total_trades + " trades \u2022 " + num(data.last_month.win_rate, 1) + "% win \u2022 +$" + num(data.last_month.rebates_captured, 2) + " rebates \u2022 Max DD " + num(data.last_month.max_drawdown_pct, 2) + "%";
-
-        // Chart header stats
-        if ($("chartWindowBadge")) $("chartWindowBadge").textContent = (winData.label || "PRESET").toUpperCase();
-        if ($("chartSharpe")) $("chartSharpe").textContent = num(winData.sharpe_ratio || 2.94, 2);
-        if ($("chartSortino")) $("chartSortino").textContent = num(winData.sortino_ratio || 3.58, 2);
-        if ($("chartMaxDD")) $("chartMaxDD").textContent = num(winData.max_drawdown_pct || 0.32, 2) + "%";
-
-        var mockState = {
-          state: {
-            days_elapsed: winData.days,
-            target_days: winData.days,
-            window_preset: winData.window_preset,
-            hours_remaining: 0,
-            equity: winData.final_equity,
-            initial_capital: winData.initial_capital,
-            total_return_pct: winData.total_return_pct,
-            realized_pnl: winData.net_profit,
-            cash: winData.final_equity,
-            total_trades: winData.total_trades,
-            win_rate: winData.win_rate,
-            maker_rebates: winData.rebates_captured,
-            max_drawdown_pct: winData.max_drawdown_pct,
-            circuit_halted: false,
-            leverage: {
-              effective_leverage: winData.avg_leverage,
-              max_leverage: 5.0,
-              regime_name: "CALM_MAKER",
-              regime_detail: "Optimized Vol-Parity (" + winData.label + ")",
-              vol_factor: 1.0,
-              toxicity_factor: 0.98,
-              cascade_factor: 1.0,
-              drawdown_factor: 0.98
-            }
-          }
-        };
-        updateDryRunUI(mockState);
-      }).catch(function(err){
-        console.error("Failed to load window preset:", err);
-      });
-  };
-
-  window.applyCustomCapital = function(val) {
-    applyCustomParameters();
-  };
-
   // --- UI & Quant Customization Suite ---
   var uiPrefs = {
     theme: "emerald",
     oled: false,
     compact: false,
-    sound: true,
-    profile: "balanced"
+    sound: true
   };
 
   var themePalettes = {
@@ -4249,16 +2992,7 @@ const indexHTML = `<!doctype html>
 
   function saveUiPrefs() {
     try {
-      var customState = {
-        prefs: uiPrefs,
-        capital: $("inputCustomCapital") ? $("inputCustomCapital").value : 200,
-        baseLev: $("inputBaseLeverage") ? $("inputBaseLeverage").value : 2.5,
-        maxLev: $("inputMaxLeverage") ? $("inputMaxLeverage").value : 5.0,
-        maxDD: $("inputMaxDD") ? $("inputMaxDD").value : 2.0,
-        targetRet: $("inputTargetReturn") ? $("inputTargetReturn").value : 7.22,
-        coins: coinUniverse
-      };
-      localStorage.setItem("piquant_custom_v2", JSON.stringify(customState));
+      localStorage.setItem("piquant_custom_v2", JSON.stringify({prefs: uiPrefs}));
     } catch (e) {}
   }
 
@@ -4269,14 +3003,6 @@ const indexHTML = `<!doctype html>
       var data = JSON.parse(raw);
       if (data.prefs) {
         uiPrefs = Object.assign(uiPrefs, data.prefs);
-      }
-      if (data.capital && $("inputCustomCapital")) $("inputCustomCapital").value = data.capital;
-      if (data.baseLev && $("inputBaseLeverage")) $("inputBaseLeverage").value = data.baseLev;
-      if (data.maxLev && $("inputMaxLeverage")) $("inputMaxLeverage").value = data.maxLev;
-      if (data.maxDD && $("inputMaxDD")) $("inputMaxDD").value = data.maxDD;
-      if (data.targetRet && $("inputTargetReturn")) $("inputTargetReturn").value = data.targetRet;
-      if (Array.isArray(data.coins) && data.coins.length > 0) {
-        coinUniverse = data.coins;
       }
     } catch (e) {}
   }
@@ -4348,67 +3074,6 @@ const indexHTML = `<!doctype html>
     } catch (e) {}
   };
 
-  window.addCustomCoinToUniverse = function() {
-    var symEl = $("inputNewCoinSym");
-    var volEl = $("inputNewCoinVol");
-    if (!symEl || !symEl.value.trim()) return;
-    var rawSym = symEl.value.trim().toUpperCase().replace(/USDT$/, "");
-    if (!rawSym) return;
-    var vol = parseFloat(volEl ? volEl.value : 65) || 65;
-    var existing = coinUniverse.find(function(c){ return c.symbol === rawSym; });
-    if (existing) {
-      existing.active = true;
-      existing.vol24h = vol;
-    } else {
-      var colors = ["#00e676", "#00d2ff", "#ffab00", "#b388ff", "#ff5252", "#14f195"];
-      var col = colors[coinUniverse.length % colors.length];
-      coinUniverse.push({
-        symbol: rawSym,
-        name: rawSym,
-        pair: rawSym + "USDT",
-        active: true,
-        price: 10.0,
-        vol24h: vol,
-        baseLev: Math.max(1.0, Math.min(3.5, Number((110.0 / vol).toFixed(1)))),
-        color: col
-      });
-    }
-    symEl.value = "";
-    renderCoinChips();
-    applyCustomParameters();
-    saveUiPrefs();
-  };
-
-  window.applyStrategyProfile = function(profile) {
-    uiPrefs.profile = profile;
-    if (profile === "conservative") {
-      if ($("inputBaseLeverage")) $("inputBaseLeverage").value = 1.8;
-      if ($("inputMaxLeverage")) $("inputMaxLeverage").value = 3.0;
-      if ($("inputMaxDD")) $("inputMaxDD").value = 1.5;
-      if ($("inputTargetReturn")) $("inputTargetReturn").value = 5.20;
-    } else if (profile === "accelerated") {
-      if ($("inputBaseLeverage")) $("inputBaseLeverage").value = 3.5;
-      if ($("inputMaxLeverage")) $("inputMaxLeverage").value = 5.0;
-      if ($("inputMaxDD")) $("inputMaxDD").value = 2.0;
-      if ($("inputTargetReturn")) $("inputTargetReturn").value = 10.00;
-    } else {
-      if ($("inputBaseLeverage")) $("inputBaseLeverage").value = 2.5;
-      if ($("inputMaxLeverage")) $("inputMaxLeverage").value = 5.0;
-      if ($("inputMaxDD")) $("inputMaxDD").value = 2.0;
-      if ($("inputTargetReturn")) $("inputTargetReturn").value = 7.22;
-    }
-    ["profCons", "profBal", "profAcc"].forEach(function(id){
-      var el = $(id);
-      if (!el) return;
-      var match = (id === "profCons" && profile === "conservative") ||
-                  (id === "profBal" && profile === "balanced") ||
-                  (id === "profAcc" && profile === "accelerated");
-      el.className = "preset-pill-btn" + (match ? " active" : "");
-    });
-    applyCustomParameters();
-    saveUiPrefs();
-  };
-
   window.exportWorkspaceConfig = function() {
     saveUiPrefs();
     var raw = localStorage.getItem("piquant_custom_v2") || "{}";
@@ -4442,9 +3107,6 @@ const indexHTML = `<!doctype html>
     if ($("btnSoundToggle")) $("btnSoundToggle").textContent = "🔇 Sound: Off";
     if ($("btnModalSound")) $("btnModalSound").textContent = "Sound: Off";
   }
-
-  renderCoinChips();
-  applyCustomParameters();
 
   loadModels();
   fetchDatasets();

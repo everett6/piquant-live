@@ -118,7 +118,11 @@ type NewsPipeline struct {
 	repOK    bool
 }
 
-const newsEvalCacheTTL = time.Second
+const (
+	newsEvalCacheTTL = time.Second
+	maxNewsItems     = 500
+	maxNewsClockSkew = 5 * time.Minute
+)
 
 // NewNewsPipeline initializes the autonomous macro/micro news intelligence pipeline.
 func NewNewsPipeline(dataDir, syncURL string) *NewsPipeline {
@@ -145,10 +149,17 @@ func (p *NewsPipeline) Ingest(item NewsItem) {
 	if item.ID == "" {
 		item.ID = fmt.Sprintf("news_%d_%s", item.Timestamp.UnixNano(), sanitizeID(item.Title))
 	}
+	if item.Timestamp.After(time.Now().Add(maxNewsClockSkew)) {
+		return // a wrong date would keep the headline at full weight until that date
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.ver.Add(1)
 
+	// Feeds repeat old headlines at every sync; one that would be cut off again must not cost a disk write.
+	if n := len(p.items); n >= maxNewsItems && !item.Timestamp.After(p.items[n-1].Timestamp) {
+		return
+	}
 	// Dedup by title / ID
 	for _, existing := range p.items {
 		if existing.ID == item.ID || (existing.Title == item.Title && existing.Timestamp.Equal(item.Timestamp)) {
@@ -161,9 +172,8 @@ func (p *NewsPipeline) Ingest(item NewsItem) {
 	sort.Slice(p.items, func(i, j int) bool {
 		return p.items[i].Timestamp.After(p.items[j].Timestamp)
 	})
-	// Cap in-memory buffer to 500 items
-	if len(p.items) > 500 {
-		p.items = p.items[:500]
+	if len(p.items) > maxNewsItems {
+		p.items = p.items[:maxNewsItems]
 	}
 
 	// Save cache without holding the lock during I/O
@@ -497,6 +507,9 @@ func (p *NewsPipeline) evaluate(now time.Time) NewsSentimentReport {
 			symbols = []string{"BTCUSDT", "BTCUSDC", "ETHUSDT", "SOLUSDT"}
 		}
 
+		// A coin-specific headline about a coin we do not track must not stop orders in the ones we do.
+		mayKill := item.Scope == ScopeMacro || len(item.AffectedSymbols) > 0
+
 		for _, sym := range symbols {
 			uSym := strings.ToUpper(sym)
 			symbolWeights[uSym] += weight
@@ -505,13 +518,15 @@ func (p *NewsPipeline) evaluate(now time.Time) NewsSentimentReport {
 			// Critical Exploit Defense: if a critical hack/exploit occurred within the last 15 minutes,
 			// activate BID KILL immediately to prevent catching toxic falling knife fills!
 			if item.IsAdverseExploit && dtSec <= 900.0 {
-				rep.SymbolBidKills[uSym] = true
+				if mayKill {
+					rep.SymbolBidKills[uSym] = true
+				}
 				rep.SpreadMultipliers[uSym] = math.Max(rep.SpreadMultipliers[uSym], 2.50)
 			} else if item.Impact == ImpactUrgentCritical && dtSec <= 600.0 {
 				rep.SpreadMultipliers[uSym] = math.Max(rep.SpreadMultipliers[uSym], 2.00)
-				if item.SentimentScore < -0.50 {
+				if mayKill && item.SentimentScore < -0.50 {
 					rep.SymbolBidKills[uSym] = true
-				} else if item.SentimentScore > 0.50 {
+				} else if mayKill && item.SentimentScore > 0.50 {
 					rep.SymbolAskKills[uSym] = true
 				}
 			} else if item.Impact == ImpactUrgentHigh && dtSec <= 900.0 {

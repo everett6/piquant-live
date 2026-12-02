@@ -100,9 +100,9 @@ func runBacktestHistory(ctx context.Context, args []string) error {
 	fmt.Printf("%-36s | %s &rarr; %s | $%-11.2f | +%-6.1f%% | %-6.2f%% | %-5.2f\n",
 		res3.Mode, res3.StartDate, res3.EndDate, res3.FinalEquity, res3.CAGR, res3.MaxDrawdownPct, res3.SharpeRatio)
 	fmt.Printf("-----------------------------------------------------------------------------------------\n")
-	fmt.Printf("Benchmark: BTC Buy & Hold: Final $%.2f | Max DD: -%.2f%% | Sharpe: %.2f\n",
-		res1.BuyHoldFinal, res1.BuyHoldMaxDDPct, 0.84)
-	fmt.Printf("Circuit Breaker Protection: %d trips autonomously mitigating catastrophic market crashes.\n",
+	fmt.Printf("Benchmark: BTC Buy & Hold: Final $%.2f | Max DD: -%.2f%%\n",
+		res1.BuyHoldFinal, res1.BuyHoldMaxDDPct)
+	fmt.Printf("Circuit breaker trips: %d. Maker edge and carry are assumed constants, not measured.\n",
 		res1.CircuitBreakerTrips)
 	fmt.Printf("=========================================================================================\n")
 	fmt.Printf("Reports saved to:\n  - Markdown: %s\n  - JSON:     %s\n\n", mdPath, jsonPath)

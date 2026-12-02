@@ -5,7 +5,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -616,20 +615,5 @@ func TestHoles46Through58(t *testing.T) {
 	if dlc.cfg.MinLeverage != 0.5 || dlc.cfg.MaxLeverage != 2.0 || dlc.cfg.BaseLeverage != 1.0 ||
 		dlc.cfg.TargetVolBps != 15.0 || dlc.cfg.MaxDrawdownPct != 2.0 || dlc.cfg.ClipFraction != 0.20 {
 		t.Fatalf("Hole 57 failed: NewDynamicLeverageController with NaN did not apply default fallbacks: %+v", dlc.cfg)
-	}
-
-	// Hole 58: DailyReporter NaN Protection
-	repState := DryRunState{
-		InitialCapital: math.NaN(),
-		Equity:         math.NaN(),
-		TotalReturnPct: math.NaN(),
-		PeakEquity:     math.NaN(),
-		MaxDrawdownPct: math.NaN(),
-		WinRate:        math.NaN(),
-	}
-	reporter := NewDailyReportGenerator()
-	reportStr := reporter.GenerateReport(repState, now)
-	if strings.Contains(reportStr, "NaN") || strings.Contains(reportStr, "BREACHED") {
-		t.Fatalf("Hole 58 failed: GenerateReport with NaN produced invalid text: %s", reportStr)
 	}
 }

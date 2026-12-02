@@ -85,3 +85,36 @@ func TestNewsConcurrentIngestAtomicCache(t *testing.T) {
 		t.Fatalf("expected 8 ingested items, got %d", got)
 	}
 }
+
+func TestOldHeadlinesDoNotRewriteAFullCache(t *testing.T) {
+	p := NewNewsPipeline(t.TempDir(), "http://invalid")
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < maxNewsItems; i++ {
+		p.items = append(p.items, NewsItem{ID: fmt.Sprint(i), Title: fmt.Sprint(i), Timestamp: base.Add(-time.Duration(i) * time.Second)})
+	}
+	p.IngestRawHeadline("Old Fed release", "", "FRB", "", base.Add(-240*time.Hour))
+	if _, err := os.Stat(p.cacheFile); !os.IsNotExist(err) {
+		t.Fatalf("a headline older than the full list must not write the cache (err=%v)", err)
+	}
+	p.IngestRawHeadline("New Fed release", "", "FRB", "", base.Add(time.Minute))
+	if _, err := os.Stat(p.cacheFile); err != nil || p.items[0].Title != "New Fed release" || len(p.items) != maxNewsItems {
+		t.Fatalf("a newer headline must be stored: err=%v first=%q n=%d", err, p.items[0].Title, len(p.items))
+	}
+}
+
+func TestUnknownCoinHackAndFutureHeadlineDoNotBlock(t *testing.T) {
+	p := NewNewsPipeline(t.TempDir(), "http://invalid")
+	now := time.Now()
+	p.IngestRawHeadline("Cosmos Hub halts to patch vulnerability", "", "x", "", now)
+	p.IngestRawHeadline("Bitcoin exchange hack", "", "x", "", now.Add(48*time.Hour))
+	rep := p.Evaluate(now)
+	if len(rep.SymbolBidKills) != 0 {
+		t.Fatalf("no bid kill expected, got %v", rep.SymbolBidKills)
+	}
+	if rep.SpreadMultipliers["BTCUSDT"] != 2.5 {
+		t.Fatalf("spreads must still widen, got %v", rep.SpreadMultipliers["BTCUSDT"])
+	}
+	if got := p.GetRecentNews(0); len(got) != 1 {
+		t.Fatalf("the future-dated headline must be dropped, have %d items", len(got))
+	}
+}

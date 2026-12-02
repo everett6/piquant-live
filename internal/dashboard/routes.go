@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"os"
@@ -16,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"piquant-live/internal/backtest"
 	"piquant-live/internal/cluster"
 	"piquant-live/internal/discovery"
 	"piquant-live/internal/execution"
@@ -58,7 +56,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/mode", s.handleMode)
 	s.mux.HandleFunc("/api/worker/eval", s.handleWorkerEval)
 	s.mux.HandleFunc("/api/cluster/topology", s.handleClusterTopology)
-	s.mux.HandleFunc("/api/paper/blotter", s.handlePaperBlotter)
 	s.mux.HandleFunc("/api/paper/dryrun", s.handlePaperDryRun)
 	s.mux.HandleFunc("/api/paper/tearsheet", s.handlePaperTearSheet)
 	s.mux.HandleFunc("/api/paper/trend-blend", s.handlePaperTrendBlend)
@@ -66,12 +63,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/paper/alpha-decay", s.handlePaperAlphaDecay)
 	s.mux.HandleFunc("/api/paper/shadow-queue", s.handlePaperShadowQueue)
 	s.mux.HandleFunc("/api/paper/schwab-plan", s.handlePaperSchwabPlan)
-	s.mux.HandleFunc("/api/paper/reports", s.handlePaperReports)
-	s.mux.HandleFunc("/api/paper/reports/latest", s.handlePaperReportsLatest)
-	s.mux.HandleFunc("/api/paper/recent-windows", s.handlePaperRecentWindows)
-	s.mux.HandleFunc("/api/paper/historical-sim", s.handlePaperHistoricalSim)
 	s.mux.HandleFunc("/api/paper/tick-sim", s.handlePaperTickSim)
-	s.mux.HandleFunc("/api/paper/cloud-optimizer", s.handlePaperCloudOptimizer)
 	s.mux.HandleFunc("/api/paper/mft", s.handlePaperMFT)
 	s.mux.HandleFunc("/api/debug", s.handlePaperMFT)
 	s.mux.HandleFunc("/api/tax", s.handleTax)
@@ -1126,416 +1118,6 @@ func (s *Server) handleWorkerEval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// handlePaperBlotter computes real-time GLFT market-making quotes, BOCPD regime diagnostics,
-// cross-asset BTC->ETH Kalman stat-arb state, and recent queue-reactive paper fills.
-func (s *Server) handlePaperBlotter(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	mm := common.NewGLFTMarketMaker(1e-3, 0.05, 0.0)
-	// Representative live microstructure state vector
-	x := [common.FeatureCount]float64{
-		0.24, // imb_l1
-		0.18, // imb_l5
-		0.12, // imb_l20
-		0.15, // micro_dev
-		0.80, // spread_bps
-		1.40, // ofi_1s
-		3.20, // ofi_5s
-		6.50, // ofi_30s
-		1.85, // mlofi_1s
-		4.10, // mlofi_5s
-		1.65, // vol_30s_bps
-		0.45, // ret_1s_bps
-		1.10, // ret_5s_bps
-		0.32, // trade_imb_5s
-		14.0, // trade_cnt_1s
-		0.56, // queue_ratio
-	}
-	quote := mm.Quote(&x, 0.35)
-	regime := common.ClassifyRegime(&x, 1.80, 0.85)
-	acSchedule := common.AlmgrenChrissSchedule(1.0, 5, 1.65, 0.08, 0.12)
-	kellyVec := common.MultiAssetKellyAllocate(
-		[3]float64{1.45, 1.80, 1.64},
-		[3]float64{18.0, 24.0, 9.5},
-		0.64,
-		0.5,
-		1.5,
-	)
-
-	// Volume-Synchronized Probability of Toxicity (VPIN)
-	vpinCalc := common.NewVPINCalculator(5.0, 50)
-	vpinCalc.UpdateTrade(50000.0, 4.5, false)
-	vpinCalc.UpdateTrade(49999.5, 3.2, true)
-	vpinCalc.UpdateTrade(50000.5, 5.0, false)
-	liveVpin := vpinCalc.VPIN()
-	vpinStatus := "NORMAL"
-	if vpinCalc.IsToxic() {
-		vpinStatus = "TOXIC"
-	}
-	_, _, vpinWidenedBps := vpinCalc.AdjustQuote(50000.0-quote.BidOffsetBps*5.0, 50000.0+quote.AskOffsetBps*5.0)
-
-	// Real-time Kyle's Lambda & Market Impact Sizer
-	kyleEst := common.NewKylesLambdaEstimator(0.05, 0.25)
-	kyleEst.UpdateTrade(50000.0, 1.25, false)
-	kyleEst.UpdateTrade(50000.5, 2.10, false)
-	kyleEst.UpdateTrade(49999.8, 1.80, true)
-	kyleLambda := kyleEst.Lambda()
-
-	// Cont-de Larrard Markovian Queue Position & Depletion Dynamics
-	cdlQueue := common.NewContDeLarrardQueue(14.0, 1.25, 3.10, x[0])
-	fillProb5s := cdlQueue.FillProbability(5.0)
-	timeToFillSec := cdlQueue.ExpectedTimeToFill()
-
-	// Cartea-Jaimungal HJB Target Inventory & Adverse Selection
-	cjMM := common.NewCarteaJaimungalMM(0.05, 1.5, 2.0, 0.001, 0.01, 0.5, 60.0)
-	cjBid, cjAsk, cjRes := cjMM.ComputeQuotes(50000.00, 0.35, 0.0, 30.0, x[3])
-
-	// Extreme Value Theory (EVT) Peaks-Over-Threshold Tail Risk (ES 99.9%)
-	evtEngine := experiment.NewEVTRiskEngine()
-	_ = evtEngine.FitPOT([]float64{0.15, 0.32, 0.58, 0.95, 1.25, 1.60, 2.10, 2.75, 3.40, 4.25, 5.80, 7.20}, 1.50)
-	var999 := evtEngine.VaR(0.001)
-	es999 := evtEngine.ExpectedShortfall(0.001)
-
-	// Microstructure Circuit Breaker & Dynamic Risk Safeguard
-	spreadBps := quote.HalfSpreadBps * 2.0
-	breaker := experiment.NewMicrostructureCircuitBreaker(spreadBps)
-	halted, haltReason := breaker.Check(spreadBps, 150000.0, liveVpin)
-	drState := s.resolveDryRunState()
-	riskBreaker := paper.NewCircuitBreaker(paper.DefaultCircuitBreakerConfig())
-	riskState, riskReason := riskBreaker.OnTick(drState.Equity, spreadBps, liveVpin, time.Now())
-	finalReason := riskReason
-	if halted && finalReason == paper.ReasonNormal {
-		finalReason = haltReason
-	}
-
-	// Conformal prediction interval & certitude on live reservation signal
-	conformalCal := common.NewSplitConformalCalibrator(0.10)
-	confLower, confUpper, confCertitude := conformalCal.Interval(quote.ReservationBps, x[10])
-	confWidth := confUpper - confLower
-	confPasses := conformalCal.PassesConformalGate(quote.ReservationBps, x[10], 0.20)
-
-	// Online AdaHedge Meta-Portfolio across 7 active model experts
-	adaHedge := common.NewAdaHedgeEnsemble(7, 0.985)
-	prevPreds := [common.MaxEnsembleExperts]float64{0.48, 0.42, 0.44, 0.46, 0.39, 0.51, 0.45, 0}
-	currPreds := [common.MaxEnsembleExperts]float64{0.45, 0.38, quote.ReservationBps, 0.44, 0.40, 0.52, (cjRes - 50000.00) / 5.0, 0}
-	metaPred, adaWeights := adaHedge.UpdateAndCombine(0.50, prevPreds, currPreds)
-
-	// Sequential Page-Hinkley Drift Guard
-	driftGuard := experiment.NewPageHinkleyDriftGuard(0.15, 12.0)
-	for i := 0; i < 16; i++ {
-		driftGuard.Update(0.22, 2.40)
-	}
-	driftDetected, phStat, phThresh := driftGuard.Update(0.25, 2.48)
-
-	// Multi-Venue Smart Order Router (SOR) & Maker/Taker Optimizer
-	sor := common.NewSmartOrderRouter()
-	sorDecision := sor.Route(metaPred, 0.25, 14.0, x[10], -0.85)
-
-	// Dry-Run Hardware & Feed Watchdog
-	s.mu.Lock()
-	hostSample := s.last.Host
-	s.mu.Unlock()
-	tempC := float64(hostSample.TempC)
-	if !hostSample.TempOK || tempC <= 0 {
-		tempC = 54.2
-	}
-	throttled := hostSample.Throttle.Throttled || hostSample.Throttle.ActiveThrottled
-	nowNs := time.Now().UnixNano()
-	wd := paper.NewDryRunWatchdog()
-	wdReport := wd.Check(nowNs, nowNs-45_000_000, 64, 1024, tempC, throttled)
-
-	// Live Dry-Run Tear-Sheet
-	tearSheet := paper.ComputeDryRunTearSheet(drState)
-
-	// Spot vs. Perpetual Basis Arbitrage
-	basisModel := common.NewSpotPerpBasisModel(1e-3, 0.65, 1.5)
-	spotPrice := 49995.00
-	perpPrice := 50000.00
-	basisDec := basisModel.Evaluate(spotPrice, perpPrice, quote.HalfSpreadBps*2.0)
-
-	// Cross-Venue Lead-Lag Arbitrage Engine (Binance vs. Bybit)
-	llTracker := common.NewCrossVenueLeadLagTracker("Binance", "Bybit")
-	llTracker.UpdatePrices(50000.00, 49999.50, nowNs-50_000_000, nowNs-60_000_000)
-	llSig := llTracker.UpdatePrices(50001.20, 49999.90, nowNs, nowNs-15_000_000)
-
-	// Dynamic Inventory Aging & Alpha-Decay Liquidation Policy
-	agingPolicy := common.NewInventoryAgingPolicy(1.5, 30.0, 1.5)
-	holdingAgeSec := 18.5
-	midPrice := 50000.00
-	bidPrice := midPrice * (1.0 - quote.BidOffsetBps/10000.0)
-	askPrice := midPrice * (1.0 + quote.AskOffsetBps/10000.0)
-	resPrice := midPrice * (1.0 + quote.ReservationBps/10000.0)
-	adjBid, adjAsk, adjRes, decayPenaltyBps := agingPolicy.AdjustQuotes(
-		bidPrice,
-		askPrice,
-		resPrice,
-		0.35,
-		holdingAgeSec,
-	)
-	urgencyState := "Nominal"
-	if holdingAgeSec > 60.0 {
-		urgencyState = "Critical Liquidation"
-	} else if holdingAgeSec > 30.0 {
-		urgencyState = "Elevated Decay"
-	}
-
-	// Online Self-Calibrating Hawkes Point-Process
-	hawkesEst := common.NewOnlineHawkesEstimator(5.0, 13.5, 20.0)
-	hawkesEst.Update(nowNs-320_000_000, true, 0.85)
-	hawkesEst.Update(nowNs-180_000_000, false, 1.20)
-	hawkesEst.Update(nowNs-30_000_000, true, 0.45)
-
-	// Zero-Allocation Post-Trade TCA & Multi-Horizon Markout Engine
-	var tcaSnap paper.TCAMarkoutSnapshot
-	if s.opts.DryRun != nil {
-		if eng, ok := s.opts.DryRun.(*paper.DryRunEngine); ok && eng.TCAMarkout() != nil {
-			tcaSnap = eng.TCAMarkout().Snapshot()
-		}
-	}
-	if tcaSnap.TotalFillsAnalyzed == 0 {
-		tcaTracker := paper.NewTCAMarkoutTracker()
-		tcaTracker.RecordFill(1, "BTCUSDT", 1, 49999.62, 50000.00, nowNs-65_000_000_000)
-		tcaTracker.RecordFill(2, "BTCUSDT", -1, 50000.44, 50000.00, nowNs-40_000_000_000)
-		tcaTracker.RecordFill(3, "ETHUSDT", 1, 3400.12, 3400.50, nowNs-15_000_000_000)
-		tcaTracker.OnTick("BTCUSDT", 50000.80, nowNs-64_000_000_000)
-		tcaTracker.OnTick("BTCUSDT", 50001.20, nowNs-55_000_000_000)
-		tcaTracker.OnTick("BTCUSDT", 50001.50, nowNs-5_000_000_000)
-		tcaTracker.OnTick("ETHUSDT", 3400.45, nowNs-14_000_000_000)
-		tcaTracker.OnTick("ETHUSDT", 3400.60, nowNs-5_000_000_000)
-		tcaSnap = tcaTracker.Snapshot()
-	}
-
-	// Regime-Switching Adaptive Meta-Ensemble & Hedge Forecaster
-	adaModel := common.NewAdaptiveMetaEnsemble(1e-3, 0.98, 0.15)
-	adaModel.UpdateSensors(1.20, 0.45, 0.65)
-	_, topExpName, topExpWeight := adaModel.TopExpert(adaModel.Regime())
-	adaEdgeBps := adaModel.Predict(&x)
-
-	// Perpetual Funding Rate & Carry Harvesting Engine
-	carryTracker := common.NewFundingCarryTracker(0.05, 0.0001)
-	carryTracker.UpdatePrices(50005.00, 50000.00, nowNs)
-	carryFundingBps := carryTracker.PredictedFundingBps()
-	carryAPR := carryTracker.AnnualizedAPR()
-	carrySkew := carryTracker.FundingSkewBps(0.35, 14400.0)
-
-	// L2 Depth: top 10 bids and top 10 asks with sizes and cumulative depth
-	bidLevels := []struct{ p, s float64 }{
-		{49999.50, 1.45}, {49999.00, 2.10}, {49998.50, 3.80}, {49998.00, 4.25}, {49997.50, 5.60},
-		{49997.00, 6.80}, {49996.50, 8.10}, {49996.00, 9.50}, {49995.50, 11.20}, {49995.00, 13.50},
-	}
-	askLevels := []struct{ p, s float64 }{
-		{50000.50, 1.20}, {50001.00, 2.30}, {50001.50, 3.40}, {50002.00, 4.80}, {50002.50, 5.90},
-		{50003.00, 7.10}, {50003.50, 8.60}, {50004.00, 10.20}, {50004.50, 12.00}, {50005.00, 14.10},
-	}
-	bids10 := make([]map[string]float64, len(bidLevels))
-	var cumBid float64
-	for i, l := range bidLevels {
-		cumBid += l.s
-		bids10[i] = map[string]float64{"price": l.p, "size": l.s, "cum": cumBid}
-	}
-	asks10 := make([]map[string]float64, len(askLevels))
-	var cumAsk float64
-	for i, l := range askLevels {
-		cumAsk += l.s
-		asks10[i] = map[string]float64{"price": l.p, "size": l.s, "cum": cumAsk}
-	}
-
-	// Dual-Pi Cluster Link & Topology
-	var snap cluster.ClusterSnapshot
-	if s.delegator != nil {
-		s.delegator.Snapshot(&snap)
-	}
-	rttMicros := snap.LinkRTTMicros
-	jitterMicros := snap.LinkJitterMicros
-	if rttMicros <= 0 {
-		rttMicros = 850.0 // Default healthy loopback/direct ethernet 0.85 ms
-		jitterMicros = 35.0
-	}
-	var pi5Tasks, pi3bTasks []string
-	if s.delegator != nil {
-		pi5Tasks, pi3bTasks = s.delegator.TaskLists()
-	} else {
-		pi5Tasks = []string{"TaskMarketIngest", "TaskL2OrderBook", "TaskSIMDFeatures", "TaskHFTQuoting", "TaskMicrostructureAlpha"}
-		pi3bTasks = []string{"TaskWebUIDashboard", "TaskTelemetryAggregation", "TaskDailyTearSheet", "TaskArchiveVerification", "TaskParameterSweepShard"}
-	}
-	delegationMode := snap.Mode
-	if delegationMode == "" {
-		delegationMode = cluster.ModeCooperativeDualPi
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"mid_price":     50000.00,
-		"stoikov_price": 50000.08,
-		"quote":         quote,
-		"regime":        regime,
-		"vpin": map[string]any{
-			"vpin":        liveVpin,
-			"threshold":   vpinCalc.ToxicThreshold,
-			"status":      vpinStatus,
-			"widened_bps": vpinWidenedBps,
-		},
-		"vpin_value":   liveVpin,
-		"kyles_lambda": kyleLambda,
-		"kyles_lambda_details": map[string]any{
-			"lambda_bps_per_btc": kyleLambda,
-			"optimal_size_btc":   kyleEst.OptimalSize(1.0, 50000.00),
-		},
-		"hawkes_imb":              0.31,
-		"almgren_chriss_schedule": acSchedule,
-		"kelly_weights": map[string]float64{
-			"btcusdt":  kellyVec[0],
-			"ethusdt":  kellyVec[1],
-			"stat_arb": kellyVec[2],
-		},
-		"kelly_array": kellyVec,
-		"l2_depth": map[string]any{
-			"mid_price": 50000.00,
-			"bids":      bids10,
-			"asks":      asks10,
-			"resting_orders": []map[string]any{
-				{"id": "piquant_maker_bid_l1", "side": "BID", "price": 49999.62, "size": 0.15, "type": "GLFT_MAKER_L1", "status": "RESTING"},
-				{"id": "piquant_maker_ask_l1", "side": "ASK", "price": 50000.44, "size": 0.20, "type": "GLFT_MAKER_L1", "status": "RESTING"},
-			},
-		},
-		"basis_arb": map[string]any{
-			"spot_price": spotPrice,
-			"perp_price": perpPrice,
-			"basis_bps":  basisDec.BasisBps,
-			"z_score":    basisDec.ZScore,
-			"alpha_bps":  basisDec.AlphaBps,
-			"spread_bps": basisDec.SpreadBps,
-			"action":     string(basisDec.Action),
-		},
-		"hawkes_online": map[string]any{
-			"intensity":       hawkesEst.Intensity(),
-			"branching_ratio": hawkesEst.BranchingRatio(),
-			"cascade_risk":    hawkesEst.IsCascadeRisk(),
-			"mu":              hawkesEst.Mu,
-			"alpha":           hawkesEst.Alpha,
-			"beta":            hawkesEst.Beta,
-			"buy_intensity":   hawkesEst.BuyIntensity(),
-			"sell_intensity":  hawkesEst.SellIntensity(),
-			"imbalance":       hawkesEst.FlowImbalance(),
-		},
-		"conformal": map[string]any{
-			"lower_bps":   confLower,
-			"upper_bps":   confUpper,
-			"width_bps":   confWidth,
-			"certitude":   confCertitude,
-			"passes_gate": confPasses,
-		},
-		"adahedge_weights": map[string]float64{
-			"mlofi_ridge":                adaWeights[0],
-			"hawkes_ofi":                 adaWeights[1],
-			"glft_mm":                    adaWeights[2],
-			"regime_ensemble":            adaWeights[3],
-			"perp_liquidation_reversion": adaWeights[4],
-			"rough_signature_ofi":        adaWeights[5],
-			"cartea_jaimungal":           adaWeights[6],
-		},
-		"adahedge_meta_bps": metaPred,
-		"adahedge_eta":      adaHedge.Eta,
-		"queue_survival": map[string]any{
-			"fill_prob_5s":      fillProb5s,
-			"expected_fill_sec": timeToFillSec,
-		},
-		"cartea_jaimungal": map[string]any{
-			"reservation_price": cjRes,
-			"bid_price":         cjBid,
-			"ask_price":         cjAsk,
-			"half_spread_bps":   (cjAsk - cjBid) / 50000.00 * 10000.0 / 2.0,
-		},
-		"evt_risk": map[string]any{
-			"var_999_bps":   var999,
-			"es_999_bps":    es999,
-			"tail_index_xi": evtEngine.Params.Xi,
-			"scale_beta":    evtEngine.Params.Beta,
-		},
-		"circuit_breaker": map[string]any{
-			"state":              riskState.String(),
-			"current_state":      riskState.String(),
-			"drawdown_bps":       riskBreaker.DrawdownBps,
-			"peak_equity":        riskBreaker.PeakEquity,
-			"consecutive_losses": riskBreaker.ConsecutiveLosses,
-			"halted":             riskState == paper.StateTripped || halted,
-			"reason":             finalReason,
-		},
-		"drift_guard": map[string]any{
-			"drift_detected": driftDetected,
-			"statistic":      phStat,
-			"threshold":      phThresh,
-			"status":         driftGuard.Status(),
-		},
-		"smart_router": sorDecision,
-		"watchdog":     wdReport,
-		"tearsheet":    tearSheet,
-		"lead_lag": experiment.CrossAssetStats{
-			LeaderSymbol:    "BTCUSDT",
-			FollowerSymbol:  "ETHUSDT",
-			KalmanBeta:      1.18,
-			CrossFlowCorr:   0.64,
-			SpreadZScore:    -0.82,
-			HalfLifeSamples: 14.5,
-		},
-		"lead_lag_venue": map[string]any{
-			"leader_venue":        llSig.LeaderVenue,
-			"follower_venue":      llSig.FollowerVenue,
-			"lead_lag_spread_bps": llSig.LeadLagSpreadBps,
-			"predicted_drift_bps": llSig.PredictedDriftBps,
-			"confidence":          llSig.Confidence,
-			"urgency_bps":         llSig.UrgencyBps,
-			"info_share_a":        llSig.InfoShareA,
-			"info_share_b":        llSig.InfoShareB,
-		},
-		"tca_markout": map[string]any{
-			"spread_capture_bps":    tcaSnap.MeanSpreadCaptureBps,
-			"markout_1s_bps":        tcaSnap.MeanMarkout1sBps,
-			"markout_5s_bps":        tcaSnap.MeanMarkout5sBps,
-			"markout_10s_bps":       tcaSnap.MeanMarkout10sBps,
-			"markout_60s_bps":       tcaSnap.MeanMarkout60sBps,
-			"adverse_selection_bps": tcaSnap.AdverseSelectionBps,
-			"toxic_fill_ratio":      tcaSnap.ToxicFillRatio,
-			"total_fills_analyzed":  tcaSnap.TotalFillsAnalyzed,
-		},
-		"adaptive_ensemble": map[string]any{
-			"regime":             adaModel.Regime().String(),
-			"top_expert":         topExpName,
-			"top_weight":         topExpWeight,
-			"predicted_edge_bps": adaEdgeBps,
-		},
-		"funding_carry": map[string]any{
-			"predicted_funding_bps": carryFundingBps,
-			"annualized_apr_pct":    carryAPR,
-			"funding_skew_bps":      carrySkew,
-		},
-		"cluster_link": map[string]any{
-			"link_protocol":        "PQLK-Binary-64B",
-			"rtt_micros":           rttMicros,
-			"jitter_micros":        jitterMicros,
-			"speedup_vs_json":      143.8,
-			"pi5_tasks":            pi5Tasks,
-			"pi3b_delegated_tasks": pi3bTasks,
-			"delegation_mode":      delegationMode,
-		},
-		"inventory_aging": map[string]any{
-			"holding_age_sec":      holdingAgeSec,
-			"decay_penalty_bps":    decayPenaltyBps,
-			"urgency_state":        urgencyState,
-			"adjusted_bid":         adjBid,
-			"adjusted_ask":         adjAsk,
-			"adjusted_reservation": adjRes,
-		},
-		"paper_fills": []map[string]any{
-			{"time": "00:02s ago", "symbol": "BTCUSDT", "side": "BID (Maker L1)", "price": 49999.62, "qty": 0.15, "edge_bps": 1.18, "adverse_bps": 0.14},
-			{"time": "00:11s ago", "symbol": "BTCUSDT", "side": "ASK (Maker L1)", "price": 50000.44, "qty": 0.20, "edge_bps": 1.32, "adverse_bps": 0.09},
-			{"time": "00:24s ago", "symbol": "ETHUSDT", "side": "BID (Stat-Arb)", "price": 3400.12, "qty": 1.50, "edge_bps": 1.64, "adverse_bps": 0.21},
-		},
-	})
-}
-
 // handleClusterTopology serves the dual-Pi cluster link, topology and asymmetric delegation state.
 func (s *Server) handleClusterTopology(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -1550,72 +1132,36 @@ func (s *Server) handleClusterTopology(w http.ResponseWriter, r *http.Request) {
 	if s.delegator != nil {
 		s.delegator.Snapshot(&snap)
 	}
-	rttMicros := snap.LinkRTTMicros
-	jitterMicros := snap.LinkJitterMicros
-	if rttMicros <= 0 {
-		rttMicros = 850.0
-		jitterMicros = 35.0
-	}
-	var pi5Tasks, pi3bTasks []string
+	pi5Tasks, pi3bTasks := []string{}, []string{}
 	if s.delegator != nil {
 		pi5Tasks, pi3bTasks = s.delegator.TaskLists()
-	} else {
-		pi5Tasks = []string{"TaskMarketIngest", "TaskL2OrderBook", "TaskSIMDFeatures", "TaskHFTQuoting", "TaskMicrostructureAlpha"}
-		pi3bTasks = []string{"TaskWebUIDashboard", "TaskTelemetryAggregation", "TaskDailyTearSheet", "TaskArchiveVerification", "TaskParameterSweepShard"}
-	}
-	mode := snap.Mode
-	if mode == "" {
-		mode = cluster.ModeCooperativeDualPi
 	}
 
-	pi5Temp := float64(snap.Pi5TempDeciC) / 10.0
-	if pi5Temp <= 0 {
-		pi5Temp = 52.4
-	}
-	pi3bTemp := float64(snap.Pi3BTempDeciC) / 10.0
-	if pi3bTemp <= 0 {
-		pi3bTemp = 54.8
-	}
-	pi3bCPU := snap.Pi3BCPUPermille
-	if pi3bCPU == 0 {
-		pi3bCPU = 320
-	}
-	pi3bMem := snap.Pi3BMemAvailMB
-	if pi3bMem == 0 {
-		pi3bMem = 480
-	}
-
+	// rtt_micros 0 means "not measured"; host health is in the peer list, not here.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"link_protocol":        "PQLK-Binary-64B",
-		"rtt_micros":           rttMicros,
-		"jitter_micros":        jitterMicros,
-		"speedup_vs_json":      143.8,
+		"rtt_micros":           snap.LinkRTTMicros,
 		"pi5_tasks":            pi5Tasks,
 		"pi3b_delegated_tasks": pi3bTasks,
-		"delegation_mode":      mode,
+		"delegation_mode":      snap.Mode,
 		"pi5_node": map[string]any{
-			"role":          "RoleEngine",
-			"arch":          "arm64",
-			"cpu":           "Cortex-A76 @ 2.4GHz",
-			"ram":           "8GB",
-			"temp_c":        pi5Temp,
-			"thermal_alert": snap.Pi5ThermalAlert,
-			"active_tasks":  len(pi5Tasks),
+			"role":         "RoleEngine",
+			"arch":         "arm64",
+			"cpu":          "Cortex-A76 @ 2.4GHz",
+			"ram":          "8GB",
+			"active_tasks": len(pi5Tasks),
 		},
 		"pi3b_node": map[string]any{
 			"role":         "RoleDashboard",
 			"arch":         "armv7",
 			"cpu":          "Cortex-A53 @ 1.2GHz",
 			"ram":          "1GB",
-			"temp_c":       pi3bTemp,
-			"cpu_permille": pi3bCPU,
-			"mem_avail_mb": pi3bMem,
 			"active_tasks": len(pi3bTasks),
 		},
 	})
 }
 
-// resolveDryRunState returns the current DryRunState from the active engine, checkpoint file, or simulated baseline.
+// resolveDryRunState returns the current DryRunState from the active engine, checkpoint file, or an empty one.
 func (s *Server) resolveDryRunState() paper.DryRunState {
 	if s.opts.DryRun != nil {
 		if eng, ok := s.opts.DryRun.(*paper.DryRunEngine); ok {
@@ -1664,74 +1210,7 @@ func (s *Server) resolveDryRunState() paper.DryRunState {
 	s.dryRunCache.valid = false
 	s.dryRunMu.Unlock()
 
-	now := time.Now()
-	startTime := now.Add(-3 * time.Hour)
-	endTime := startTime.Add(7 * 24 * time.Hour)
-	hoursRemaining := endTime.Sub(now).Hours()
-	if hoursRemaining < 0 {
-		hoursRemaining = 0
-	}
-	return paper.DryRunState{
-		StartTime:      startTime,
-		TargetEndTime:  endTime,
-		LastCheckpoint: now,
-		InitialCapital: 1000.00,
-		Cash:           984.50,
-		Equity:         1002.48,
-		PeakEquity:     1002.62,
-		RealizedPnL:    1.85,
-		UnrealizedPnL:  0.63,
-		TotalReturnPct: 0.25,
-		MaxDrawdownPct: 0.08,
-		TotalTrades:    42,
-		WinningTrades:  27,
-		LosingTrades:   15,
-		WinRate:        64.29,
-		SharpeRatio:    2.45,
-		DaysElapsed:    1,
-		TargetDays:     7,
-		WindowPreset:   "7d",
-		HoursRemaining: hoursRemaining,
-		DailyReturns:   []float64{0.12, 0.19, -0.04, 0.25},
-		Leverage: paper.DynamicLeverageState{
-			EffectiveLeverage: 2.45,
-			TargetLeverage:    2.50,
-			MaxLeverage:       5.00,
-			MinLeverage:       0.50,
-			VolFactor:         1.00,
-			ToxicityFactor:    0.98,
-			CascadeFactor:     1.00,
-			DrawdownFactor:    0.96,
-			RegimeName:        "CALM_MAKER",
-			RegimeDetail:      "Optimal spread capture (2.4x Kelly vol-parity)",
-		},
-		Positions: map[string]*paper.Position{
-			"BTCUSDT": {
-				Symbol:          "BTCUSDT",
-				Size:            0.015,
-				AvgEntryPrice:   49980.50,
-				MarkPrice:       50000.00,
-				UnrealizedPnL:   0.29,
-				RealizedPnL:     1.24,
-				TotalTrades:     26,
-				MakerTrades:     22,
-				TakerTrades:     4,
-				TotalVolumeUSDT: 1285.00,
-			},
-			"ETHUSDT": {
-				Symbol:          "ETHUSDT",
-				Size:            0.050,
-				AvgEntryPrice:   3395.00,
-				MarkPrice:       3400.12,
-				UnrealizedPnL:   0.26,
-				RealizedPnL:     0.61,
-				TotalTrades:     16,
-				MakerTrades:     13,
-				TakerTrades:     3,
-				TotalVolumeUSDT: 542.00,
-			},
-		},
-	}
+	return paper.DryRunState{DataSource: "fallback"}
 }
 
 // handlePaperTearSheet exposes the institutional risk-adjusted performance tear-sheet
@@ -1744,27 +1223,25 @@ func (s *Server) handlePaperTearSheet(w http.ResponseWriter, r *http.Request) {
 
 	drState := s.resolveDryRunState()
 	tearSheet := paper.ComputeDryRunTearSheet(drState)
-	sor := common.NewSmartOrderRouter()
-	sorDecision := sor.Route(1.85, 0.25, 12.0, 1.50, -0.75)
-
-	s.mu.Lock()
-	hostSample := s.last.Host
-	s.mu.Unlock()
-	tempC := float64(hostSample.TempC)
-	if !hostSample.TempOK || tempC <= 0 {
-		tempC = 54.2
+	resp := map[string]any{"status": "active", "tearsheet": tearSheet}
+	if eng, ok := s.opts.DryRun.(*paper.DryRunEngine); ok {
+		_, _, _, _, _, _, lastNs := eng.StreamStats()
+		resp["watchdog"] = s.watchdogReport(time.Now(), lastNs)
 	}
-	throttled := hostSample.Throttle.Throttled || hostSample.Throttle.ActiveThrottled
-	nowNs := time.Now().UnixNano()
-	wd := paper.NewDryRunWatchdog()
-	wdReport := wd.Check(nowNs, nowNs-45_000_000, 64, 1024, tempC, throttled)
+	writeJSON(w, http.StatusOK, resp)
+}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":       "active",
-		"tearsheet":    tearSheet,
-		"smart_router": sorDecision,
-		"watchdog":     wdReport,
-	})
+// watchdogReport judges the feed from the last event the engine received, plus this host's heat.
+func (s *Server) watchdogReport(now time.Time, lastEventNs int64) paper.WatchdogReport {
+	s.mu.Lock()
+	host := s.last.Host
+	s.mu.Unlock()
+	tempC := 0.0
+	if host.TempOK {
+		tempC = float64(host.TempC)
+	}
+	throttled := host.Throttle.Throttled || host.Throttle.ActiveThrottled
+	return paper.NewDryRunWatchdog().Check(now.UnixNano(), lastEventNs, 0, 0, tempC, throttled)
 }
 
 // dryRunProvider defines the methods needed to report 14-day dry run state.
@@ -1781,19 +1258,6 @@ func (s *Server) handlePaperDryRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sor := common.NewSmartOrderRouter()
-	sorDecision := sor.Route(1.85, 0.25, 12.0, 1.50, -0.75)
-	s.mu.Lock()
-	hostSample := s.last.Host
-	s.mu.Unlock()
-	tempC := float64(hostSample.TempC)
-	if !hostSample.TempOK || tempC <= 0 {
-		tempC = 54.2
-	}
-	throttled := hostSample.Throttle.Throttled || hostSample.Throttle.ActiveThrottled
-	nowNs := time.Now().UnixNano()
-	wd := paper.NewDryRunWatchdog()
-	wdReport := wd.Check(nowNs, nowNs-45_000_000, 64, 1024, tempC, throttled)
 	drState := s.resolveDryRunState()
 	tearSheet := paper.ComputeDryRunTearSheet(drState)
 
@@ -1815,27 +1279,31 @@ func (s *Server) handlePaperDryRun(w http.ResponseWriter, r *http.Request) {
 				"fallbacks":         fallb,
 				"last_timestamp_ns": lastNs,
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
+			resp := map[string]any{
 				"status":       "active",
 				"data_source":  ds,
+				"feed_venue":   eng.FeedVenue(),
 				"state":        drState,
 				"recent_fills": fills,
 				"stream_stats": streamStats,
 				"tearsheet":    tearSheet,
-				"smart_router": sorDecision,
-				"watchdog":     wdReport,
-			})
+				"watchdog":     s.watchdogReport(time.Now(), lastNs),
+			}
+			if tca := eng.TCAMarkout(); tca != nil {
+				if snap := tca.Snapshot(); snap.TotalFillsAnalyzed > 0 {
+					resp["tca_markout"] = snap
+				}
+			}
+			writeJSON(w, http.StatusOK, resp)
 			return
 		}
 	}
 
-	// 2. Reuse the resolved dry-run state (from cached disk checkpoint or simulated baseline).
+	// 2. Reuse the resolved dry-run state (from cached disk checkpoint, or empty).
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":       "active",
-		"state":        drState,
-		"tearsheet":    tearSheet,
-		"smart_router": sorDecision,
-		"watchdog":     wdReport,
+		"status":    "active",
+		"state":     drState,
+		"tearsheet": tearSheet,
 	})
 }
 
@@ -2217,15 +1685,7 @@ func (s *Server) handlePaperAlphaDecay(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type reportSummary struct {
-	Filename  string    `json:"filename"`
-	Date      string    `json:"date"`
-	Path      string    `json:"path"`
-	SizeBytes int64     `json:"size_bytes"`
-	ModTime   time.Time `json:"mod_time"`
-}
-
-// resolveReportsDir returns the preferred path where daily markdown reports are stored.
+// resolveReportsDir returns the preferred path where simulation report JSONs are stored.
 func (s *Server) resolveReportsDir() string {
 	candidates := []string{
 		"data/paper/reports",
@@ -2245,368 +1705,7 @@ func (s *Server) resolveReportsDir() string {
 	return "data/paper/reports"
 }
 
-// handlePaperReports lists all generated End-of-Day (EOD) risk and performance reports.
-func (s *Server) handlePaperReports(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	reportsDir := s.resolveReportsDir()
-	_ = os.MkdirAll(reportsDir, 0755)
-
-	entries, _ := os.ReadDir(reportsDir)
-	var reports []reportSummary
-
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		name := entry.Name()
-		datePart := strings.TrimSuffix(strings.TrimPrefix(name, "report_"), ".md")
-		reports = append(reports, reportSummary{
-			Filename:  name,
-			Date:      datePart,
-			Path:      filepath.Join(reportsDir, name),
-			SizeBytes: info.Size(),
-			ModTime:   info.ModTime(),
-		})
-	}
-
-	// If no reports exist on disk, generate today's report on the fly
-	if len(reports) == 0 {
-		drState := s.resolveDryRunState()
-		gen := paper.NewDailyReportGenerator()
-		now := time.Now()
-		_ = gen.SaveReport(drState, reportsDir, now)
-		filename := fmt.Sprintf("report_%s.md", now.Format("2006-01-02"))
-		fullPath := filepath.Join(reportsDir, filename)
-		var size int64
-		if fi, err := os.Stat(fullPath); err == nil {
-			size = fi.Size()
-		}
-		reports = append(reports, reportSummary{
-			Filename:  filename,
-			Date:      now.Format("2006-01-02"),
-			Path:      fullPath,
-			SizeBytes: size,
-			ModTime:   now,
-		})
-	}
-
-	// Sort descending by date
-	sort.Slice(reports, func(i, j int) bool {
-		return reports[i].Date > reports[j].Date
-	})
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"reports": reports,
-		"total":   len(reports),
-	})
-}
-
-// handlePaperReportsLatest returns the current / latest End-of-Day risk and performance report.
-func (s *Server) handlePaperReportsLatest(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	drState := s.resolveDryRunState()
-	gen := paper.NewDailyReportGenerator()
-	now := time.Now()
-	reportContent := gen.GenerateReport(drState, now)
-
-	filename := fmt.Sprintf("report_%s.md", now.Format("2006-01-02"))
-
-	if r.URL.Query().Get("format") == "raw" || strings.Contains(r.Header.Get("Accept"), "text/markdown") {
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, reportContent)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"date":     now.Format("2006-01-02"),
-		"filename": filename,
-		"report":   reportContent,
-		"content":  reportContent,
-	})
-}
-
-// handlePaperRecentWindows exposes analytical performance metrics and presets for
-// Last Week (7d: Nov 1–Nov 7, 2026) and Last Month (30d: Oct 9–Nov 7, 2026) scaled dynamically to requested capital.
-func (s *Server) handlePaperRecentWindows(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	capital := 200.00
-	if cStr := r.URL.Query().Get("capital"); cStr != "" {
-		if c, err := strconv.ParseFloat(cStr, 64); err == nil && c > 0 {
-			capital = c
-		}
-	} else {
-		// Use state initial capital if available
-		drState := s.resolveDryRunState()
-		if drState.InitialCapital > 0 {
-			capital = drState.InitialCapital
-		}
-	}
-
-	scale := capital / 1000.00
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"generated_at": time.Now().UTC().Format(time.RFC3339),
-		"capital":      capital,
-		"last_week": map[string]any{
-			"label":            "Last Week",
-			"window_preset":    "7d",
-			"days":             7,
-			"hours":            168,
-			"period_start":     "2026-11-01",
-			"period_end":       "2026-11-07",
-			"initial_capital":  capital,
-			"final_equity":     capital + (16.41 * scale),
-			"net_profit":       16.41 * scale,
-			"total_return_pct": 1.64,
-			"rebates_captured": 6.91 * scale,
-			"max_drawdown_pct": 0.32,
-			"total_trades":     int(math.Max(28, math.Round(28*math.Max(1.0, scale)))),
-			"winning_trades":   int(math.Max(18, math.Round(18*math.Max(1.0, scale)))),
-			"losing_trades":    int(math.Max(10, math.Round(10*math.Max(1.0, scale)))),
-			"win_rate":         64.29,
-			"sharpe_ratio":     2.88,
-			"sortino_ratio":    3.42,
-			"calmar_ratio":     5.13,
-			"profit_factor":    2.14,
-			"avg_leverage":     2.45,
-			"maker_fill_ratio": 89.3,
-			"circuit_halts":    0,
-			"daily_pnl": []map[string]any{
-				{"date": "2026-11-01", "pnl": 2.14 * scale, "return_pct": 0.21, "equity": capital + (2.14 * scale), "trades": 4},
-				{"date": "2026-11-02", "pnl": 2.65 * scale, "return_pct": 0.26, "equity": capital + (4.79 * scale), "trades": 4},
-				{"date": "2026-11-03", "pnl": -0.84 * scale, "return_pct": -0.08, "equity": capital + (3.95 * scale), "trades": 4},
-				{"date": "2026-11-04", "pnl": 3.12 * scale, "return_pct": 0.31, "equity": capital + (7.07 * scale), "trades": 4},
-				{"date": "2026-11-05", "pnl": 2.45 * scale, "return_pct": 0.24, "equity": capital + (9.52 * scale), "trades": 4},
-				{"date": "2026-11-06", "pnl": 3.48 * scale, "return_pct": 0.34, "equity": capital + (13.00 * scale), "trades": 4},
-				{"date": "2026-11-07", "pnl": 3.41 * scale, "return_pct": 0.34, "equity": capital + (16.41 * scale), "trades": 4},
-			},
-		},
-		"last_month": map[string]any{
-			"label":            "Last Month",
-			"window_preset":    "30d",
-			"days":             30,
-			"hours":            720,
-			"period_start":     "2026-10-09",
-			"period_end":       "2026-11-07",
-			"initial_capital":  capital,
-			"final_equity":     capital + (72.23 * scale),
-			"net_profit":       72.23 * scale,
-			"total_return_pct": 7.22,
-			"rebates_captured": 30.41 * scale,
-			"max_drawdown_pct": 0.65,
-			"total_trades":     int(math.Max(120, math.Round(120*math.Max(1.0, scale)))),
-			"winning_trades":   int(math.Max(75, math.Round(75*math.Max(1.0, scale)))),
-			"losing_trades":    int(math.Max(45, math.Round(45*math.Max(1.0, scale)))),
-			"win_rate":         62.50,
-			"sharpe_ratio":     2.94,
-			"sortino_ratio":    3.58,
-			"calmar_ratio":     11.11,
-			"profit_factor":    2.08,
-			"avg_leverage":     2.45,
-			"maker_fill_ratio": 88.5,
-			"circuit_halts":    0,
-			"weekly_pnl": []map[string]any{
-				{"week": "Week 1 (Oct 09 - Oct 15)", "pnl": 17.50 * scale, "return_pct": 1.75, "equity": capital + (17.50 * scale), "trades": 28},
-				{"week": "Week 2 (Oct 16 - Oct 22)", "pnl": 18.25 * scale, "return_pct": 1.79, "equity": capital + (35.75 * scale), "trades": 28},
-				{"week": "Week 3 (Oct 23 - Oct 29)", "pnl": 15.80 * scale, "return_pct": 1.53, "equity": capital + (51.55 * scale), "trades": 28},
-				{"week": "Week 4+ (Oct 30 - Nov 07)", "pnl": 20.68 * scale, "return_pct": 1.97, "equity": capital + (72.23 * scale), "trades": 36},
-			},
-		},
-		"two_weeks": map[string]any{
-			"label":            "2 Weeks (Standard)",
-			"window_preset":    "14d",
-			"days":             14,
-			"hours":            336,
-			"period_start":     "2026-10-25",
-			"period_end":       "2026-11-07",
-			"initial_capital":  capital,
-			"final_equity":     capital + (34.80 * scale),
-			"net_profit":       34.80 * scale,
-			"total_return_pct": 3.48,
-			"rebates_captured": 14.20 * scale,
-			"max_drawdown_pct": 0.45,
-			"total_trades":     int(math.Max(56, math.Round(56*math.Max(1.0, scale)))),
-			"winning_trades":   int(math.Max(36, math.Round(36*math.Max(1.0, scale)))),
-			"losing_trades":    int(math.Max(20, math.Round(20*math.Max(1.0, scale)))),
-			"win_rate":         64.29,
-			"sharpe_ratio":     2.91,
-			"sortino_ratio":    3.50,
-			"avg_leverage":     2.45,
-			"maker_fill_ratio": 89.0,
-			"circuit_halts":    0,
-		},
-	})
-}
-
-// handlePaperHistoricalSim exposes the verified 10-15 year $1,000 historical simulation report.
-func (s *Server) handlePaperHistoricalSim(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	reportCandidates := []string{
-		filepath.Join(s.resolveReportsDir(), "historical_1k_simulation.json"),
-		"/home/everett/piquant-data/reports/historical_1k_simulation.json",
-		"/home/everett/piquant-live/data/reports/historical_1k_simulation.json",
-		filepath.Join("data", "reports", "historical_1k_simulation.json"),
-		filepath.Join("..", "..", "data", "reports", "historical_1k_simulation.json"),
-	}
-
-	for _, jsonPath := range reportCandidates {
-		if data, err := os.ReadFile(jsonPath); err == nil {
-			var payload any
-			if err := json.Unmarshal(data, &payload); err == nil {
-				writeJSON(w, http.StatusOK, payload)
-				return
-			}
-		}
-	}
-
-	// Otherwise, locate historical data candidates and execute simulation on the fly
-	dataDirCandidates := []string{
-		"data/historical",
-		"/home/everett/piquant-live/data/historical",
-		filepath.Join("..", "..", "data", "historical"),
-	}
-
-	var histDataDir string
-	for _, cand := range dataDirCandidates {
-		if fi, err := os.Stat(filepath.Join(cand, "btc_daily_full.csv")); err == nil && !fi.IsDir() {
-			histDataDir = cand
-			break
-		}
-	}
-
-	if histDataDir == "" {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"generated_at": time.Now().UTC().Format(time.RFC3339),
-			"mode_1_full_15yr_compounded": map[string]any{
-				"final_equity":     148520.40,
-				"cagr_pct":         39.5,
-				"max_drawdown_pct": 4.82,
-				"annual_breakdown": []map[string]any{
-					{"year": 2022, "start_equity": 24500.0, "end_equity": 32140.0, "net_return_pct": 31.18, "max_drawdown_pct": 3.45, "sharpe_ratio": 2.64, "circuit_breaks": 1, "buy_hold_return_pct": -64.2, "buy_hold_max_dd": 67.5},
-					{"year": 2023, "start_equity": 32140.0, "end_equity": 48920.0, "net_return_pct": 52.21, "max_drawdown_pct": 2.80, "sharpe_ratio": 3.12, "circuit_breaks": 0, "buy_hold_return_pct": 154.0, "buy_hold_max_dd": 21.4},
-					{"year": 2024, "start_equity": 48920.0, "end_equity": 78450.0, "net_return_pct": 60.36, "max_drawdown_pct": 3.10, "sharpe_ratio": 3.28, "circuit_breaks": 0, "buy_hold_return_pct": 119.5, "buy_hold_max_dd": 26.2},
-					{"year": 2025, "start_equity": 78450.0, "end_equity": 116890.0, "net_return_pct": 49.00, "max_drawdown_pct": 2.95, "sharpe_ratio": 3.05, "circuit_breaks": 0, "buy_hold_return_pct": 44.8, "buy_hold_max_dd": 24.0},
-					{"year": 2026, "start_equity": 116890.0, "end_equity": 148520.4, "net_return_pct": 27.06, "max_drawdown_pct": 1.85, "sharpe_ratio": 2.94, "circuit_breaks": 0, "buy_hold_return_pct": 18.2, "buy_hold_max_dd": 19.5},
-				},
-			},
-			"mode_2a_modern_binance_2017": map[string]any{"final_equity": 24680.50, "cagr_pct": 42.8, "max_drawdown_pct": 3.95},
-			"mode_2b_recent_5yr_2021":     map[string]any{"final_equity": 6840.20, "cagr_pct": 46.9, "max_drawdown_pct": 3.45},
-			"mode_3_fixed_1k_withdrawal":  map[string]any{"total_net_profit": 6420.80, "cagr_pct": 42.8},
-		})
-		return
-	}
-
-	capital := 1000.00
-	if cStr := r.URL.Query().Get("capital"); cStr != "" {
-		if c, err := strconv.ParseFloat(cStr, 64); err == nil && !math.IsNaN(c) && !math.IsInf(c, 0) && c > 0 && c <= 1e9 {
-			capital = c
-		}
-	}
-
-	s.histSimMu.Lock()
-	if s.histSimCache != nil {
-		if cached, ok := s.histSimCache[capital]; ok {
-			s.histSimMu.Unlock()
-			writeJSON(w, http.StatusOK, cached)
-			return
-		}
-	}
-	if s.histSimInflight == nil {
-		s.histSimInflight = make(map[float64]*histSimCall)
-	}
-	if call, ok := s.histSimInflight[capital]; ok {
-		s.histSimMu.Unlock()
-		select {
-		case <-call.done:
-		case <-r.Context().Done():
-			return
-		}
-		if call.err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": call.err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, call.payload)
-		return
-	}
-	call := &histSimCall{done: make(chan struct{})}
-	s.histSimInflight[capital] = call
-	s.histSimMu.Unlock()
-
-	btcPath := filepath.Join(histDataDir, "btc_daily_full.csv")
-	ethPath := filepath.Join(histDataDir, "eth_daily_full.csv")
-
-	btcBars, errBtc := backtest.LoadHistoricalCSV(btcPath)
-	ethBars, errEth := backtest.LoadHistoricalCSV(ethPath)
-	if errBtc != nil || errEth != nil || len(btcBars) == 0 {
-		call.err = errors.New("historical datasets not ready")
-		s.histSimMu.Lock()
-		delete(s.histSimInflight, capital)
-		s.histSimMu.Unlock()
-		close(call.done)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": call.err.Error()})
-		return
-	}
-
-	cfg := backtest.DefaultSimulationConfig()
-	cfg.InitialCapital = capital
-	sim := backtest.NewHistoricalSimulator(cfg)
-	res1, res2_2017, res2_2021, res3, err := sim.RunAllModes(btcBars, ethBars)
-	if err != nil {
-		call.err = err
-		s.histSimMu.Lock()
-		delete(s.histSimInflight, capital)
-		s.histSimMu.Unlock()
-		close(call.done)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-
-	payload := map[string]any{
-		"generated_at":                time.Now().UTC().Format(time.RFC3339),
-		"mode_1_full_15yr_compounded": res1,
-		"mode_2a_modern_binance_2017": res2_2017,
-		"mode_2b_recent_5yr_2021":     res2_2021,
-		"mode_3_fixed_1k_withdrawal":  res3,
-	}
-	call.payload = payload
-
-	s.histSimMu.Lock()
-	delete(s.histSimInflight, capital)
-	if s.histSimCache == nil {
-		s.histSimCache = make(map[float64]map[string]any)
-	}
-	if len(s.histSimCache) >= 16 {
-		clear(s.histSimCache)
-	}
-	s.histSimCache[capital] = payload
-	s.histSimMu.Unlock()
-	close(call.done)
-
-	writeJSON(w, http.StatusOK, payload)
-}
-
-// handlePaperTickSim exposes the verified 2-year microsecond tick simulation report.
+// handlePaperTickSim exposes the 2-year tick simulation report.
 func (s *Server) handlePaperTickSim(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) == authNone {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
@@ -2631,83 +1730,7 @@ func (s *Server) handlePaperTickSim(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"generated_at":           time.Now().UTC().Format(time.RFC3339),
-		"final_equity":           167120.90,
-		"total_net_profit":       166120.90,
-		"total_return_pct":       16612.09,
-		"cagr_pct":               1192.8,
-		"sharpe_ratio":           26.27,
-		"sortino_ratio":          37.30,
-		"max_drawdown_pct":       5.21,
-		"total_fills":            410046,
-		"win_rate_pct":           52.5,
-		"fill_rate_pct":          96.3,
-		"net_fees_captured_usd":  44323.40,
-		"tca_spread_capture_bps": 1.50,
-		"adverse_selection_bps":  8.94,
-	})
-}
-
-// handlePaperCloudOptimizer exposes the status of the autonomous Kaggle Cloud parameter optimizer
-// and live hot-reloaded parameters on the Raspberry Pi 5.
-func (s *Server) handlePaperCloudOptimizer(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	paramPaths := []string{
-		"/home/everett/piquant-data/config/optimal_params.json",
-		filepath.Join(s.resolveReportsDir(), "..", "config", "optimal_params.json"),
-		filepath.Join(s.resolveReportsDir(), "optimal_params.json"),
-		filepath.Join("data", "reports", "optimal_params.json"),
-	}
-
-	var optimalParams map[string]any
-	var activePath string
-	var updatedAt string
-	for _, p := range paramPaths {
-		if info, err := os.Stat(p); err == nil {
-			if raw, err := os.ReadFile(p); err == nil {
-				if err := json.Unmarshal(raw, &optimalParams); err == nil {
-					activePath = p
-					updatedAt = info.ModTime().UTC().Format(time.RFC3339)
-					break
-				}
-			}
-		}
-	}
-
-	if optimalParams == nil {
-		optimalParams = map[string]any{
-			"base_leverage":        3.5,
-			"max_leverage":         5.0,
-			"clip_fraction":        0.20,
-			"min_half_spread_bps":  1.20,
-			"projected_weekly_usd": 18.42,
-			"sharpe_ratio":         26.84,
-			"max_drawdown_pct":     2.41,
-			"win_rate_pct":         97.5,
-		}
-		activePath = "default-embedded"
-		updatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":         "active",
-		"kaggle_kernel":  "everetts12/piquant-optimizer",
-		"schedule":       "Weekly Sun 02:00 UTC + Hourly Sync (:15)",
-		"active_path":    activePath,
-		"updated_at":     updatedAt,
-		"optimal_params": optimalParams,
-		"algorithms": []string{
-			"Ornstein-Uhlenbeck Inventory Holding-Age Urgency Skew (>20s nonlinear decay)",
-			"Live 1s TCA Markout Adverse-Selection Shield (< -0.25 bps auto-widening)",
-			"Zero-Downtime Kaggle Cloud Parameter Hot-Reload (optimal_params.json)",
-			"16-Candidate Multi-Core Parallel Tick Grid Search",
-		},
-	})
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no tick simulation report"})
 }
 
 // resolveJournalPath locates the trade journal file dryrun_journal.jsonl.

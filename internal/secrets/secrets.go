@@ -3,18 +3,17 @@
 //
 // # What is stored
 //
-// PiQuant's research engine needs no credential at all: market data is public,
-// the replay reads local files, and no order is ever submitted. What a
-// deployment does need is:
+// PiQuant's research and paper engines need no credential at all: market data
+// is public and replay reads local files. What a deployment typically needs is:
 //
 //	dashboard_token   the token that protects the Pi 3B dashboard
 //	peer_token        the shared secret the Pi 5 and Pi 3B use to recognise
 //	                  each other when auto-discovery is enabled
 //
-// The store is deliberately generic (any name/value pair may be held) but the
-// setup flow only asks for those two. Exchange trading credentials are out of
-// scope by design: this application must never connect to an exchange account,
-// and a trade-only key stored here could not be used by anything in the tree.
+// The store is deliberately generic (any name/value pair may be held); the setup
+// flow asks for dashboard_token and peer_token, while optional live exchange
+// credentials can also be stored here for internal/execution/coinbase_spot.go
+// (which can place real orders only when explicitly armed behind its safety gates).
 //
 // # Safety properties
 //

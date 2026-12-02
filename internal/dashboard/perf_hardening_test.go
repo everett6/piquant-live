@@ -258,31 +258,6 @@ func TestNewsPipelineSingleton(t *testing.T) {
 	}
 }
 
-func TestPaperReportsLatestNoDiskWriteOnGet(t *testing.T) {
-	dataDir := t.TempDir()
-	s := newTestServer(t, func(o *Options) {
-		o.DataDirs = []string{dataDir}
-	})
-	authHdr := map[string]string{"Authorization": "Bearer " + peerToken}
-
-	rec := get(t, s.Handler(), http.MethodGet, "/api/paper/reports/latest", authHdr, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("/api/paper/reports/latest got %d, want 200", rec.Code)
-	}
-	var body map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode /api/paper/reports/latest: %v", err)
-	}
-	if s, ok := body["report"].(string); !ok || s == "" {
-		t.Fatalf("expected non-empty report string")
-	}
-
-	reportsDir := filepath.Join(dataDir, "paper", "reports")
-	if entries, err := os.ReadDir(reportsDir); err == nil && len(entries) > 0 {
-		t.Fatalf("GET /api/paper/reports/latest should not write files to %s, found %d", reportsDir, len(entries))
-	}
-}
-
 func TestDatasetBoundsValidation(t *testing.T) {
 	dataDir := t.TempDir()
 	s := newTestServer(t, func(o *Options) {

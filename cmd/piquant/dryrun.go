@@ -46,7 +46,6 @@ type dryRunFlags struct {
 	enableTaker       bool
 	debug             bool
 	statusOnly        bool
-	reportOnly        bool
 	watch             bool
 	live              bool
 	enableFallback    bool
@@ -117,7 +116,6 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.BoolVar(&f.enableNews, "enable-news", true, "enable macro and micro news intelligence pipeline with time-decay & exploit defense (default true)")
 	fs.BoolVar(&f.cleanReset, "reset", false, "reset cumulative historical win/loss stats and trade count on start")
 	fs.BoolVar(&f.statusOnly, "status", false, "print terminal summary of active dry run and exit")
-	fs.BoolVar(&f.reportOnly, "report", false, "generate and print institutional EOD risk & tear-sheet report and exit")
 	fs.BoolVar(&f.watch, "watch", false, "attach live updating Bloomberg/HFT Terminal UI (TUI) monitor")
 	fs.BoolVar(&f.live, "live", false, "alias for --watch")
 	fs.BoolVar(&f.enableFallback, "fallback", false, "flag the feed as fallback while it is offline or stale: no quoting, frozen marks, no synthetic prices (default false)")
@@ -305,11 +303,6 @@ func runDryRun(ctx context.Context, args []string) error {
 
 	stateFile := filepath.Join(dDir, "paper", "dryrun_state.json")
 
-	// If --report is requested, print Markdown EOD tear-sheet report and return
-	if f.reportOnly {
-		return printDailyReport(stateFile, dDir)
-	}
-
 	// If --watch or --live is requested, launch live updating Terminal UI (TUI)
 	if f.watch || f.live {
 		var monitorArgs []string
@@ -490,6 +483,8 @@ func runDryRun(ctx context.Context, args []string) error {
 	paperCfg.MonthlyTargetPct = f.monthlyTarget
 	paperCfg.TargetWinRatePct = f.targetWinRate
 	// Recalibration publishes through the hot-reload file, so it implies reading it unless refused explicitly.
+	paperCfg.AutoRecalibrate = f.autoRecalibrate
+	paperCfg.FeedVenue = feed
 	paperCfg.DisableCloudParams = !(f.cloudParams || (f.autoRecalibrate && !setFlags["cloud-params"]))
 	if f.orderLatencyMs > 0 {
 		paperCfg.OrderLatency = time.Duration(f.orderLatencyMs * float64(time.Millisecond))
@@ -808,37 +803,6 @@ func printDryRunStatus(stateFile string, showDebug ...bool) error {
 			sym, pos.Size, pos.AvgEntryPrice, pos.MarkPrice, pos.UnrealizedPnL, pos.TotalTrades, stopInfo, holdInfo)
 	}
 	fmt.Println("=======================================================")
-	return nil
-}
-
-func printDailyReport(stateFile, dDir string) error {
-	var st paper.DryRunState
-	if data, err := os.ReadFile(stateFile); err == nil && len(data) > 0 {
-		_ = json.Unmarshal(data, &st)
-	} else {
-		// Provide default initialized institutional baseline if no state file exists yet
-		st = paper.DryRunState{
-			StartTime:      time.Now().Add(-24 * time.Hour),
-			TargetEndTime:  time.Now().Add(13 * 24 * time.Hour),
-			InitialCapital: 100000.00,
-			Cash:           100000.00,
-			Equity:         100000.00,
-			PeakEquity:     100000.00,
-			DaysElapsed:    1,
-			HoursRemaining: 312.0,
-			DataSource:     "live",
-		}
-	}
-
-	gen := paper.NewDailyReportGenerator()
-	now := time.Now()
-	report := gen.GenerateReport(st, now)
-
-	// Save to reports dir if possible
-	reportsDir := filepath.Join(dDir, "paper", "reports")
-	_ = gen.SaveReport(st, reportsDir, now)
-
-	fmt.Print(report)
 	return nil
 }
 

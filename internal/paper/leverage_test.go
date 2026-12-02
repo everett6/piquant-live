@@ -1,7 +1,11 @@
 package paper
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestDynamicLeverageController_CalmRegime(t *testing.T) {
@@ -87,5 +91,79 @@ func TestDynamicLeverageController_MultiAssetSizing(t *testing.T) {
 	bnbQty := ctrl.ComputeOrderSizeForSymbol("BNBUSDT", equity, lev, 580.0, numCoins)
 	if bnbQty <= 0 {
 		t.Errorf("expected positive BNB qty, got %.2f", bnbQty)
+	}
+}
+
+func TestSharedFillAccountingMakerAndTaker(t *testing.T) {
+	dir := t.TempDir()
+	cfg := DefaultDryRunConfig(dir)
+	cfg.InitialCapital = 1000.0
+	cfg.Symbols = []string{"BTCUSDT"}
+	cfg.StateFile = filepath.Join(dir, "state.json")
+	cfg.JournalFile = filepath.Join(dir, "journal.jsonl")
+	cfg.DataDir = dir
+	cfg.MakerFeeBps = 2.0
+	cfg.TakerFeeBps = 5.0
+	cfg.KylesLambda = 0.0
+	cfg.ZeroFeeMaker = false
+
+	eng, err := NewDryRunEngine(cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("NewDryRunEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	// Test maker open + partial close, then taker close through shared applyFillLocked.
+	eng.mu.Lock()
+	eng.executeMakerFillLocked("BTCUSDT", 100.0, 2.0, "BUY", 1.0, "TEST_MAKER")
+	pos := eng.state.Positions["BTCUSDT"]
+	if pos == nil || pos.Size != 2.0 || pos.AvgEntryPrice != 100.0 || pos.MakerTrades != 1 {
+		t.Fatalf("unexpected position after maker buy: %+v", pos)
+	}
+	eng.executeMakerFillLocked("BTCUSDT", 110.0, 1.0, "SELL", 1.0, "TEST_MAKER_EXIT")
+	if pos.Size != 1.0 || pos.TotalTrades != 2 {
+		t.Fatalf("unexpected position after partial maker sell: %+v", pos)
+	}
+	eng.applyFillLocked(fillParams{
+		symbol: "BTCUSDT", price: 110.0, qty: 1.0, side: "SELL",
+		role: "TAKER", feeUSDT: 110.0 * 1.0 * 5e-4, strategy: "TEST_TAKER_EXIT",
+		closeSource: "TAKER_FILL", midPrice: 110.0,
+	})
+	if pos.Size != 0.0 || pos.TakerTrades != 1 || pos.TotalTrades != 3 {
+		t.Fatalf("unexpected position after taker close: %+v", pos)
+	}
+	// Gross PnL: +$10 * 2 = +$20. Fees: maker open 200*2bps=0.04 + maker close 110*2bps=0.022 + taker close 110*5bps=0.055 = 0.117
+	wantPnL := 20.0 - (0.04 + 0.022 + 0.055)
+	if diff := eng.state.RealizedPnL - wantPnL; diff < -1e-6 || diff > 1e-6 {
+		t.Fatalf("RealizedPnL = %.6f, want %.6f", eng.state.RealizedPnL, wantPnL)
+	}
+	eng.mu.Unlock()
+}
+
+func TestStaleRecalibErrorClearedAtStartupWhenDisabled(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "state.json")
+	stale := `{"initial_capital":200,"cash":200,"equity":200,"peak_equity":200,"self_adaptation":{"status":"RECALIB_ERROR: no ticks"},"positions":{}}`
+	if err := os.WriteFile(stateFile, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := DefaultDryRunConfig(dir)
+	cfg.InitialCapital = 200.0
+	cfg.StateFile = stateFile
+	cfg.JournalFile = filepath.Join(dir, "journal.jsonl")
+	cfg.DataDir = dir
+	cfg.AutoRecalibrate = false
+	cfg.TargetDuration = 14 * 24 * time.Hour
+
+	eng, err := NewDryRunEngine(cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("NewDryRunEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	st := eng.State()
+	if strings.Contains(st.SelfAdaptation.Status, "RECALIB_ERROR") {
+		t.Fatalf("expected stale RECALIB_ERROR to be cleared at startup, got %q", st.SelfAdaptation.Status)
 	}
 }

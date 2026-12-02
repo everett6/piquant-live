@@ -1,119 +1,71 @@
 package backtest
 
 import (
+	"math"
 	"os"
-	"path/filepath"
 	"testing"
+	"time"
 )
 
-func TestHistoricalSimulatorAllModes(t *testing.T) {
-	dataDir := filepath.Join("..", "..", "data", "historical")
-	reportsDir := t.TempDir()
-
-	btcPath := filepath.Join(dataDir, "btc_daily_full.csv")
-	ethPath := filepath.Join(dataDir, "eth_daily_full.csv")
-
-	btcBars, err := LoadHistoricalCSV(btcPath)
-	if err != nil || len(btcBars) == 0 {
-		t.Fatalf("Failed to load BTC historical bars: %v", err)
+// syntheticBars makes a wavy price path, so trends, regimes and breaker trips all occur.
+func syntheticBars(n int) []HistoricalBar {
+	bars := make([]HistoricalBar, n)
+	price, day := 100.0, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range bars {
+		ret := 0.03 * math.Sin(float64(i)/4)
+		next := price * (1 + ret)
+		bars[i] = HistoricalBar{
+			Date: day.AddDate(0, 0, i).Format("2006-01-02"),
+			Open: price, Close: next,
+			High: math.Max(price, next) * 1.002, Low: math.Min(price, next) * 0.998,
+			Volume: 1e6, QuoteVol: 1e6 * next,
+		}
+		price = next
 	}
+	return bars
+}
 
-	ethBars, err := LoadHistoricalCSV(ethPath)
-	if err != nil || len(ethBars) == 0 {
-		t.Fatalf("Failed to load ETH historical bars: %v", err)
+func TestHistoricalSimPositionIgnoresItsOwnBar(t *testing.T) {
+	sim := NewHistoricalSimulator(DefaultSimulationConfig())
+	run := func(bars []HistoricalBar) SimulationResult {
+		return sim.RunSimulation(bars, nil, ModeFull15YearCompounded, "")
 	}
+	for n := 25; n <= 80; n++ {
+		a, b := syntheticBars(n), syntheticBars(n)
+		last := &b[n-1]
+		last.Close, last.Low, last.QuoteVol = last.Open*0.5, last.Open*0.4, 1000
+		ra, rb := run(a), run(b)
+		pa, pb := ra.DailyEquityCurve[len(ra.DailyEquityCurve)-1], rb.DailyEquityCurve[len(rb.DailyEquityCurve)-1]
+		if pa.Regime != pb.Regime || pa.CircuitState != pb.CircuitState || ra.TotalVolumeUSD != rb.TotalVolumeUSD {
+			t.Fatalf("bar %d changed its own position: %+v/%v vs %+v/%v", n, pa, ra.TotalVolumeUSD, pb, rb.TotalVolumeUSD)
+		}
+	}
+	// A crash on a day held long must cost its full size, not a capped 1.5 %.
+	a := syntheticBars(31)
+	for i := range a {
+		a[i].Open = 100 + float64(i)
+		a[i].Close, a[i].High, a[i].Low = a[i].Open+1, a[i].Open+1, a[i].Open
+	}
+	a[30].Close, a[30].Low = a[30].Open*0.5, a[30].Open*0.5
+	res := run(a)
+	if d := res.DailyEquityCurve[len(res.DailyEquityCurve)-1]; d.CircuitState != "NORMAL" || d.DailyReturnPct > -40 {
+		t.Fatalf("a 50 %% loss while long and NORMAL gave %s %.2f %%", d.CircuitState, d.DailyReturnPct)
+	}
+}
 
-	cfg := DefaultSimulationConfig()
-	cfg.InitialCapital = 1000.00
-
-	sim := NewHistoricalSimulator(cfg)
-	res1, res2_2017, res2_2021, res3, err := sim.RunAllModes(btcBars, ethBars)
+func TestHistoricalReportFiles(t *testing.T) {
+	bars := syntheticBars(60)
+	r1, r2, r3, r4, err := NewHistoricalSimulator(DefaultSimulationConfig()).RunAllModes(bars, nil)
 	if err != nil {
-		t.Fatalf("RunAllModes failed: %v", err)
+		t.Fatal(err)
 	}
-
-	// 1. Verify Mode 1
-	if res1.InitialCapital != 1000.00 {
-		t.Errorf("Mode 1 initial capital expected 1000, got %.2f", res1.InitialCapital)
-	}
-	if res1.FinalEquity <= res1.InitialCapital {
-		t.Errorf("Mode 1 final equity (%.2f) should exceed initial capital", res1.FinalEquity)
-	}
-	if res1.SharpeRatio < 1.0 {
-		t.Errorf("Mode 1 Sharpe ratio expected > 1.0, got %.2f", res1.SharpeRatio)
-	}
-	if res1.MaxDrawdownPct > 25.0 {
-		t.Errorf("Mode 1 Max DD (%.2f%%) exceeded 25%% safety limit", res1.MaxDrawdownPct)
-	}
-	if len(res1.AnnualBreakdown) < 15 {
-		t.Errorf("Mode 1 expected at least 15 annual metrics, got %d", len(res1.AnnualBreakdown))
-	}
-
-	t.Logf("=== Mode 1: Full 15-Year Compounded ===")
-	t.Logf("Timeframe: %s to %s", res1.StartDate, res1.EndDate)
-	t.Logf("Start Capital: $%.2f | Final Equity: $%.2f | Total Return: +%.1f%% | CAGR: +%.1f%%",
-		res1.InitialCapital, res1.FinalEquity, res1.TotalReturnPct, res1.CAGR)
-	t.Logf("Sharpe: %.2f | Sortino: %.2f | Max DD: %.2f%% | Total Trades: %d | Circuit Trips: %d",
-		res1.SharpeRatio, res1.SortinoRatio, res1.MaxDrawdownPct, res1.TotalTrades, res1.CircuitBreakerTrips)
-	t.Logf("BTC B&H Final: $%.2f | BTC B&H Max DD: -%.2f%%",
-		res1.BuyHoldFinal, res1.BuyHoldMaxDDPct)
-
-	// 2. Verify Mode 2A (Modern Binance Era 2017–2026)
-	if res2_2017.InitialCapital != 1000.00 {
-		t.Errorf("Mode 2A initial capital expected 1000, got %.2f", res2_2017.InitialCapital)
-	}
-	if res2_2017.FinalEquity <= res2_2017.InitialCapital {
-		t.Errorf("Mode 2A final equity (%.2f) should exceed initial capital", res2_2017.FinalEquity)
-	}
-	if res2_2017.MaxDrawdownPct > 20.0 {
-		t.Errorf("Mode 2A Max DD (%.2f%%) exceeded 20%% safety limit", res2_2017.MaxDrawdownPct)
-	}
-	t.Logf("=== Mode 2A: Modern Binance Era (2017–2026) ===")
-	t.Logf("Timeframe: %s to %s", res2_2017.StartDate, res2_2017.EndDate)
-	t.Logf("Start Capital: $%.2f | Final Equity: $%.2f | Total Return: +%.1f%% | CAGR: +%.1f%%",
-		res2_2017.InitialCapital, res2_2017.FinalEquity, res2_2017.TotalReturnPct, res2_2017.CAGR)
-	t.Logf("Sharpe: %.2f | Sortino: %.2f | Max DD: %.2f%% | Total Trades: %d",
-		res2_2017.SharpeRatio, res2_2017.SortinoRatio, res2_2017.MaxDrawdownPct, res2_2017.TotalTrades)
-
-	// 3. Verify Mode 2B (Recent 5-Year Era 2021–2026)
-	if res2_2021.InitialCapital != 1000.00 {
-		t.Errorf("Mode 2B initial capital expected 1000, got %.2f", res2_2021.InitialCapital)
-	}
-	if res2_2021.FinalEquity <= res2_2021.InitialCapital {
-		t.Errorf("Mode 2B final equity (%.2f) should exceed initial capital", res2_2021.FinalEquity)
-	}
-	t.Logf("=== Mode 2B: Recent 5-Year Era (2021–2026) ===")
-	t.Logf("Timeframe: %s to %s", res2_2021.StartDate, res2_2021.EndDate)
-	t.Logf("Start Capital: $%.2f | Final Equity: $%.2f | Total Return: +%.1f%% | CAGR: +%.1f%%",
-		res2_2021.InitialCapital, res2_2021.FinalEquity, res2_2021.TotalReturnPct, res2_2021.CAGR)
-	t.Logf("Sharpe: %.2f | Sortino: %.2f | Max DD: %.2f%%",
-		res2_2021.SharpeRatio, res2_2021.SortinoRatio, res2_2021.MaxDrawdownPct)
-
-	// 4. Verify Mode 3 (Fixed-Notional Income Withdrawal)
-	if res3.InitialCapital != 1000.00 {
-		t.Errorf("Mode 3 initial capital expected 1000, got %.2f", res3.InitialCapital)
-	}
-	if res3.TotalNetProfit <= 0 {
-		t.Errorf("Mode 3 total profit (%.2f) should be positive", res3.TotalNetProfit)
-	}
-	t.Logf("=== Mode 3: Fixed-Notional Income Withdrawal ===")
-	t.Logf("Start Capital: $%.2f | Total Withdrawn Cash: $%.2f | Annual APR Avg: %.1f%%",
-		res3.InitialCapital, res3.TotalNetProfit, res3.CAGR)
-
-	// 5. Generate and verify report files
-	mdPath, jsonPath, err := GenerateFullReport(reportsDir, res1, res2_2017, res2_2021, res3)
+	md, js, err := GenerateFullReport(t.TempDir(), r1, r2, r3, r4)
 	if err != nil {
-		t.Fatalf("GenerateFullReport failed: %v", err)
+		t.Fatal(err)
 	}
-
-	mdStat, err := os.Stat(mdPath)
-	if err != nil || mdStat.Size() == 0 {
-		t.Errorf("Report markdown file missing or empty: %s", mdPath)
+	for _, p := range []string{md, js} {
+		if st, err := os.Stat(p); err != nil || st.Size() == 0 {
+			t.Fatalf("report %s missing or empty", p)
+		}
 	}
-	jsonStat, err := os.Stat(jsonPath)
-	if err != nil || jsonStat.Size() == 0 {
-		t.Errorf("Report JSON file missing or empty: %s", jsonPath)
-	}
-	t.Logf("Reports generated successfully: %s (%d bytes), %s (%d bytes)",
-		mdPath, mdStat.Size(), jsonPath, jsonStat.Size())
 }

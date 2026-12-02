@@ -84,3 +84,14 @@ func TestHaltedCheckpointWithoutLockGetsLocked(t *testing.T) {
 		t.Fatalf("lock = %+v, %v", kl, err)
 	}
 }
+
+func TestUnreadableKillLockStaysHalted(t *testing.T) {
+	dir := t.TempDir()
+	eng := newLockEngine(t, dir)
+	if err := os.Mkdir(KillLockPath(eng.cfg.StateFile), 0o755); err != nil { // reading a directory fails, even as root
+		t.Fatal(err)
+	}
+	if st := newLockEngine(t, dir).State(); !st.CircuitHalted || st.CircuitHaltReason == "" {
+		t.Fatalf("an unreadable lock must halt, got %+v %q", st.CircuitHalted, st.CircuitHaltReason)
+	}
+}

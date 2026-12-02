@@ -103,6 +103,13 @@ func (e *DryRunEngine) enforceKillLock() {
 			"with the engine stopped to resume.\n", kl.At.Format(time.RFC3339), kl.Reason)
 	case errors.Is(err, os.ErrNotExist) && e.state.CircuitHalted:
 		e.writeKillLockLocked("startup_halted_checkpoint")
+	case !errors.Is(err, os.ErrNotExist):
+		// It exists but cannot be read, so it may be a lock.
+		e.state.CircuitHalted = true
+		if e.state.CircuitHaltReason == "" {
+			e.state.CircuitHaltReason = "unreadable kill lock: " + err.Error()
+		}
+		fmt.Fprintf(os.Stderr, "[KILL] cannot read the kill lock (%v); staying halted\n", err)
 	}
 }
 
