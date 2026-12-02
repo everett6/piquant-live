@@ -1084,7 +1084,7 @@ func (s *Server) handleMarketRisk(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleMarketRegime returns plain market facts per coin. PREREG73 found no bull/bear detector worth showing.
+// handleMarketRegime returns market facts and the 20% rule label with its measured record per coin (PREREG73/74).
 func (s *Server) handleMarketRegime(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) == authNone {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})

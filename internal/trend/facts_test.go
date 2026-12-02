@@ -39,3 +39,44 @@ func TestFacts(t *testing.T) {
 		t.Fatalf("too few closes must leave SMA at 0: %+v", short)
 	}
 }
+
+func TestTwentyPct(t *testing.T) {
+	var h []Day
+	for i, c := range []float64{100, 110, 125, 150, 130, 119, 110, 115} {
+		h = append(h, Day{Date: string(rune('a' + i)), Close: c})
+	}
+	if l := TwentyPct(h[:2]); l.State != "" {
+		t.Fatalf("no 20%% move yet, got %+v", l)
+	}
+	if l := TwentyPct(h[:4]); l.State != "BULL" || l.Since != "c" || math.Abs(l.FlipAt-120) > 1e-9 {
+		t.Fatalf("expected BULL since c, flip below 120: %+v", l)
+	}
+	if l := TwentyPct(h); l.State != "BEAR" || l.Since != "f" || math.Abs(l.FlipAt-132) > 1e-9 {
+		t.Fatalf("expected BEAR since f, flip above 132 (20%% over the 110 low): %+v", l)
+	}
+}
+
+func TestRegimeFactsLabelWarmup(t *testing.T) {
+	days := func(n int) []Day {
+		var h []Day
+		for i := 0; i < n; i++ {
+			h = append(h, Day{Date: string(rune('a'+i/26/26)) + string(rune('a'+i/26%26)) + string(rune('a'+i%26)),
+				Close: 100 + float64(i)})
+		}
+		return h
+	}
+	st := &State{History: days(299), SOLHistory: days(300)}
+	out := RegimeFacts(st)
+	if out["BTC"].Label.State != "" || out["SOL"].Label.State != "" {
+		t.Fatalf("too few closes must give no label: %+v", out)
+	}
+	st = &State{History: days(300), SOLHistory: days(400)}
+	out = RegimeFacts(st)
+	b, s := out["BTC"].Label, out["SOL"].Label
+	if b.State != "BULL" || b.Record == nil || math.Abs(b.Record.Agreement-0.7098) > 1e-9 || len(b.Record.After["BEAR"]) != 4 {
+		t.Fatalf("BTC: expected BULL with its measured record: %+v", b)
+	}
+	if s.State != "BULL" || s.Record != nil {
+		t.Fatalf("SOL: expected BULL at 400 closes with no record: %+v", s)
+	}
+}

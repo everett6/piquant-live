@@ -50,7 +50,7 @@ func TestRegimeCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := buf.String(); !strings.Contains(s, "BTC "+h[59].Date) || !strings.Contains(s, "vs SMA200 n/a") ||
-		strings.Contains(s, "BULL") {
+		!strings.Contains(s, "20% rule: no label yet") {
 		t.Fatalf("unexpected text output:\n%s", s)
 	}
 }

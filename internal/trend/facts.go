@@ -1,8 +1,52 @@
 package trend
 
-// RegimeNote says why `piquant regime` and /api/market/regime show no bull/bear label (PREREG73, 2026-12-01).
-const RegimeNote = "No bull/bear label: PREREG73 found no causal detector that matches hindsight bull/bear periods " +
-	"well enough (BTC 2016-2025: SMA50/200 cross 58.5%, online 20% rule 71.0% of days; 85% needed)."
+import (
+	_ "embed"
+	"encoding/json"
+)
+
+// RegimeNote explains the label shown by `piquant regime` and /api/market/regime (PREREG73, PREREG74).
+const RegimeNote = "Label = the 20% rule (BEAR after a 20% fall from the high, BULL after a 20% rise from the low), shown " +
+	"by owner choice; it missed PREREG73's 85% bar. Past numbers are frequencies on daily closes 2016-2025, not forecasts."
+
+//go:embed regime_record.json
+var regimeRecordJSON []byte // written by research/quant_lab/run_round74.py
+
+// HorizonStat is what followed a label in the past, H days later.
+type HorizonStat struct {
+	H    int     `json:"h"`    // days ahead
+	Up   float64 `json:"up"`   // share of days the close H days later was higher
+	Same float64 `json:"same"` // share of days the label was unchanged H days later
+	Days int     `json:"days"` // days counted
+}
+
+// Record is a coin's measured track record for the 20% rule (daily closes to 2025-06-30).
+type Record struct {
+	Agreement      float64                  `json:"agreement"`        // share of days matching hindsight bull/bear periods
+	LagMedianDays  float64                  `json:"lag_median_days"`  // median delay after the real top or bottom
+	FalseFlips30d  int                      `json:"false_flips_30d"`  // flips undone within 30 days
+	Flips          int                      `json:"flips"`            // flips in the scored period
+	Warmup300Match float64                  `json:"warmup_300_match"` // label from 300 closes equals the full-history label
+	After          map[string][]HorizonStat `json:"after"`            // by label: BULL, BEAR
+}
+
+var regimeRecords = func() map[string]Record {
+	var r struct {
+		Coins map[string]Record `json:"coins"`
+	}
+	if err := json.Unmarshal(regimeRecordJSON, &r); err != nil {
+		panic("trend: bad regime_record.json: " + err.Error())
+	}
+	return r.Coins
+}()
+
+// Label is the 20% rule's state on the last close.
+type Label struct {
+	State  string  `json:"state"`             // BULL, BEAR, or "" (no confirmed 20% move yet, or too few closes)
+	Since  string  `json:"since,omitempty"`   // day the 20% move was confirmed
+	FlipAt float64 `json:"flip_at,omitempty"` // close that would flip the label
+	Record *Record `json:"record,omitempty"`  // nil when not measured for this coin
+}
 
 // MarketFacts are plain facts about the last close. SMA and vs-SMA fields are 0 when there are too few closes.
 type MarketFacts struct {
@@ -19,6 +63,7 @@ type MarketFacts struct {
 	Low         float64 `json:"low"`
 	LowDate     string  `json:"low_date"`
 	FromLowPct  float64 `json:"from_low_pct"` // >= 0
+	Label       Label   `json:"label"`
 }
 
 // Facts returns the facts for the last close of h; false when h is empty or its last close is not a price.
@@ -51,13 +96,69 @@ func Facts(h []Day) (MarketFacts, bool) {
 	return f, true
 }
 
-// RegimeFacts returns Facts for each coin that has history in st.
+// TwentyPct runs the online +/-20% rule over h exactly as research/quant_lab/run_round73.twenty_pct does (PREREG73 D2):
+// BEAR once a close is 20% below the highest close since the last BULL turn, BULL once 20% above the lowest since BEAR.
+func TwentyPct(h []Day) Label {
+	const bull, bear = 1, -1
+	var l Label
+	phase, hi, lo := 0, 0, 0
+	for t, d := range h {
+		c := d.Close
+		if phase != bear && c > h[hi].Close {
+			hi = t
+		}
+		if phase != bull && c < h[lo].Close {
+			lo = t
+		}
+		if phase != bear && c <= 0.8*h[hi].Close {
+			phase, l.Since, lo = bear, d.Date, argExtreme(h, hi, t, -1)
+		} else if phase != bull && c >= 1.2*h[lo].Close {
+			phase, l.Since, hi = bull, d.Date, argExtreme(h, lo, t, 1)
+		}
+	}
+	switch phase {
+	case bull:
+		l.State, l.FlipAt = "BULL", 0.8*h[hi].Close
+	case bear:
+		l.State, l.FlipAt = "BEAR", 1.2*h[lo].Close
+	}
+	return l
+}
+
+// argExtreme returns the first index of the highest (sign 1) or lowest (sign -1) close in h[a..b].
+func argExtreme(h []Day, a, b, sign int) int {
+	best := a
+	for i := a + 1; i <= b; i++ {
+		if float64(sign)*(h[i].Close-h[best].Close) > 0 {
+			best = i
+		}
+	}
+	return best
+}
+
+// labelReady: the label from a short history equals the full-history one on 100% of days with 400 closes (PREREG73) and,
+// where measured, with 300 (PREREG74). Unmeasured coins wait for 400.
+func labelReady(n int, rec *Record) bool {
+	return n >= 400 || (rec != nil && rec.Warmup300Match >= 0.99 && n >= 300)
+}
+
+// RegimeFacts returns Facts, with the 20% rule label and its record, for each coin that has history in st.
 func RegimeFacts(st *State) map[string]MarketFacts {
 	out := map[string]MarketFacts{}
 	for coin, h := range map[string][]Day{"BTC": st.History, "ETH": st.ETHHistory, "SOL": st.SOLHistory} {
-		if f, ok := Facts(h); ok {
-			out[coin] = f
+		f, ok := Facts(h)
+		if !ok {
+			continue
 		}
+		var rec *Record
+		if r, ok := regimeRecords[coin]; ok {
+			rec = &r
+		}
+		if labelReady(len(h), rec) {
+			f.Label = TwentyPct(h)
+			f.Label.Record = rec
+		}
+		out[coin] = f
 	}
 	return out
 }
