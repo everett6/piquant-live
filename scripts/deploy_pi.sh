@@ -65,11 +65,19 @@ PY
 healthy() {
   [ "$(systemctl is-active piquant)" = active ] && [ "$(systemctl is-active piquant-collect)" = active ] && fresh
 }
-if [ -s "$BIN" ]; then sudo cp -p "$BIN" "$PREV" && sync; else echo "warning: current binary is empty, no rollback copy"; fi
+if [ -s "$BIN" ]; then
+  if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" = "$H" ]; then
+    echo "note: current binary already matches this build; keeping existing rollback copy"
+  else
+    sudo cp -p "$BIN" "$PREV" && sync
+  fi
+else
+  echo "warning: current binary is empty, no rollback copy"
+fi
 sudo install -m 755 /tmp/piquant.new "$BIN.new" && sync && sudo mv -f "$BIN.new" "$BIN" && sync
 if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" != "$H" ]; then
   echo "FAILED: installed binary does not match; rolling back"
-  [ -s "$PREV" ] && sudo cp -p "$PREV" "$BIN" && sync
+  [ -s "$PREV" ] && sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync
   exit 1
 fi
 sudo systemctl restart $UNITS
@@ -86,7 +94,7 @@ if [ "$ok" -ge 6 ]; then
 fi
 echo "FAILED health check after restart: $(systemctl is-active piquant piquant-collect | tr '\n' ' ')"
 if [ -s "$PREV" ]; then
-  sudo cp -p "$PREV" "$BIN" && sync && sudo systemctl restart piquant piquant-collect
+  sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync && sudo systemctl restart piquant piquant-collect
   sleep 10
   echo "rolled back to $($BIN version | head -1): $(systemctl is-active piquant piquant-collect | tr '\n' ' ')"
 fi
@@ -121,10 +129,10 @@ PY
 )
 scp -q "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
 [ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && scp -q "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
-# The nightly piquant-discover job runs these three: if they don't import, fail here, not at 16:35.
+# The nightly piquant-discover job runs these four: if they don't import, fail here, not at 16:35.
 PYBIN='~/prereg22-env/bin/python3'
 QL='~/PiQuant/piquant-live/research/quant_lab'
-if ! $SSH "cd $QL && $PYBIN -c 'import auto_discover, shadow_paper_eval, refresh_daily_csv'"; then
+if ! $SSH "cd $QL && $PYBIN -c 'import auto_discover, shadow_paper_eval, refresh_daily_csv, resting_paper'"; then
   echo "ERROR: the nightly research scripts do not import on the Pi" >&2
   exit 1
 fi

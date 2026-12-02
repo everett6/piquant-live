@@ -89,6 +89,7 @@ TARGETS=(
   "PiQuant/piquant-live/research/quant_lab/results/auto_discover_log.jsonl"
   "PiQuant/piquant-live/research/quant_lab/results/shadow_candidates.json"
   "PiQuant/piquant-live/research/quant_lab/results/shadow_paper_state.json"
+  "PiQuant/piquant-live/research/quant_lab/results/resting_paper.jsonl"
 )
 
 SSH="ssh -o ConnectTimeout=10 $PI"
@@ -99,12 +100,18 @@ for p in "$@"; do
     printf '%s\n' "$p"
   fi
 done
+find /etc/systemd/system -maxdepth 2 \( -name 'piquant*' -o -path '/etc/systemd/system/piquant*.d/*' \) \( -type f -o -type l \) 2>/dev/null | sort || true
 REMOTE
 )
 
 EXISTING=()
+SYS_EXISTING=()
 while IFS= read -r line; do
-  [ -n "$line" ] && EXISTING+=("$line")
+  [ -z "$line" ] && continue
+  case "$line" in
+    /etc/systemd/system/*) SYS_EXISTING+=("${line#/}") ;;
+    *) EXISTING+=("$line") ;;
+  esac
 done <<< "$EXISTING_RAW"
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
@@ -113,18 +120,21 @@ ARCHIVE="$DEST/piquant-pi-backup-$TS.tar.gz"
 if [ "$DRY" = 1 ]; then
   echo "Pi host: $PI"
   echo "Destination: $ARCHIVE"
-  if [ "${#EXISTING[@]}" -eq 0 ]; then
+  if [ "${#EXISTING[@]}" -eq 0 ] && [ "${#SYS_EXISTING[@]}" -eq 0 ]; then
     echo "Existing paths to archive: (none)"
   else
     echo "Existing paths to archive:"
     for p in "${EXISTING[@]}"; do
       echo "  $p"
     done
+    for p in "${SYS_EXISTING[@]}"; do
+      echo "  /$p"
+    done
   fi
   exit 0
 fi
 
-if [ "${#EXISTING[@]}" -eq 0 ]; then
+if [ "${#EXISTING[@]}" -eq 0 ] && [ "${#SYS_EXISTING[@]}" -eq 0 ]; then
   echo "no backup targets exist on $PI" >&2
   exit 1
 fi
@@ -137,10 +147,15 @@ cleanup() {
 trap cleanup EXIT
 
 rc=0
-$SSH "bash -s" -- "${EXISTING[@]}" <<'REMOTE' > "$TMP" || rc=$?
+$SSH "HOME_COUNT=${#EXISTING[@]} bash -s" -- "${EXISTING[@]}" "${SYS_EXISTING[@]}" <<'REMOTE' > "$TMP" || rc=$?
 set -euo pipefail
+home_args=("${@:1:$HOME_COUNT}")
+sys_args=("${@:$((HOME_COUNT + 1))}")
+tar_args=()
+[ "${#home_args[@]}" -gt 0 ] && tar_args+=(-C "$HOME" "${home_args[@]}")
+[ "${#sys_args[@]}" -gt 0 ] && tar_args+=(-C / "${sys_args[@]}")
 rc=0
-tar -C "$HOME" -czf - -- "$@" || rc=$?
+tar -czf - "${tar_args[@]}" || rc=$?
 if [ "$rc" -eq 1 ]; then
   echo "warning: tar reported a file changed while reading" >&2
   exit 0

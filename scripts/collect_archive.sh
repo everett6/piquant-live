@@ -58,9 +58,15 @@ restore)
   ;;
 drop)
   [[ -f $arc ]] || { echo "refusing: no archive for $month, the day files are the only copy" >&2; exit 1; }
-  mapfile -t files < <(day_files)
-  rm -f "${files[@]}"
-  echo "dropped ${#files[@]} restored files for $month (archive kept: $arc)"
+  tmp=$(mktemp -d "$dir/.drop.XXXX"); trap 'rm -rf "$tmp"' EXIT
+  zstd -dq --long=27 -c "$arc" | tar -xf - -C "$tmp"
+  n=0
+  while IFS= read -r f; do
+    # a file that was recorded or repaired after the pack is not in the archive: it is the only copy
+    if [[ -f $tmp/${f%.gz} ]] && zcat "$f" | cmp -s - "$tmp/${f%.gz}"; then rm -f "$f"; n=$((n + 1))
+    else echo "not in the archive, kept: $f" >&2; fi
+  done < <(day_files)
+  echo "dropped $n restored files for $month (archive kept: $arc)"
   ;;
 *) echo "usage: $0 pack|restore|drop YYYY-MM [COLLECT_DIR]" >&2; exit 2 ;;
 esac
