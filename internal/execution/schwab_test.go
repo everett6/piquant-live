@@ -251,3 +251,19 @@ func TestBuildSchwabMultiAssetPlanAndRebalance(t *testing.T) {
 		t.Fatalf("expected BUY SGOV, got %+v", orderMap["SGOV"])
 	}
 }
+
+func TestSchwabCryptoTargetsKeepsSOL(t *testing.T) {
+	sum := func(s []SchwabTargetSpec) (tot float64) {
+		for _, x := range s {
+			tot += x.TargetPct
+		}
+		return tot
+	}
+	with := SchwabCryptoTargets(30, 20, 10, 10)
+	if len(with) != 4 || with[2].Symbol != "BSOL" || with[2].TargetPct != 10 || sum(with) != 70 {
+		t.Fatalf("SOL share must be kept: %+v", with)
+	}
+	if without := SchwabCryptoTargets(30, 20, 0, 20); len(without) != 3 || sum(without) != 70 {
+		t.Fatalf("no SOL line when SOL is 0: %+v", without)
+	}
+}

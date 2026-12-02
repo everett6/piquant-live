@@ -151,10 +151,9 @@ func runSchwab(ctx context.Context, args []string) error {
 		return fmt.Errorf("portfolio %q unavailable in trend state", *portfolio)
 	}
 
-	plan := execution.BuildSchwabPlanFromTargets(
-		ctx, client, creds, "", "", "",
-		blend.Name, blend.TargetBTCPortPct, blend.TargetETHPortPct, blend.IdleTrendCashPct, blend.CarrySleevePct, *navUSD,
-	)
+	plan := execution.BuildSchwabMultiAssetPlan(ctx, client, creds, "", "", "", blend.Name,
+		execution.SchwabCryptoTargets(blend.TargetBTCPortPct, blend.TargetETHPortPct, blend.TargetSOLPortPct,
+			blend.IdleTrendCashPct), blend.CarrySleevePct, *navUSD)
 	b, err := json.MarshalIndent(plan, "", " ")
 	if err != nil {
 		return err
@@ -170,6 +169,10 @@ func BuildSchwabTargetsFromFullFund(full trend.FullFundSummary) []execution.Schw
 		execution.SchwabTargetSpec{Symbol: "IBIT", Role: "BTC Spot Proxy (Q57 Crypto)", TargetPct: full.CryptoBTCPortPct},
 		execution.SchwabTargetSpec{Symbol: "ETHA", Role: "ETH Spot Proxy (Q57 Crypto)", TargetPct: full.CryptoETHPortPct},
 	)
+	if full.CryptoSOLPortPct > 0 {
+		specs = append(specs, execution.SchwabTargetSpec{Symbol: "BSOL", Role: "SOL Spot Proxy (Q57 Crypto, staked)",
+			TargetPct: full.CryptoSOLPortPct})
+	}
 	for _, mt := range full.MacroTargets {
 		if mt.TargetPct > 0 {
 			specs = append(specs, execution.SchwabTargetSpec{

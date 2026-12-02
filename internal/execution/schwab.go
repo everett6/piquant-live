@@ -528,11 +528,20 @@ func BuildSchwabPlanFromTargets(
 	btcPct, ethPct, idleCashPct, carryPct, navUSD float64,
 ) SchwabPortfolioPlan {
 	return BuildSchwabMultiAssetPlan(ctx, client, creds, tokenURL, marketDataBase, traderBase, portfolioName,
-		[]SchwabTargetSpec{
-			{Symbol: "IBIT", Role: "BTC Spot Proxy", TargetPct: btcPct},
-			{Symbol: "ETHA", Role: "ETH Spot Proxy", TargetPct: ethPct},
-			{Symbol: "SGOV", Role: "Idle Trend T-Bills (0-3m)", TargetPct: idleCashPct},
-		}, carryPct, navUSD)
+		SchwabCryptoTargets(btcPct, ethPct, 0, idleCashPct), carryPct, navUSD)
+}
+
+// SchwabCryptoTargets maps crypto sleeve percentages to spot ETF proxies; BSOL (NYSE Arca, since 2025-10-28) only
+// when the portfolio holds SOL.
+func SchwabCryptoTargets(btcPct, ethPct, solPct, idleCashPct float64) []SchwabTargetSpec {
+	specs := []SchwabTargetSpec{
+		{Symbol: "IBIT", Role: "BTC Spot Proxy", TargetPct: btcPct},
+		{Symbol: "ETHA", Role: "ETH Spot Proxy", TargetPct: ethPct},
+	}
+	if solPct > 0 {
+		specs = append(specs, SchwabTargetSpec{Symbol: "BSOL", Role: "SOL Spot Proxy (staked)", TargetPct: solPct})
+	}
+	return append(specs, SchwabTargetSpec{Symbol: "SGOV", Role: "Idle Trend T-Bills (0-3m)", TargetPct: idleCashPct})
 }
 
 // BuildSchwabMultiAssetPlan builds a read-only multi-asset Schwab ETF/equity rebalance preview,
