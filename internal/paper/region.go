@@ -19,6 +19,13 @@ const (
 	usDefaultTickSz = 0.01
 )
 
+// Kraken Pro spot, tier 1 ($0+ 30-day volume): 0.40% maker, 0.80% taker (https://www.kraken.com/pro/fees, read
+// 2026-12-01). A $200 account stays in tier 1.
+const (
+	KrakenSpotMakerFeeBps = 40.0
+	KrakenSpotTakerFeeBps = 80.0
+)
+
 // OrderEntryEndpoint returns the host orders are sent to for a region/venue (probed for latency).
 func OrderEntryEndpoint(region string) string {
 	switch strings.ToLower(strings.TrimSpace(region)) {
@@ -45,7 +52,7 @@ const (
 	RegionUSFutures       = "us-futures"       // Coinbase Financial Markets CDE nano futures (up to 5x, 2/6 bps)
 	RegionCoinbaseSpot    = "coinbase-spot"    // Coinbase Spot (1.0x, 2/3 bps, 0 funding)
 	RegionCoinbaseFutures = "coinbase-futures" // Coinbase CDE Perpetual-Style Futures balanced 1.0x..2.5x (2/6 bps, 0.1 bp/h)
-	RegionKrakenSpot      = "kraken-spot"      // Kraken Pro Spot (1.0x, 2/4 bps, 0 funding)
+	RegionKrakenSpot      = "kraken-spot"      // Kraken Pro Spot (1.0x, 40/80 bps retail tier 1, 0 funding)
 	RegionKrakenFutures   = "kraken-futures"   // Kraken Pro Margin / Futures balanced 1.0x..2.5x (2/5 bps, 0.1 bp/h)
 	RegionBybit           = "bybit"            // Bybit Unified Margin 1.0x..2.5x (AWS Tokyo ap-northeast-1 ~1.5ms, 1/5.5 bps, 0.1 bp/h)
 	RegionDeribit         = "deribit"          // Deribit Perps 1.0x..2.5x (Equinix LD4 ~2ms, 0/5 bps, 0.1 bp/h)
@@ -71,7 +78,7 @@ func SupportedVenueProfiles() []VenueLeverageProfile {
 	return []VenueLeverageProfile{
 		{Venue: RegionCoinbaseSpot, Endpoint: "https://api.coinbase.com", OptimalCloudAWS: "us-east-1 (N. Virginia)", SpotOnly: true, MinLeverage: 1.0, BaseLeverage: 1.0, MaxLeverage: 1.0, MakerFeeBps: 2.0, TakerFeeBps: 3.0, FundingBpsPerHour: 0.0},
 		{Venue: RegionCoinbaseFutures, Endpoint: "https://api.coinbase.com", OptimalCloudAWS: "us-east-1 (N. Virginia)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 2.0, TakerFeeBps: 6.0, FundingBpsPerHour: 0.1},
-		{Venue: RegionKrakenSpot, Endpoint: "https://api.kraken.com", OptimalCloudAWS: "eu-west-1 / us-east-1", SpotOnly: true, MinLeverage: 1.0, BaseLeverage: 1.0, MaxLeverage: 1.0, MakerFeeBps: 2.0, TakerFeeBps: 4.0, FundingBpsPerHour: 0.0},
+		{Venue: RegionKrakenSpot, Endpoint: "https://api.kraken.com", OptimalCloudAWS: "eu-west-1 / us-east-1", SpotOnly: true, MinLeverage: 1.0, BaseLeverage: 1.0, MaxLeverage: 1.0, MakerFeeBps: KrakenSpotMakerFeeBps, TakerFeeBps: KrakenSpotTakerFeeBps, FundingBpsPerHour: 0.0},
 		{Venue: RegionKrakenFutures, Endpoint: "https://futures.kraken.com", OptimalCloudAWS: "eu-west-2 (London)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 2.0, TakerFeeBps: 5.0, FundingBpsPerHour: 0.1},
 		{Venue: RegionBybit, Endpoint: "https://api.bybit.com", OptimalCloudAWS: "ap-northeast-1 (Tokyo)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 1.0, TakerFeeBps: 5.5, FundingBpsPerHour: 0.1},
 		{Venue: RegionDeribit, Endpoint: "https://www.deribit.com", OptimalCloudAWS: "eu-west-2 (London)", SpotOnly: false, MinLeverage: 1.0, BaseLeverage: 1.5, MaxLeverage: 2.0, MakerFeeBps: 0.0, TakerFeeBps: 5.0, FundingBpsPerHour: 0.1},
@@ -156,7 +163,7 @@ func ApplyRegionProfile(cfg *DryRunConfig, region string) error {
 		applyVenueConfig(cfg, false, 1.5, 2.0, 2.0, 6.0, 0.1, false, USFuturesContractSizes)
 		return nil
 	case RegionKrakenSpot:
-		applyVenueConfig(cfg, true, 1.0, 1.0, 2.0, 4.0, 0.0, false, nil)
+		applyVenueConfig(cfg, true, 1.0, 1.0, KrakenSpotMakerFeeBps, KrakenSpotTakerFeeBps, 0.0, false, nil)
 		return nil
 	case RegionKrakenFutures, "kraken":
 		applyVenueConfig(cfg, false, 1.5, 2.0, 2.0, 5.0, 0.1, false, nil)

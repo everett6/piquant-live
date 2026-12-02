@@ -76,6 +76,10 @@ func TestApplyRegionProfileGlobalAndUnknown(t *testing.T) {
 			t.Fatalf("%s: OrderEntryEndpoint=%q, want %q", tc.venue, got, tc.endpoint)
 		}
 	}
+	if c := testDryRunConfig(t.TempDir()); ApplyRegionProfile(&c, RegionKrakenSpot) != nil ||
+		c.MakerFeeBps != 40 || c.TakerFeeBps != 80 {
+		t.Fatalf("kraken-spot must use the retail tier 1 fees 40/80 bps, got %v/%v", c.MakerFeeBps, c.TakerFeeBps)
+	}
 	if len(SupportedVenueProfiles()) < 6 {
 		t.Fatalf("expected >= 6 supported venue profiles, got %d", len(SupportedVenueProfiles()))
 	}
