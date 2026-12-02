@@ -27,8 +27,13 @@ export PATH="$HOME/.local/go/bin:$PATH"
 if ! git diff --quiet HEAD -- cmd internal go.mod go.sum; then
   echo "note: uncommitted changes under cmd/ internal/ or go.mod are NOT included; building HEAD"
 fi
-if [ -n "$(git log --oneline @{u}..HEAD 2>/dev/null)" ]; then
-  echo "refusing: HEAD has commits that are not pushed (push first, so the Pi runs a commit the repo has)" >&2; exit 1
+# Ask GitHub, not the local tracking ref: with no upstream (or a push to a bare URL) the old @{u} check passed silently.
+BR=$(git branch --show-current)
+TIP=$(GIT_TERMINAL_PROMPT=0 git ls-remote origin "refs/heads/$BR" | cut -f1) \
+  || { echo "refusing: cannot reach origin to check that HEAD is pushed" >&2; exit 1; }
+if [ "$TIP" != "$(git rev-parse HEAD)" ]; then
+  echo "refusing: HEAD is not the tip of origin/${BR:-<detached>} (${TIP:0:7}); push or pull first, so the Pi runs" \
+    "exactly what GitHub has" >&2; exit 1
 fi
 V=$(git rev-parse --short HEAD)
 WORK=$(mktemp -d)
@@ -41,9 +46,9 @@ SIZE=$(stat -c %s "$OUT")
 [ "$SIZE" -gt 1000000 ] || { echo "refusing: built binary is only $SIZE bytes" >&2; exit 1; }
 echo "built $V ($SIZE bytes, sha256 ${H:0:12})"
 
-SSH="ssh -o ConnectTimeout=10 $PI"
+SSH="ssh -o ConnectTimeout=10 -o BatchMode=yes $PI"  # never wait at a password prompt
 echo "before: $($SSH 'systemctl is-active piquant piquant-collect | tr "\n" " "; /usr/local/bin/piquant version 2>/dev/null | head -1')"
-scp -q "$OUT" "$PI:/tmp/piquant.new"
+scp -q -o BatchMode=yes "$OUT" "$PI:/tmp/piquant.new"
 $SSH "sync; test \"\$(sha256sum /tmp/piquant.new | cut -d' ' -f1)\" = '$H' && /tmp/piquant.new version | head -1 | grep -q '$V'" \
   || { echo "FAILED: the copy on the Pi does not match the build; nothing was installed" >&2; exit 1; }
 echo "copy verified on the Pi's disk"
@@ -127,8 +132,8 @@ for m in sorted(seen):
     print(f"research/quant_lab/{m}.py")
 PY
 )
-scp -q "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
-[ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && scp -q "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
+scp -q -o BatchMode=yes "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
+[ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && scp -q -o BatchMode=yes "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
 # The nightly piquant-discover job runs these four: if they don't import, fail here, not at 16:35.
 PYBIN='~/prereg22-env/bin/python3'
 QL='~/PiQuant/piquant-live/research/quant_lab'
