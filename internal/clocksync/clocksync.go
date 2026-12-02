@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"sort"
 	"sync"
@@ -172,13 +171,12 @@ type Guard struct {
 	Query    QueryFunc
 	OnCheck  func(Measurement, bool) // optional: called after every check with the new OK state
 
-	mu          sync.RWMutex
-	last        Measurement // latest check, good or not
-	good        Measurement // latest check with a usable answer
-	lastGood    time.Time
-	now         func() time.Time
-	lastCheck   time.Time // wall-clock time of last check (for jump detection)
-	backoffMult float64   // current backoff multiplier when !OK
+	mu        sync.RWMutex
+	last      Measurement // latest check, good or not
+	good      Measurement // latest check with a usable answer
+	lastGood  time.Time
+	now       func() time.Time
+	lastCheck time.Time // wall-clock time of last check (for jump detection)
 }
 
 // NewGuard returns a guard with the owner's 250 ms limit and a 10-minute interval.
@@ -187,10 +185,9 @@ func NewGuard(servers []string) *Guard {
 		servers = DefaultServers
 	}
 	return &Guard{
-		Servers:     servers,
-		Max:         250 * time.Millisecond,
-		Interval:    10 * time.Minute,
-		backoffMult: 1.0,
+		Servers:  servers,
+		Max:      250 * time.Millisecond,
+		Interval: 10 * time.Minute,
 	}
 }
 
@@ -212,10 +209,6 @@ func (g *Guard) Check(ctx context.Context) Measurement {
 	g.lastCheck = now
 	if m.Err == nil {
 		g.good, g.lastGood = m, now
-		g.backoffMult = 1.0 // reset backoff on success
-	} else {
-		// Faster backoff when not OK: increase multiplier up to 4x (check every ~2.5 min instead of 10 min)
-		g.backoffMult = math.Min(g.backoffMult*1.5, 4.0)
 	}
 	g.mu.Unlock()
 	if g.OnCheck != nil {
@@ -262,16 +255,12 @@ func (g *Guard) Run(ctx context.Context) {
 
 			g.Check(ctx)
 
-			// Compute next interval with backoff when not OK
-			g.mu.RLock()
-			effectiveInterval := time.Duration(float64(interval) * g.backoffMult)
-			g.mu.RUnlock()
-
-			timer.Reset(time.Until(nextDeadline))
-			// If the reset duration is negative or too small, fire immediately
-			if d := time.Until(nextDeadline); d <= 0 {
-				timer.Reset(effectiveInterval)
+			// A steady cadence, failing or not: the tick-data tests judge the clock in 10-minute windows.
+			d := time.Until(nextDeadline)
+			if d <= 0 { // the check outlasted the interval
+				d = interval
 			}
+			timer.Reset(d)
 		}
 	}
 }

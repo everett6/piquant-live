@@ -142,7 +142,7 @@ func TestGuard(t *testing.T) {
 	}
 }
 
-func TestGuardBackoffWhenNotOK(t *testing.T) {
+func TestGuardRecoversAfterBadOffset(t *testing.T) {
 	offsets := map[string]time.Duration{"a": 100 * time.Millisecond}
 	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 	g := &Guard{Servers: []string{"a"}, Max: 250 * time.Millisecond, Interval: 10 * time.Minute,
@@ -160,12 +160,6 @@ func TestGuardBackoffWhenNotOK(t *testing.T) {
 		t.Fatal("should not be OK after bad offset")
 	}
 
-	// Check that backoff multiplier increased (internal state, verify via behavior)
-	// The next check should happen sooner than 10 minutes due to backoff
-	// We can't easily test the timer without exposing internals, but we can verify
-	// the backoffMult field is updated by checking it doesn't stay at 1.0
-	// Since backoffMult is unexported, we test the behavioral effect:
-	// After failure, Check should still work and update state
 	g.Check(context.Background()) // another failure
 	if g.OK() {
 		t.Fatal("should still not be OK")
@@ -177,7 +171,6 @@ func TestGuardBackoffWhenNotOK(t *testing.T) {
 	if !g.OK() {
 		t.Fatal("should be OK after good offset restored")
 	}
-	// Backoff should reset on success
 }
 
 func TestGuardWallClockJumpDetection(t *testing.T) {
