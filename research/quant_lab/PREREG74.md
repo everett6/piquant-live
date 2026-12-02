@@ -21,3 +21,19 @@ independent observations. The display says "in the past", not "chance".
 
 **Trials charged: 0** (nothing is selected or judged; all horizons are fixed here and all are shown).
 `run_round74.py` writes `results/round74.json` and the same numbers to `internal/trend/regime_record.json` for the display.
+
+## Result (2026-12-01, run once; reported only)
+Warm-up: D2 from the last 300 closes equals the full-history D2 on 100% of days for BTC and ETH, so the label shows from
+300 closes (SOL has no measured record and waits for 400).
+
+| After a past... | 1 day | 7 days | 30 days | 90 days |
+|---|---|---|---|---|
+| BTC BULL day: price higher / still BULL | 53% / 99% | 56% / 91% | 59% / 75% | 68% / 66% |
+| BTC BEAR day: price higher / still BEAR | 52% / 98% | 54% / 83% | 57% / 52% | 52% / 36% |
+| ETH BULL day: price higher / still BULL | 51% / 98% | 55% / 88% | 58% / 69% | 61% / 63% |
+| ETH BEAR day: price higher / still BEAR | 50% / 97% | 49% / 79% | 44% / 48% | 50% / 38% |
+
+Days counted: BTC about 2,200 BULL and 1,200 BEAR, ETH about 2,050 and 1,230 per horizon. The label says little about the
+next price move: after BTC BEAR days the price was still higher 30 days later 57% of the time. It mainly says where the
+market has been. The Go port (`trend.TwentyPct`) matched `run_round73.twenty_pct` on 6,000 random-walk cases (state and
+confirmation day); `regime_record.json` is written by the script.

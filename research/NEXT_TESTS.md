@@ -8,6 +8,7 @@
 - PREREG71 (resting orders for Q42's daily trades): **PASS** (2026-11-30), a fee saving (about 17 to 36 bps a trade), not an alpha. Trials 854. Paper ledger of resting fills built (`quant_lab/resting_paper.py`, a step of the nightly discover job, first decision day 2026-12-01, record only; on the Pi since 2026-12-01 04:33 UTC, first line possible 2026-12-03 00:35 UTC). Then PREREG17/18 on or after 2026-12-09.
 - PREREG72 (Q51 at US retail costs with SGOV instead of Binance carry, plus KMLM/DBMF, PDBC, USDU at fixed weights): **FAIL** (2026-12-01, rules 2, 5, 7), closed, holdout not read. Trials 855. Q51 at US retail costs (61 bps, SGOV for the Binance carry, idle cash 0%) is 28.4% CAGR / Sharpe 1.32, not 43.1% / 1.77; the diversifiers add +0.07 Sharpe, mostly from PDBC in 2021-22.
 - PREREG73 (causal bull/bear detector vs hindsight 20% bull/bear periods, display only): **FAIL** (2026-12-01, rule 1 for both). Trials 857. BTC agreement: SMA50/200 cross 58.5%, online 20% rule 71.0% (85% needed); lags passed (6 and 13 days). `piquant regime` and `/api/market/regime` show plain facts only.
+- PREREG74 (owner choice: show the 20% rule label at 71% with its past record at 1/7/30/90 days): reported only, 0 trials. After BTC BEAR days the price was higher 30 days later 57% of the time (BULL 59%): the label describes, it barely predicts.
 
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in
