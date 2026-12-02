@@ -435,8 +435,9 @@ func CheckFeeHurdle(spec FeeHurdleSpec, isReduceOnly bool) error {
 	netPreTax := spec.ExpectedEdgeBps - totalCost
 	if spec.TaxDragFraction > 0 && spec.TaxDragFraction < 1 {
 		netAfterTax := netPreTax * (1.0 - spec.TaxDragFraction)
-		if netAfterTax <= 0 {
-			return fmt.Errorf("%w: after-tax net edge %.2f bps <= 0", ErrInsufficientNetEdge, netAfterTax)
+		if netAfterTax < spec.SafetyMarginBps { // a tax share alone can never turn a positive edge negative
+			return fmt.Errorf("%w: after-tax net edge %.2f bps < safety %.2f bps",
+				ErrInsufficientNetEdge, netAfterTax, spec.SafetyMarginBps)
 		}
 	}
 	return nil

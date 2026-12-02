@@ -421,6 +421,12 @@ func TestCheckFeeHurdle(t *testing.T) {
 		t.Fatalf("reduce-only exit must not be blocked by fee hurdle: %v", err)
 	}
 
+	// Rejects when tax leaves less than the safety margin: 20 - 12 = 8 bps before tax, 4 bps after a 50% tax < 5
+	if err := CheckFeeHurdle(FeeHurdleSpec{ExpectedEdgeBps: 20, RoundTripFeeBps: 10, SpreadBps: 2, SafetyMarginBps: 5,
+		TaxDragFraction: 0.5}, false); !errors.Is(err, ErrInsufficientNetEdge) {
+		t.Fatalf("after-tax edge below the safety margin must be rejected, got %v", err)
+	}
+
 	// Passes when expected edge cleanly clears costs + safety
 	if err := CheckFeeHurdle(FeeHurdleSpec{
 		ExpectedEdgeBps: 24.0,
