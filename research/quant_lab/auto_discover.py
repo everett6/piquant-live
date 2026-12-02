@@ -816,7 +816,6 @@ def generate_openrouter_candidates(
     latency_profile: dict[str, Any] | None = None,
     prompt_fn: PromptFn | None = None,
     timeout_s: float = 90.0,  # openrouter/free often routes to reasoning models that think for a minute
-    attempts: int = 2,
 ) -> tuple[list[str], str | None]:
     """Query OpenRouter chat-completions (supports `:free` models) for MFT/LFT alpha expressions."""
     key = _load_openrouter_key(api_key=api_key)
@@ -840,8 +839,8 @@ def generate_openrouter_candidates(
         "X-Title": "PiQuant Alpha Discovery",
     }
     req = urllib.request.Request(openrouter_url, data=payload, headers=headers, method="POST")
-    note = "openrouter not called"
-    for _ in range(max(1, attempts)):  # the free router picks a different model each call, so one retry often helps
+    note = ""
+    for _ in range(2):  # the free router picks a different model each call, so one retry often helps
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
