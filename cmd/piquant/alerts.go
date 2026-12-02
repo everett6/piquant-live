@@ -71,7 +71,7 @@ func setKillHook(al *alert.Alerter) {
 	}
 }
 
-// watchEngine sends feed-stall alerts and a daily summary after 00:15 UTC; it also routes kill locks to email.
+// watchEngine sends feed-stall alerts and, at 01:15 UTC, a summary of the day that closed.
 func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter, trendDir string) {
 	started := time.Now()
 	lastDaily := ""
@@ -88,8 +88,9 @@ func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter
 		if stale, why := feedStale(lastNs, started, now); stale {
 			al.Send("feed", "Market feed stalled", why+"\n\nPositions are kept; the engine resumes when data returns.")
 		}
-		day := now.Format("2006-01-02")
-		if now.Hour() == 0 && now.Minute() >= 15 && day != lastDaily {
+		// 01:15 UTC: the hourly trend pass has recorded the 00:00 close by then, whenever the engine was started.
+		day := now.AddDate(0, 0, -1).Format("2006-01-02") // the day that just closed
+		if now.Hour() == 1 && now.Minute() >= 15 && day != lastDaily {
 			lastDaily = day
 			var scores []trend.Summary
 			if trendDir != "" {
@@ -97,7 +98,7 @@ func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter
 					scores = ts.Score(now)
 				}
 			}
-			al.Send("daily-"+day, "Daily summary "+day, dailySummary(eng.State(), scores, now))
+			al.Send("daily-"+day, "Daily summary "+day, dailySummary(eng.State(), scores, now.AddDate(0, 0, -1)))
 		}
 	}
 }

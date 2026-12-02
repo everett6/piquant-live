@@ -127,6 +127,10 @@ func (a *Alerter) Send(key, subject, body string) bool {
 	if a == nil {
 		return false
 	}
+	now := a.clock()
+	if wifiOffKeys[key] && inWiFiOff(now) {
+		return false // not stamped: an outage that outlasts the window still alerts right after it
+	}
 	cooldown := a.Cooldown
 	if cooldown <= 0 {
 		cooldown = time.Hour // default non-zero cooldown
@@ -135,7 +139,6 @@ func (a *Alerter) Send(key, subject, body string) bool {
 	if a.last == nil {
 		a.last = map[string]time.Time{}
 	}
-	now := a.clock()
 	if t, ok := a.last[key]; ok && now.Sub(t) < cooldown {
 		a.mu.Unlock()
 		return false
@@ -158,6 +161,16 @@ func (a *Alerter) Send(key, subject, body string) bool {
 		}
 	}()
 	return true
+}
+
+// The home WiFi is switched off every night, about 23:10-02:03 local time (owner, 2026-12-01). These alerts only say
+// the internet is gone, so they stay quiet from 23:05 to 02:15; every other alert is sent as usual.
+var wifiOffKeys = map[string]bool{"feed": true, "clock": true, "trend-guard-price": true}
+
+func inWiFiOff(t time.Time) bool {
+	t = t.Local()
+	m := t.Hour()*60 + t.Minute()
+	return m >= 23*60+5 || m < 2*60+15
 }
 
 // logLine flattens an alert body to one log line (capped at 300 chars) so the log alone says what went wrong

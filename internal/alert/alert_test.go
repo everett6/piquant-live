@@ -172,3 +172,28 @@ func TestSendLogsBodyWhenEmailOff(t *testing.T) {
 		t.Fatalf("long body not capped: %d chars", len(lines[1]))
 	}
 }
+
+func TestWiFiOffWindowQuietsOnlyOutageAlerts(t *testing.T) {
+	now := time.Date(2026, 12, 1, 23, 30, 0, 0, time.Local)
+	a := &Alerter{Source: "pi", Logf: func(string, ...any) {}, now: func() time.Time { return now }}
+	for _, k := range []string{"feed", "clock", "trend-guard-price"} {
+		if a.Send(k, "s", "b") {
+			t.Fatalf("%s sent during the nightly WiFi-off", k)
+		}
+	}
+	if !a.Send("kill", "s", "b") {
+		t.Fatal("kill alert quieted")
+	}
+	now = time.Date(2026, 12, 2, 2, 10, 0, 0, time.Local)
+	if a.Send("feed", "s", "b") {
+		t.Fatal("feed sent at 02:10")
+	}
+	now = time.Date(2026, 12, 2, 2, 15, 0, 0, time.Local)
+	if !a.Send("feed", "s", "b") {
+		t.Fatal("an outage past 02:15 must still alert")
+	}
+	now = time.Date(2026, 12, 2, 23, 4, 0, 0, time.Local)
+	if !a.Send("clock", "s", "b") {
+		t.Fatal("clock quieted at 23:04")
+	}
+}
