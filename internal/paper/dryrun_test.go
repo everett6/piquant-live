@@ -974,7 +974,13 @@ func TestSelfImprovingScalpingDefenseAndRecalibration(t *testing.T) {
 	}
 
 	recalibratedCh := make(chan string, 1)
+	release := make(chan struct{}) // a finished recalibration resets the loss streak, so hold it until steps 3-4 ran
 	engine.SetAutonomousRecalibrator(func(ctx context.Context, symbol string, currentCapital float64, dataDir string) error {
+		select {
+		case <-release:
+		case <-ctx.Done(): // an early t.Fatalf never releases; Stop cancels ctx
+			return ctx.Err()
+		}
 		// Mock backtest recalibration: write optimal_params.json
 		optConfig := map[string]any{
 			"symbol":              symbol,
@@ -1049,6 +1055,7 @@ func TestSelfImprovingScalpingDefenseAndRecalibration(t *testing.T) {
 	}
 
 	// 5. Verify autonomous recalibrator was triggered and hot-reloads new parameters
+	close(release)
 	select {
 	case sym := <-recalibratedCh:
 		if sym != "BTCUSDT" {
@@ -1058,8 +1065,7 @@ func TestSelfImprovingScalpingDefenseAndRecalibration(t *testing.T) {
 		t.Fatalf("timed out waiting for autonomous recalibration to be triggered")
 	}
 
-	// Wait briefly for hot reload
-	time.Sleep(100 * time.Millisecond)
+	engine.recalibWg.Wait() // the recalibration goroutine has hot-reloaded and reset the streak
 	engine.maybeReloadCloudParams()
 
 	if engine.minHalfSpreadFloorBps != 3.50 {
