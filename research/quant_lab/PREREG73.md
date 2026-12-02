@@ -54,3 +54,30 @@ BEAR if also close < SMA50, else SIDEWAYS) with its coverage. All of it for ETH.
 - D2 is shown only if the 400-close start matches the full history on at least 99% of days; otherwise it is treated as failed
   for display.
 FAIL: no other thresholds, averages or windows under any number. `run_round73.py` writes `results/round73.json`.
+
+## Result (2026-12-01): FAIL for both detectors (rule 1). Display: facts only.
+Run once. BTC: 3188 scored days, 56 scored turns (60 label turns in 9.5 years, so a 20% swing about every 2 months).
+
+| BTC | D1 SMA50/200 cross | D2 online 20% rule | Needed |
+|---|---|---|---|
+| Agreement | **58.5%** | **71.0%** | 85% |
+| In bull / in bear periods | 67.6% / 43.4% | 78.4% / 58.7% | |
+| Lag median (mean, worst) | 6 d (21, 129) | 13 d (17.5, 81) | 30 d |
+| Missed turns | 22/56 | 0/56 | |
+| False flips (undone within 30 d) | 0/15 | 25/56 | |
+| Next 20 d BTC, mean: BULL / BEAR | +6.4% / +1.9% | +6.1% / +2.3% | |
+| Share of next 20 d up: BULL / BEAR | 58% / 55% | 58% / 55% | |
+
+- Lag passes for both; agreement fails for both. D1's low median lag is partly an artefact of the measure: it misses 22 short
+  phases and so often already shows the "new" state at the turn (lag 0).
+- D1 3-state: gives a label on 62% of days and agrees on 73% of those.
+- D2 started from the last 400 closes matches the full history on 100% of days (moot, D2 failed).
+- ETH (reported only): D1 53.5%, median lag 6 d, missed 30/71; D2 72.2%, median lag 9 d, false flips 37/71. When D2 says BEAR
+  the next 20 days averaged -0.7% (median -2.6%, 43% up), against +11.9% after BULL.
+- Predictions were too high (D2 about 80%, D1 75-80%). Crypto swings 20% so often that a detector must either wait (and
+  miss short phases, D1) or follow every swing late (and flip back half the time, D2).
+- **Data deviation:** ETH lacks 2016-05-21 and -22 (two days in its first week). The first run stopped at the gap assert
+  before printing anything; the two days were then filled with the previous close. BTC has no gaps and is unchanged.
+- **Decision applied:** `piquant regime` and `/api/market/regime` show no BULL/BEAR label, only close vs SMA50/SMA200 and the
+  distance from the highest and lowest close of the kept history (400 days). Antigravity's placeholder detector (made-up
+  probabilities, ignored `--json`, invalid JSON) is removed. Trials 857.
