@@ -84,3 +84,11 @@ the shorter lag.
 - Cost: D3 changes state about every 11 days on BTC and most changes are undone within 30 days, so it is a poor display.
 - Warm-up: D3 from the last 400 or 300 closes matched the full history on 100% of days (BTC, ETH, SOL).
 D3 is not retried. `results/round75.json` holds every number.
+
+## Display note, owner choice (2026-12-02, after the result; not a pass, trials charged 0)
+The label stays D2. On 2026-12-02 the owner asked for a "correction / rally" note (the four phases of Maheu, McCurdy and
+Song 2012): when D2 is BULL and the close is below sqrt(0.8) x the high since the turn, `piquant regime` and
+`/api/market/regime` add "in a correction" with the distance (BEAR: "in a rally", above sqrt(1.2) x the low). It shows
+where the close is, not a state or a forecast, and the note quotes this test's flip numbers (about every 11 days on BTC,
+270 of 299 undone within 30 days). The Go rule (`trend.TwentyPct`, `SubPhase`) matched `run_round75.halfway` on 6,000
+random-walk cases (818 corrections, 610 rallies, 0 mismatches; one-off check, not committed).

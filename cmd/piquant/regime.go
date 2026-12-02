@@ -68,6 +68,16 @@ func writeLabel(w io.Writer, coin string, f trend.MarketFacts) {
 		next, side = "BEAR", "below"
 	}
 	fmt.Fprintf(w, "    20%% rule: %s since %s; turns %s on a close %s %.2f\n", l.State, l.Since, next, side, l.FlipAt)
+	switch l.SubPhase {
+	case "correction":
+		hi := l.FlipAt / 0.8
+		fmt.Fprintf(w, "    in a correction: %.1f%% below the high %.2f since the turn, past halfway (10.6%%) to BEAR\n",
+			(1-f.Close/hi)*100, hi)
+	case "rally":
+		lo := l.FlipAt / 1.2
+		fmt.Fprintf(w, "    in a rally: %.1f%% above the low %.2f since the turn, past halfway (9.5%%) to BULL\n",
+			(f.Close/lo-1)*100, lo)
+	}
 	r := l.Record
 	if r == nil {
 		fmt.Fprintf(w, "    no past record measured for %s\n", coin)

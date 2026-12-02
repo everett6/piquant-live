@@ -56,6 +56,20 @@ func TestTwentyPct(t *testing.T) {
 	}
 }
 
+func TestSubPhaseMatchesTheHalfwayRule(t *testing.T) {
+	// Same closes as research/quant_lab/test_round75.py: D2 [0 0 1 1 1 1 1 -1 -1 -1], D3 [0 0 1 1 1 -1 1 -1 -1 1].
+	var h []Day
+	for i, c := range []float64{100, 110, 121, 150, 135, 133, 140, 119, 125, 131} {
+		h = append(h, Day{Date: string(rune('a' + i)), Close: c})
+	}
+	want := []string{"", "", "", "", "", "correction", "", "", "", "rally"}
+	for k := range h {
+		if got := TwentyPct(h[:k+1]).SubPhase; got != want[k] {
+			t.Fatalf("day %d: sub-phase %q, want %q", k, got, want[k])
+		}
+	}
+}
+
 func TestRegimeFactsLabelWarmup(t *testing.T) {
 	days := func(n int) []Day {
 		var h []Day

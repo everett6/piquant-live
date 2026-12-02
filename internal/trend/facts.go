@@ -3,11 +3,15 @@ package trend
 import (
 	_ "embed"
 	"encoding/json"
+	"math"
 )
 
 // RegimeNote explains the label shown by `piquant regime` and /api/market/regime (PREREG73, PREREG74).
 const RegimeNote = "Label = the 20% rule (BEAR after a 20% fall from the high, BULL after a 20% rise from the low), shown " +
-	"by owner choice; it missed PREREG73's 85% bar. Past numbers are frequencies on daily closes 2016-2025, not forecasts."
+	"by owner choice; it missed PREREG73's 85% bar. Past numbers are frequencies on daily closes 2016-2025, not forecasts. " +
+	"\"In a correction\" (\"in a rally\") means the close is past halfway to the next turn: 10.6% below the high (9.5% " +
+	"above the low) since the last turn. It is not a turn: in PREREG75 this mark changed side about every 11 days on BTC, " +
+	"and 270 of 299 changes were undone within 30 days."
 
 //go:embed regime_record.json
 var regimeRecordJSON []byte // written by research/quant_lab/run_round74.py
@@ -45,7 +49,10 @@ type Label struct {
 	State  string  `json:"state"`             // BULL, BEAR, or "" (no confirmed 20% move yet, or too few closes)
 	Since  string  `json:"since,omitempty"`   // day the 20% move was confirmed
 	FlipAt float64 `json:"flip_at,omitempty"` // close that would flip the label
-	Record *Record `json:"record,omitempty"`  // nil when not measured for this coin
+	// SubPhase is "correction" (BULL, close below sqrt(0.8) x the high since the turn) or "rally" (BEAR, close above
+	// sqrt(1.2) x the low), as research/quant_lab/run_round75.halfway; "" otherwise. A fact, not a turn (PREREG75 FAIL).
+	SubPhase string  `json:"sub_phase,omitempty"`
+	Record   *Record `json:"record,omitempty"` // nil when not measured for this coin
 }
 
 // MarketFacts are plain facts about the last close. SMA and vs-SMA fields are 0 when there are too few closes.
@@ -119,8 +126,14 @@ func TwentyPct(h []Day) Label {
 	switch phase {
 	case bull:
 		l.State, l.FlipAt = "BULL", 0.8*h[hi].Close
+		if h[len(h)-1].Close < math.Sqrt(0.8)*h[hi].Close {
+			l.SubPhase = "correction"
+		}
 	case bear:
 		l.State, l.FlipAt = "BEAR", 1.2*h[lo].Close
+		if h[len(h)-1].Close > math.Sqrt(1.2)*h[lo].Close {
+			l.SubPhase = "rally"
+		}
 	}
 	return l
 }
