@@ -26,6 +26,7 @@
   momentum; 3 trials, 729 → 732). Same window, run with PREREG17. Its evaluator still needs writing (synthetic
   tests only before the run).
 - **Check first:** `trade_id_gaps` and reconnects in ticks_status.json. Exclude gap periods.
+- **Run on the Pi.** Its 11-17 to 11-19 outage was filled from the desktop copy on 2026-12-01 (PREREG17 pre-run data note).
 
 ## PREREG22 done (2026-11-13): PREREG18's rules on Tardis free days 2023–2026 all FAIL
 - L1 −78 bps net (gross +2.5), L2 −14.4, F1 −14.1 on the holdout. Coinbase leads Kraken and Binance.US by 4–5 bps

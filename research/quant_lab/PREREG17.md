@@ -110,3 +110,14 @@ window where clock_offsets.jsonl MEASURED |offset| > 250 ms are dropped, not onl
 11-19 10:10 and 10:20 UTC (-0.42 s). Windows with a failed but unmeasured check (network outages) are unchanged:
 quoting stays excluded there as registered. Separately, the loaders now stream day by day (the full window is
 ~37M BTC trades, too big as one list); output is unchanged (synthetic equivalence test).
+
+## Pre-run data note (2026-12-01, before any round-17/18 code reads real ticks; no signal computed)
+- **Run on the Pi** (`~/piquant-collect` there is the main recording). The desktop's copy lacks Pi-only hours and has 11
+  truncated files on 11-16; all 342 Pi files from 11-12 to 11-30 pass `gzip -t` (checked on the nightly mirror).
+- **Pi outage 11-17 07:15 to 11-19 01:59 UTC filled from the desktop's second copy** with `scripts/merge_desktop_ticks.py`
+  (the 11-13 method): desktop rows after the Pi's last 11-17 row, all of 11-18 the desktop has (about a third of the
+  day), and desktop rows before the Pi's first 11-19 row; trades deduplicated by ID, 0 steps back in time, all files
+  `gzip -t` clean. The desktop's 172 clock checks strictly inside the Pi's clock-log gap (after 11-17 07:18:24, before
+  11-19 02:09:12) were appended to the Pi's `clock_offsets.jsonl`, so the same clock rules apply to the desktop rows.
+  Pi originals and the old clock log are in `~/piquant-collect-premerge-2026-11-17` on the Pi.
+- `ticks_backfill/` (REST backfill of trade gaps, no books) is not used: it is not in the registered data.
