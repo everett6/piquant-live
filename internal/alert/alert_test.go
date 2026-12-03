@@ -156,7 +156,8 @@ func TestSendNowRequiresConfig(t *testing.T) {
 
 func TestSendLogsBodyWhenEmailOff(t *testing.T) {
 	var lines []string
-	a := &Alerter{Source: "raspberrypi", Logf: func(f string, args ...any) { lines = append(lines, fmt.Sprintf(f, args...)) }}
+	a := &Alerter{Source: "raspberrypi", Logf: func(f string, args ...any) { lines = append(lines, fmt.Sprintf(f, args...)) },
+		now: func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, time.Local) }} // noon: outside the WiFi-off quiet window
 	long := strings.Repeat("x", 400)
 	if !a.Send("venue-kraken", "Tick recording problem", "kraken websocket\ndisconnected for 5+ minutes") {
 		t.Fatal("first send suppressed")
