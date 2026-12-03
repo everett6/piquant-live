@@ -62,4 +62,6 @@ older years and has faded. One year (2021) makes most of the sleeve's gain.
 The one-day-late check earned more (Sharpe +0.65) than the rule; that is seen after the result and must not be run.
 Audit note: about 1 in 10 of the placebo's shifts land within a day of a whole number of months, so for a calendar rule
 rule 10 was stricter than 95%. The real window beat only 73%, and seven other rules failed, so it did not decide the result.
+Audit note (agy, 2026-12-03): the "scored" description cut the closes at 2020-01-01 before taking returns, so it starts
+2020-01-02 and misses one window day (263, not 264). Description only; the judged sleeve is not affected, and it is not re-run.
 Closed: no other window length or start day, no weekday, holiday or pay-day variant, no other coins.

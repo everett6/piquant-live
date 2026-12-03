@@ -57,14 +57,16 @@ if [ "$DRY" = 1 ]; then echo "dry run: nothing installed"; exit 0; fi
 UNITS="piquant"; [ "$COLLECT" = 1 ] && UNITS="piquant piquant-collect"
 $SSH "COLLECT=$COLLECT UNITS='$UNITS' H='$H' V='$V' bash -s" <<'REMOTE'
 set -u
+trap '' HUP PIPE  # if the ssh link drops mid-check, keep going so the rollback still runs
 BIN=/usr/local/bin/piquant
 PREV=$BIN.rollback
-fresh() {  # recorder status written in the last 150 s
-  python3 - <<'PY'
+fresh() {  # recorder status written in the last 150 s (and since the restart when it was restarted)
+  python3 - "$T0" "$COLLECT" <<'PY'
 import datetime, json, os, sys
 s = json.load(open(os.path.expanduser("~/piquant-collect/status.json")))
 t = datetime.datetime.fromisoformat(s["updated_at"][:26].rstrip("Z") + "+00:00")
-sys.exit(0 if (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() < 150 else 1)
+ok = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() < 150
+sys.exit(0 if ok and (sys.argv[2] != "1" or t.timestamp() > float(sys.argv[1])) else 1)
 PY
 }
 live() {  # engine state saved since the restart and within 15 s, with real exchange data flowing
@@ -79,14 +81,15 @@ except (OSError, ValueError):
 sys.exit(0 if ok else 1)
 PY
 }
-healthy() {
-  [ "$(systemctl is-active piquant)" = active ] && [ "$(systemctl is-active piquant-collect)" = active ] && fresh && live
+healthy() {  # NRestarts unchanged: a crash-looping engine can look active between polls
+  [ "$(systemctl show -p NRestarts --value piquant)" = "$R0" ] && [ "$(systemctl is-active piquant)" = active ] && [ "$(systemctl is-active piquant-collect)" = active ] && fresh && live
 }
 if [ -s "$BIN" ]; then
   if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" = "$H" ]; then
     echo "note: current binary already matches this build; keeping existing rollback copy"
   else
-    sudo cp -p "$BIN" "$PREV" && sync
+    sudo cp -p "$BIN" "$PREV.new" && sync && sudo mv -f "$PREV.new" "$PREV" && sync \
+      || { echo "FAILED: cannot keep a rollback copy; nothing was installed"; exit 1; }
   fi
 else
   echo "warning: current binary is empty, no rollback copy"
@@ -94,11 +97,12 @@ fi
 sudo install -m 755 /tmp/piquant.new "$BIN.new" && sync && sudo mv -f "$BIN.new" "$BIN" && sync
 if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" != "$H" ]; then
   echo "FAILED: installed binary does not match; rolling back"
-  [ -s "$PREV" ] && sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync
+  [ -s "$PREV" ] && sudo cp -p "$PREV" "$BIN.new" && sync && sudo mv -f "$BIN.new" "$BIN" && sync
   exit 1
 fi
 T0=$(date +%s)
 sudo systemctl restart $UNITS
+R0=$(systemctl show -p NRestarts --value piquant)
 ok=0
 for i in $(seq 1 18); do
   sleep 5
@@ -113,7 +117,7 @@ fi
 echo "FAILED health check after restart: $(systemctl is-active piquant piquant-collect | tr '\n' ' ')" \
   "$(grep -o '"data_source": *"[a-z]*"' ~/piquant-data/paper/dryrun_state.json)"
 if [ -s "$PREV" ]; then
-  sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync && sudo systemctl restart $UNITS
+  sudo cp -p "$PREV" "$BIN.new" && sync && sudo mv -f "$BIN.new" "$BIN" && sync && sudo systemctl restart $UNITS
   sleep 10
   echo "rolled back to $($BIN version | head -1): $(systemctl is-active piquant piquant-collect | tr '\n' ' ')"
 fi
