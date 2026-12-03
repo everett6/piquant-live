@@ -31,16 +31,37 @@ func DefaultDynamicLeverageConfig() DynamicLeverageConfig {
 
 // DynamicLeverageState reports live leverage diagnostics for UI and telemetry.
 type DynamicLeverageState struct {
-	EffectiveLeverage float64 `json:"effective_leverage"` // Current active leverage multiplier (e.g. 2.45x)
-	TargetLeverage    float64 `json:"target_leverage"`    // Raw unconstrained model target leverage
-	MaxLeverage       float64 `json:"max_leverage"`       // Upper leverage cap (5.0x)
-	MinLeverage       float64 `json:"min_leverage"`       // Lower leverage floor (0.5x)
-	VolFactor         float64 `json:"vol_factor"`         // Volatility scaling factor (0.4 - 1.6)
-	ToxicityFactor    float64 `json:"toxicity_factor"`    // VPIN toxicity dampener (0.2 - 1.0)
-	CascadeFactor     float64 `json:"cascade_factor"`     // Hawkes cascade dampener (0.2 - 1.0)
-	DrawdownFactor    float64 `json:"drawdown_factor"`    // Drawdown taper factor (0.0 - 1.0)
-	RegimeName        string  `json:"regime_name"`        // e.g. "CALM_MAKER", "VOL_SCALED", "TOXIC_DEFENSE"
-	RegimeDetail      string  `json:"regime_detail"`      // Explanatory breakdown string
+	EffectiveLeverage float64    `json:"effective_leverage"` // Current active leverage multiplier (e.g. 2.45x)
+	TargetLeverage    float64    `json:"target_leverage"`    // Raw unconstrained model target leverage
+	MaxLeverage       float64    `json:"max_leverage"`       // Upper leverage cap (5.0x)
+	MinLeverage       float64    `json:"min_leverage"`       // Lower leverage floor (0.5x)
+	VolFactor         float64    `json:"vol_factor"`         // Volatility scaling factor (0.4 - 1.6)
+	ToxicityFactor    float64    `json:"toxicity_factor"`    // VPIN toxicity dampener (0.2 - 1.0)
+	CascadeFactor     float64    `json:"cascade_factor"`     // Hawkes cascade dampener (0.2 - 1.0)
+	DrawdownFactor    float64    `json:"drawdown_factor"`    // Drawdown taper factor (0.0 - 1.0)
+	RegimeName        string     `json:"regime_name"`        // e.g. "CALM_MAKER", "VOL_SCALED", "TOXIC_DEFENSE"
+	RegimeDetail      string     `json:"regime_detail"`      // Explanatory breakdown string
+	in                [4]float64 // volBps, vpin, Hawkes branching, drawdown %: Detail() formats them on demand
+}
+
+// Detail is RegimeDetail, formatted when shown rather than on every tick.
+func (s DynamicLeverageState) Detail() string {
+	if s.RegimeDetail != "" {
+		return s.RegimeDetail
+	}
+	switch s.RegimeName {
+	case "CASCADE_ALERT":
+		return fmt.Sprintf("Hawkes cascade spike (branching %.2f): leverage cut to %.1fx", s.in[2], s.EffectiveLeverage)
+	case "TOXIC_DEFENSE":
+		return fmt.Sprintf("Informed toxic flow (VPIN %.2f): leverage dialed down to %.1fx", s.in[1], s.EffectiveLeverage)
+	case "HIGH_VOLATILITY":
+		return fmt.Sprintf("Elevated volatility (%.1f bps): leverage scaled to %.1fx", s.in[0], s.EffectiveLeverage)
+	case "DRAWDOWN_TAPER":
+		return fmt.Sprintf("Capital preservation taper (DD: %.2f%%): leverage reduced to %.1fx", s.in[3], s.EffectiveLeverage)
+	case "CALM_MAKER":
+		return fmt.Sprintf("Optimal spread capture (%.1fx Kelly vol-parity)", s.EffectiveLeverage)
+	}
+	return ""
 }
 
 // DynamicLeverageController automatically computes optimal leverage on every tick.
@@ -101,6 +122,13 @@ func (c *DynamicLeverageController) UpdateCloudParams(baseLev, maxLev, clipFrac 
 
 // Compute evaluates real-time market microstructure and computes optimal leverage and notional sizing.
 func (c *DynamicLeverageController) Compute(volBps float64, vpin float64, hawkesBranching float64, currentDDPct float64, isCircuitHalted bool) DynamicLeverageState {
+	s := c.computeState(volBps, vpin, hawkesBranching, currentDDPct, isCircuitHalted)
+	s.RegimeDetail = s.Detail()
+	return s
+}
+
+// computeState is Compute without RegimeDetail (no formatting), for the per-tick path.
+func (c *DynamicLeverageController) computeState(volBps float64, vpin float64, hawkesBranching float64, currentDDPct float64, isCircuitHalted bool) DynamicLeverageState {
 	c.mu.RLock()
 	cfg := c.cfg
 	c.mu.RUnlock()
@@ -176,26 +204,22 @@ func (c *DynamicLeverageController) Compute(volBps float64, vpin float64, hawkes
 	}
 
 	// Determine descriptive regime
-	var regime, detail string
+	var regime string
 	switch {
 	case cascFct < 0.5:
 		regime = "CASCADE_ALERT"
-		detail = fmt.Sprintf("Hawkes cascade spike (branching %.2f): leverage cut to %.1fx", hawkesBranching, effectiveLev)
 	case toxFct < 0.6:
 		regime = "TOXIC_DEFENSE"
-		detail = fmt.Sprintf("Informed toxic flow (VPIN %.2f): leverage dialed down to %.1fx", vpin, effectiveLev)
 	case volFactor < 0.7:
 		regime = "HIGH_VOLATILITY"
-		detail = fmt.Sprintf("Elevated volatility (%.1f bps): leverage scaled to %.1fx", volBps, effectiveLev)
 	case ddFct < 0.6:
 		regime = "DRAWDOWN_TAPER"
-		detail = fmt.Sprintf("Capital preservation taper (DD: %.2f%%): leverage reduced to %.1fx", currentDDPct, effectiveLev)
 	default:
 		regime = "CALM_MAKER"
-		detail = fmt.Sprintf("Optimal spread capture (%.1fx Kelly vol-parity)", effectiveLev)
 	}
 
 	return DynamicLeverageState{
+		in:                [4]float64{volBps, vpin, hawkesBranching, currentDDPct},
 		EffectiveLeverage: effectiveLev,
 		TargetLeverage:    targetLev,
 		MaxLeverage:       cfg.MaxLeverage,
@@ -205,7 +229,6 @@ func (c *DynamicLeverageController) Compute(volBps float64, vpin float64, hawkes
 		CascadeFactor:     cascFct,
 		DrawdownFactor:    ddFct,
 		RegimeName:        regime,
-		RegimeDetail:      detail,
 	}
 }
 

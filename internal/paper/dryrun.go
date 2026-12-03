@@ -1474,6 +1474,7 @@ func (e *DryRunEngine) State() DryRunState {
 	if cp.Leverage.EffectiveLeverage == 0 && e.leverageCtrl != nil {
 		cp.Leverage = e.leverageCtrl.Compute(10.0, 0.20, 0.50, 0.0, cp.CircuitHalted)
 	}
+	cp.Leverage.RegimeDetail = cp.Leverage.Detail()
 
 	if cp.Macro.PhaseName == "" && e.macroGuardian != nil {
 		cp.Macro = e.macroGuardian.Evaluate(now)
@@ -1482,6 +1483,10 @@ func (e *DryRunEngine) State() DryRunState {
 	if e.newsPipeline != nil {
 		newsRep := e.newsPipeline.Evaluate(now)
 		cp.NewsSentiment = &newsRep
+	}
+	if e.quantOrch != nil {
+		rep := e.quantOrch.Report(now)
+		cp.QuantOrchestrator = &rep
 	}
 
 	if e.trendGate != nil {
@@ -1884,6 +1889,11 @@ func (e *DryRunEngine) saveCheckpoint() error {
 		newsRep := e.newsPipeline.Evaluate(now)
 		e.state.NewsSentiment = &newsRep
 	}
+	if e.quantOrch != nil { // refreshed for the file here, not on every tick
+		rep := e.quantOrch.Report(now)
+		e.state.QuantOrchestrator = &rep
+	}
+	e.state.Leverage.RegimeDetail = e.state.Leverage.Detail()
 
 	// Populate per-symbol scalping regime state for observability
 	e.state.ScalpingState = make(map[string]ScalpingRegimeState, len(e.symMicro))
@@ -3039,10 +3049,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	// Evaluate Macro/Micro News Intelligence Pipeline
 	var newsRep macro.NewsSentimentReport
 	if e.newsPipeline != nil {
-		newsRep = e.newsPipeline.Evaluate(now)
-		e.mu.Lock()
-		e.state.NewsSentiment = &newsRep
-		e.mu.Unlock()
+		newsRep = e.newsPipeline.Evaluate(now) // not stored per tick: State() and saveCheckpoint evaluate it fresh
 	}
 
 	// Populate full 16-feature microstructure vector and snapshot risk state under e.mu.RLock
@@ -3135,7 +3142,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if peakEq > 0 {
 		ddPct = (peakEq - currEq) / peakEq * 100.0
 	}
-	levState := e.leverageCtrl.Compute(spreadBps, liveVpin, hkRatio, ddPct, isHalted)
+	levState := e.leverageCtrl.computeState(spreadBps, liveVpin, hkRatio, ddPct, isHalted) // text only when shown
 
 	// Compute institutional volatility-targeted Fractional Kelly clip size and max symbol inventory cap
 	clipQty, maxInvQty := e.leverageCtrl.ComputeVolatilityKellySize(symbol, currEq, midPrice, atrBps, e.cfg.StopLossBps, len(e.cfg.Symbols))
@@ -4066,10 +4073,6 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		}
 	}
 	e.activeOrders[symbol] = orders
-	if e.quantOrch != nil {
-		rep := e.quantOrch.Report(now)
-		e.state.QuantOrchestrator = &rep
-	}
 
 	if pos != nil && math.Abs(pos.Size) > 1e-8 {
 		pos.PeakPrice = peakPrice

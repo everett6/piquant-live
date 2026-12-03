@@ -8,7 +8,7 @@ import (
 	"piquant-live/internal/engine"
 )
 
-func benchEngine(b *testing.B, syms ...string) *DryRunEngine {
+func benchEngine(b testing.TB, syms ...string) *DryRunEngine {
 	b.Helper()
 	cfg := testDryRunConfig(b.TempDir())
 	cfg.Symbols = syms
@@ -52,7 +52,29 @@ func BenchmarkEvaluateWithPosition(b *testing.B) {
 // BenchmarkCoinbaseFeedEventPath measures the full ring-event path (Coinbase ticker -> depth + trade
 // events -> processMarketEvent, including the L1 book lookup) as it runs on the Pi in us-futures mode.
 func BenchmarkCoinbaseFeedEventPath(b *testing.B) {
-	eng := benchEngine(b, "BTCUSDT")
+	_, step := coinbaseFeedPath(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		step(i)
+	}
+}
+
+// The tick path must not allocate; the leverage text is formatted only when State() is read.
+func TestCoinbaseFeedEventPathAllocatesNothing(t *testing.T) {
+	eng, step := coinbaseFeedPath(t)
+	i := 0
+	if n := testing.AllocsPerRun(200, func() { step(i); i++ }); n > 0 {
+		t.Fatalf("feed event path allocates %.1f times per tick", n)
+	}
+	if st := eng.State(); st.Leverage.RegimeName == "" || st.Leverage.RegimeDetail == "" {
+		t.Fatalf("leverage regime/detail missing in State(): %+v", st.Leverage)
+	}
+}
+
+// coinbaseFeedPath returns the engine and one tick: a Coinbase ticker payload parsed, queued and processed.
+func coinbaseFeedPath(tb testing.TB) (*DryRunEngine, func(i int)) {
+	eng := benchEngine(tb, "BTCUSDT")
 	ring := engine.NewSPSCRing(1024)
 	cb := NewCoinbaseStreamIngestor(DefaultCoinbaseStreamConfig(), ring, nil)
 	cb.SetSymbolOrder([]string{"BTCUSDT"})
@@ -64,9 +86,7 @@ func BenchmarkCoinbaseFeedEventPath(b *testing.B) {
 			`"last_size":"0.01","best_bid":"%.2f","best_bid_size":"1.5","best_ask":"%.2f","best_ask_size":"2"}`,
 			bid+0.01, map[bool]string{true: "buy", false: "sell"}[i%2 == 0], bid, bid+0.01))
 	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	return eng, func(i int) {
 		cb.HandleStreamPayload(payloads[i%len(payloads)])
 		for {
 			ev, ok := ring.Pop()
