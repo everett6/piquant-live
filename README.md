@@ -138,7 +138,7 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
 2. **Run once.** The real run happens a single time, after synthetic tests pass. Failures are recorded with their
    numbers.
 3. **No variants of a failed test.** A failed idea is closed. Re-running it with different parameters is not allowed.
-4. **Count every trial.** A running trial counter (now **945**) is used for multiple-testing corrections.
+4. **Count every trial.** A running trial counter (now **946**) is used for multiple-testing corrections.
    The nightly discovery job adds its own candidates on top (150 more by 2026-12-02, so 1,095 in all after PREREG76). It sees no data
    from 2025-07-01 on.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.
