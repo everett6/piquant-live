@@ -125,7 +125,8 @@ def plan_year(r: np.ndarray, qbounds: list[int], fee: float = 0.0085) -> dict:
     return {"deposited": dep, "end_value": v, "gain": v - dep}
 
 
-def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, seed: int = 76) -> dict:
+def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, seed: int = 76,
+                 fee: float = 0.0085) -> dict:
     res, years = {}, []
     d = daily.fillna(0)
     q = pd.date_range(d.index.min(), d.index.max(), freq="QS")
@@ -135,7 +136,7 @@ def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, see
             break
         seg = d[(d.index >= bounds[0]) & (d.index < bounds[4])]
         qb = [int((seg.index < b).sum()) for b in bounds]
-        out = plan_year(seg.to_numpy(), qb)
+        out = plan_year(seg.to_numpy(), qb, fee)
         out["start"] = str(s.date())
         years.append(out)
     rng = np.random.default_rng(seed)
@@ -143,7 +144,7 @@ def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, see
     boot = []
     for _ in range(n_boot):
         idx = np.concatenate([np.arange(st, st + 20) for st in rng.integers(0, len(x) - 20, 19)])[:365]
-        boot.append(plan_year(x[idx], [0, 91, 182, 273, 365]))
+        boot.append(plan_year(x[idx], [0, 91, 182, 273, 365], fee))
     for name, paths in (("rolling", years), ("bootstrap", boot)):
         if not paths:
             res[name] = None

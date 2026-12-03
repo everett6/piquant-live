@@ -1,0 +1,234 @@
+{
+ "prereg": "PREREG77",
+ "trials_charged": 0,
+ "window": [
+  "2021-09-01",
+  "2025-06-30"
+ ],
+ "costs_bps": {
+  "BNUS": [
+   2.0,
+   2.0
+  ],
+  "BNUS_STRESS": [
+   2.0,
+   8.0
+  ]
+ },
+ "BNUS": {
+  "Q51_btc_eth_sol_volparity_spot": {
+   "total_return_pct": 73.05069592134403,
+   "cagr_pct": 15.382403203719486,
+   "sharpe": 0.7558428076178584,
+   "max_dd_pct": -26.508361112991498,
+   "months_ge_7pct": 0.1956521739130435,
+   "days": 1399,
+   "calmar": 0.5802849575706405,
+   "y2022_pct": -12.855482350565705,
+   "blocks_pct": [
+    -4.097787156826904,
+    0.9356535958609857,
+    60.65655754582564,
+    11.276040900887319
+   ],
+   "plan": {
+    "rolling": {
+     "years": 12,
+     "share_reach_1000": 1.0,
+     "deposited_median": 1000.0,
+     "end_value_median": 1029.0103580994307,
+     "end_value_p5": 898.0994039692488,
+     "gain_median": 29.01035809943079,
+     "gain_p5": -101.90059603075119,
+     "worst_gain": -116.30074401275238,
+     "share_losing": 0.3333333333333333
+    },
+    "bootstrap": {
+     "years": 2000,
+     "share_reach_1000": 0.9575,
+     "deposited_median": 1000.0,
+     "end_value_median": 1066.585635881805,
+     "end_value_p5": 775.9583452283516,
+     "gain_median": 68.48390307805164,
+     "gain_p5": -154.5869600073706,
+     "worst_gain": -387.85695471264137,
+     "share_losing": 0.322
+    },
+    "start_2018": null,
+    "start_2022": {
+     "deposited": 1000.0,
+     "end_value": 883.6992559872476,
+     "gain": -116.30074401275238,
+     "start": "2022-01-01"
+    },
+    "worst_rolling_year": {
+     "deposited": 1000.0,
+     "end_value": 883.6992559872476,
+     "gain": -116.30074401275238,
+     "start": "2022-01-01"
+    }
+   }
+  },
+  "BH": {
+   "total_return_pct": 119.35022073363885,
+   "cagr_pct": 22.744811541258358,
+   "sharpe": 0.6480446876109239,
+   "max_dd_pct": -76.67059828725819,
+   "months_ge_7pct": 0.391304347826087,
+   "days": 1399,
+   "calmar": 0.29665624175829985,
+   "y2022_pct": -64.22872444020116,
+   "blocks_pct": [
+    -58.9674485225797,
+    29.350128140796407,
+    127.39220551856856,
+    81.74694331893544
+   ],
+   "plan": {
+    "rolling": {
+     "years": 12,
+     "share_reach_1000": 0.25,
+     "deposited_median": 500.0,
+     "end_value_median": 696.4311537099826,
+     "end_value_p5": 302.3737654026745,
+     "gain_median": 193.05279855938068,
+     "gain_p5": -197.62623459732546,
+     "worst_gain": -287.6073465291736,
+     "share_losing": 0.25
+    },
+    "bootstrap": {
+     "years": 2000,
+     "share_reach_1000": 0.389,
+     "deposited_median": 500.0,
+     "end_value_median": 637.8716765852525,
+     "end_value_p5": 56.474362402945644,
+     "gain_median": 36.24099915277088,
+     "gain_p5": -225.297357084855,
+     "worst_gain": -575.7560975994556,
+     "share_losing": 0.414
+    },
+    "start_2018": null,
+    "start_2022": {
+     "deposited": 500.0,
+     "end_value": 375.9946751650957,
+     "gain": -124.00532483490429,
+     "start": "2022-01-01"
+    },
+    "worst_rolling_year": {
+     "deposited": 500.0,
+     "end_value": 212.39265347082642,
+     "gain": -287.6073465291736,
+     "start": "2021-10-01"
+    }
+   }
+  }
+ },
+ "BNUS_STRESS": {
+  "Q51_btc_eth_sol_volparity_spot": {
+   "total_return_pct": 66.87679890257839,
+   "cagr_pct": 14.293951823961514,
+   "sharpe": 0.7181011866159823,
+   "max_dd_pct": -26.727248618924516,
+   "months_ge_7pct": 0.1956521739130435,
+   "days": 1399,
+   "calmar": 0.5348082037086499,
+   "y2022_pct": -13.019723452131426,
+   "blocks_pct": [
+    -4.661579709373653,
+    0.752515528178499,
+    57.74351857917595,
+    10.133790514249963
+   ],
+   "plan": {
+    "rolling": {
+     "years": 12,
+     "share_reach_1000": 1.0,
+     "deposited_median": 1000.0,
+     "end_value_median": 1024.937308008903,
+     "end_value_p5": 896.7850381331946,
+     "gain_median": 24.93730800890313,
+     "gain_p5": -103.21496186680544,
+     "worst_gain": -117.50347515961937,
+     "share_losing": 0.3333333333333333
+    },
+    "bootstrap": {
+     "years": 2000,
+     "share_reach_1000": 0.9535,
+     "deposited_median": 1000.0,
+     "end_value_median": 1059.1138299816198,
+     "end_value_p5": 748.0925445348835,
+     "gain_median": 60.996910408771214,
+     "gain_p5": -158.17811337874508,
+     "worst_gain": -389.9672615827409,
+     "share_losing": 0.334
+    },
+    "start_2018": null,
+    "start_2022": {
+     "deposited": 1000.0,
+     "end_value": 882.4965248403806,
+     "gain": -117.50347515961937,
+     "start": "2022-01-01"
+    },
+    "worst_rolling_year": {
+     "deposited": 1000.0,
+     "end_value": 882.4965248403806,
+     "gain": -117.50347515961937,
+     "start": "2022-01-01"
+    }
+   }
+  },
+  "BH": {
+   "total_return_pct": 119.21855793607983,
+   "cagr_pct": 22.725585066871325,
+   "sharpe": 0.6477587534585808,
+   "max_dd_pct": -76.67059828725816,
+   "months_ge_7pct": 0.391304347826087,
+   "days": 1399,
+   "calmar": 0.29640547451744714,
+   "y2022_pct": -64.22872444020116,
+   "blocks_pct": [
+    -58.99207790521919,
+    29.350128140796407,
+    127.39220551856856,
+    81.74694331893544
+   ],
+   "plan": {
+    "rolling": {
+     "years": 12,
+     "share_reach_1000": 0.25,
+     "deposited_median": 500.0,
+     "end_value_median": 696.013127807395,
+     "end_value_p5": 302.1922685446898,
+     "gain_median": 192.4867404570042,
+     "gain_p5": -197.8077314553102,
+     "worst_gain": -287.7348331158906,
+     "share_losing": 0.25
+    },
+    "bootstrap": {
+     "years": 2000,
+     "share_reach_1000": 0.389,
+     "deposited_median": 500.0,
+     "end_value_median": 637.4888004288388,
+     "end_value_p5": 56.4404642262333,
+     "gain_median": 35.76906577993026,
+     "gain_p5": -225.47372713477202,
+     "worst_gain": -576.0107458001756,
+     "share_losing": 0.4145
+    },
+    "start_2018": null,
+    "start_2022": {
+     "deposited": 500.0,
+     "end_value": 375.76898808516466,
+     "gain": -124.23101191483534,
+     "start": "2022-01-01"
+    },
+    "worst_rolling_year": {
+     "deposited": 500.0,
+     "end_value": 212.26516688410942,
+     "gain": -287.7348331158906,
+     "start": "2021-10-01"
+    }
+   }
+  }
+ }
+}
