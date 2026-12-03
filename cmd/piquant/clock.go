@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -58,11 +59,11 @@ func startClockGuard(ctx context.Context, f *clockFlags, logPath string, al *ale
 		}
 		if state != prev {
 			if ok {
-				fmt.Printf("[CLOCK] clock OK: offset %v from %d servers (limit %v)\n",
+				log.Printf("[CLOCK] clock OK: offset %v from %d servers (limit %v)",
 					m.Offset.Round(time.Millisecond), len(m.Samples), g.Max)
 			} else {
 				_, why := g.Status()
-				fmt.Printf("[CLOCK] clock NOT OK: %s\n", why)
+				log.Printf("[CLOCK] clock NOT OK: %s", why)
 				if prev != -1 || m.Err == nil { // a failed first check at boot is usually just the network
 					al.Send("clock", "Clock not OK: new entries blocked", why+
 						"\n\nNew trades stay blocked until the clock is back within the limit.")

@@ -13,6 +13,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"fmt"
+	"log"
 	"net"
 	"net/smtp"
 	"os"
@@ -111,7 +112,7 @@ func (a *Alerter) logf(format string, args ...any) {
 		a.Logf(format, args...)
 		return
 	}
-	fmt.Printf(format+"\n", args...)
+	log.Printf(format, args...) // timestamped: the Pi engine log has no other time on these lines
 }
 
 func (a *Alerter) clock() time.Time {

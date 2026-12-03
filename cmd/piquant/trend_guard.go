@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -49,7 +49,7 @@ func runEmergencyWatch(ctx context.Context, dir string, al *alert.Alerter) {
 		go func() { defer wg.Done(); pxS, errS = spotPrice(ctx, client, "SOL-USD") }()
 		wg.Wait()
 		if err := errors.Join(errB, errE, errS); err != nil {
-			fmt.Fprintln(os.Stderr, "[GUARD] price fetch:", err)
+			log.Println("[GUARD] price fetch:", err)
 			if priceFails++; priceFails >= 10 {
 				al.Send("trend-guard-price", "Emergency stop has no prices", fmt.Sprintf(
 					"%d price checks in a row failed:\n%v", priceFails, err))
@@ -65,13 +65,13 @@ func runEmergencyWatch(ctx context.Context, dir string, al *alert.Alerter) {
 		}
 		fired, err := emergencyPass(path, pxB, pxE, pxS, time.Now())
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "[GUARD]", err)
+			log.Println("[GUARD]", err)
 			al.Send("trend-guard-state", "Emergency stop cannot use trend_state.json",
 				err.Error()+"\n\nThe ledgers are not updated or protected until the file can be read and written.")
 		}
 		if len(fired) > 0 {
 			msg := strings.Join(fired, "\n")
-			fmt.Println("[GUARD] emergency stop\n" + msg)
+			log.Println("[GUARD] emergency stop\n" + msg)
 			al.Send("trend-emergency", "PiQuant: emergency stop on a paper ledger", msg)
 		}
 	}

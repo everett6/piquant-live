@@ -638,9 +638,9 @@ func (e *DryRunEngine) clockEntryAllowed() bool {
 	ok, why := e.clockGuard.Status()
 	if e.clockBlocked.Swap(!ok) != !ok {
 		if ok {
-			fmt.Fprintln(os.Stderr, "[CLOCK] clock verified again; entries allowed")
+			log.Println("[CLOCK] clock verified again; entries allowed")
 		} else {
-			fmt.Fprintf(os.Stderr, "[CLOCK] new entries blocked: %s\n", why)
+			log.Printf("[CLOCK] new entries blocked: %s", why)
 		}
 	}
 	return ok

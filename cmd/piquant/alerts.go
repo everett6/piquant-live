@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,7 @@ func setKillHook(al *alert.Alerter) {
 func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter, trendDir string) {
 	started := time.Now()
 	lastDaily := ""
+	var quietSince time.Time // last market event before a stall; zero while the feed is fine
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -86,7 +88,16 @@ func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter
 		now := time.Now().UTC()
 		_, _, _, _, _, _, lastNs := eng.StreamStats()
 		if stale, why := feedStale(lastNs, started, now); stale {
+			if quietSince.IsZero() {
+				quietSince = started
+				if lastNs > 0 {
+					quietSince = time.Unix(0, lastNs)
+				}
+			}
 			al.Send("feed", "Market feed stalled", why+"\n\nPositions are kept; the engine resumes when data returns.")
+		} else if !quietSince.IsZero() {
+			log.Printf("[FEED] market data is back after %s without it", now.Sub(quietSince).Round(time.Minute))
+			quietSince = time.Time{}
 		}
 		// 01:15 UTC: the hourly trend pass has recorded the 00:00 close by then, whenever the engine was started.
 		day := now.AddDate(0, 0, -1).Format("2006-01-02") // the day that just closed
