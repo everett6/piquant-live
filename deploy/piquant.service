@@ -7,7 +7,7 @@ Wants=network-online.target time-sync.target
 Type=simple
 User=everett
 WorkingDirectory=/home/everett
-ExecStart=/usr/local/bin/piquant dryrun --region us-futures --symbols BTCUSDT,ETHUSDT --capital 200 --window 30d --monthly-target 7 --target-win-rate 60 --max-drawdown 8 --tax-rate 35.0 --cloud-params=false --flatten-on-shutdown=false
+ExecStart=/usr/local/bin/piquant dryrun --region us --order-latency-ms 340 --symbols BTCUSDT,ETHUSDT --capital 200 --window 30d --monthly-target 7 --target-win-rate 60 --max-drawdown 8 --tax-rate 35.0 --cloud-params=false --flatten-on-shutdown=false
 Restart=always
 RestartSec=5s
 TimeoutStopSec=30s

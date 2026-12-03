@@ -172,8 +172,12 @@ const orderProcessingMs = 5.0
 // effectiveOrderLatency returns the reaction latency the simulator should use: market data
 // travels one way from the feed host and the order travels one way to the order host, so
 // it is half of each measured p90 RTT plus processing. With only one monitor, that
-// monitor's full RTT is used. Falls back to the configured value without measurements.
+// monitor's full RTT is used. Falls back to the configured value without measurements. An explicit
+// --order-latency-ms wins over both probes.
 func (e *DryRunEngine) effectiveOrderLatency() time.Duration {
+	if e.cfg.OrderLatencyFixed && e.cfg.OrderLatency > 0 {
+		return e.cfg.OrderLatency
+	}
 	feedMs, orderMs := 0.0, 0.0
 	if e.latencyMon != nil {
 		if s := e.latencyMon.Snapshot(); s.Samples > 0 {

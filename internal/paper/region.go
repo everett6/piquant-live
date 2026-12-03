@@ -11,6 +11,9 @@ import (
 //   - US retail spot accounts get no margin and no shorting: 1x, long-only.
 //   - Binance.US flat spot schedule since April 2026: 0% maker, 0.02% taker.
 //   - Measured from the San Jose Pi: ~13ms ICMP RTT / ~23ms TCP connect to api.binance.us.
+//   - Re-measured 2026-12-02 from the Pi: TCP connect ~46ms, but /api/v3/time replies after ~340ms (median of
+//     12), slower than Coinbase (~110ms) or Kraken (~160ms). The probes see only network time, so the Pi service
+//     pins --order-latency-ms 340.
 //   - Binance.US price tick is 0.01 on BTC and ETH pairs.
 const (
 	USMakerFeeBps   = 0.0

@@ -42,6 +42,7 @@ type DryRunConfig struct {
 	AuditPath              string        // Append trade-audit snapshots here; empty = off (see DefaultAuditPath)
 	CheckpointFreq         time.Duration // Interval to save state (default: 5 * time.Second)
 	OrderLatency           time.Duration // Feed + order placement latency before maker order is active (default: 50ms)
+	OrderLatencyFixed      bool          // --order-latency-ms given: use OrderLatency, not the probes (they see network, not venue processing)
 	EnableAllModels        bool          // Re-enable models disabled by ablation gate in the ensemble (default: false)
 	ExtendOnShutdown       bool          // Automatically extend target end time by offline duration upon shutdown/power-cycle recovery (default: true)
 	FlattenOnShutdown      bool          // Automatically liquidate all open positions to cash at current mark price on shutdown (default: true)

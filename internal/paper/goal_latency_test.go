@@ -229,6 +229,10 @@ func TestReactionLatencyCombinesFeedAndOrderPaths(t *testing.T) {
 	if got := eng.effectiveOrderLatency(); got != 87*time.Millisecond { // 67 + 15 + 5
 		t.Fatalf("reaction latency = %v, want 87ms", got)
 	}
+	eng.cfg.OrderLatency, eng.cfg.OrderLatencyFixed = 340*time.Millisecond, true // --order-latency-ms beats the probes
+	if got := eng.effectiveOrderLatency(); got != 340*time.Millisecond {
+		t.Fatalf("fixed latency = %v, want 340ms", got)
+	}
 	if OrderEntryEndpoint(RegionUSFutures) != "https://api.coinbase.com" || OrderEntryEndpoint(RegionUS) != "https://api.binance.us" {
 		t.Fatal("unexpected order-entry endpoints")
 	}

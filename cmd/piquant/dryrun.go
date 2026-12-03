@@ -488,6 +488,7 @@ func runDryRun(ctx context.Context, args []string) error {
 	paperCfg.DisableCloudParams = !(f.cloudParams || (f.autoRecalibrate && !setFlags["cloud-params"]))
 	if f.orderLatencyMs > 0 {
 		paperCfg.OrderLatency = time.Duration(f.orderLatencyMs * float64(time.Millisecond))
+		paperCfg.OrderLatencyFixed = true
 	}
 
 	paperCfg.AuditPath = paper.DefaultAuditPath()
