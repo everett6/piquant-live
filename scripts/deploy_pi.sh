@@ -7,8 +7,8 @@
 #   scripts/deploy_pi.sh --dry-run   # build, copy and checksum only; nothing is installed or restarted
 #   PI=everett@192.168.0.109 scripts/deploy_pi.sh   # otherwise scripts/pi_host.sh finds it
 # Steps: build a clean export of the pushed HEAD -> copy -> sync -> sha256 on the Pi's disk -> keep the old binary ->
-# install by atomic rename -> sync -> sha256 again -> restart -> check both services and the recorder for 90 s ->
-# roll back to the old binary if any check fails.
+# install by atomic rename -> sync -> sha256 again -> restart -> check both services, the recorder and the engine's
+# live market data for 90 s -> roll back to the old binary if any check fails.
 set -euo pipefail
 COLLECT=0; DRY=0
 for a in "$@"; do
@@ -67,8 +67,20 @@ t = datetime.datetime.fromisoformat(s["updated_at"][:26].rstrip("Z") + "+00:00")
 sys.exit(0 if (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() < 150 else 1)
 PY
 }
+live() {  # engine state saved since the restart and within 15 s, with real exchange data flowing
+  python3 - "$T0" <<'PY'
+import json, os, sys, time
+p = os.path.expanduser("~/piquant-data/paper/dryrun_state.json")
+try:
+    m = os.path.getmtime(p)  # the engine saves every 5 s; a stale file means it stopped saving
+    ok = m > max(float(sys.argv[1]), time.time() - 15) and json.load(open(p)).get("data_source") == "live"
+except (OSError, ValueError):
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+}
 healthy() {
-  [ "$(systemctl is-active piquant)" = active ] && [ "$(systemctl is-active piquant-collect)" = active ] && fresh
+  [ "$(systemctl is-active piquant)" = active ] && [ "$(systemctl is-active piquant-collect)" = active ] && fresh && live
 }
 if [ -s "$BIN" ]; then
   if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" = "$H" ]; then
@@ -85,6 +97,7 @@ if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" != "$H" ]; then
   [ -s "$PREV" ] && sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync
   exit 1
 fi
+T0=$(date +%s)
 sudo systemctl restart $UNITS
 ok=0
 for i in $(seq 1 18); do
@@ -97,9 +110,10 @@ if [ "$ok" -ge 6 ]; then
   echo "rollback copy kept at $PREV"
   exit 0
 fi
-echo "FAILED health check after restart: $(systemctl is-active piquant piquant-collect | tr '\n' ' ')"
+echo "FAILED health check after restart: $(systemctl is-active piquant piquant-collect | tr '\n' ' ')" \
+  "$(grep -o '"data_source": *"[a-z]*"' ~/piquant-data/paper/dryrun_state.json)"
 if [ -s "$PREV" ]; then
-  sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync && sudo systemctl restart piquant piquant-collect
+  sudo cp -p "$PREV" "$BIN.new" && sudo mv -f "$BIN.new" "$BIN" && sync && sudo systemctl restart $UNITS
   sleep 10
   echo "rolled back to $($BIN version | head -1): $(systemctl is-active piquant piquant-collect | tr '\n' ' ')"
 fi
@@ -110,7 +124,8 @@ REMOTE
 $SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/results"
 # Entry points the Pi runs; every local module they import (transitively) is synced with them, so a new
 # import can never be left behind.
-ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57"
+# run_round17/18 and dq_ticks are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone).
+ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18 dq_ticks"
 mapfile -t SYNC < <(cd "$WORK/research/quant_lab" && python3 - $ENTRY <<'PY'
 import ast, os, sys
 local = {f[:-3] for f in os.listdir(".") if f.endswith(".py")}

@@ -25,10 +25,17 @@
 - **Pre-registered already:** PREREG17 (maker entries with the owner's pre-fill defense, confluence and
   breakeven ladder; 3 trials, 726 → 729). Run it once on or after 2026-12-09.
 - **Also pre-registered:** PREREG18 (lead-lag Coinbase→Kraken and Kraken→Coinbase, and 60 s trade-flow
-  momentum; 3 trials, 729 → 732). Same window, run with PREREG17. Its evaluator still needs writing (synthetic
-  tests only before the run).
+  momentum; 3 trials, 729 → 732). Same window, run with PREREG17. Its evaluator is written (`run_round18.py`;
+  synthetic tests only before the run).
 - **Check first:** `trade_id_gaps` and reconnects in ticks_status.json. Exclude gap periods.
 - **Run on the Pi.** Its 11-17 to 11-19 outage was filled from the desktop copy on 2026-12-01 (PREREG17 pre-run data note).
+- **Before the run, check the Pi runs the committed code:** `sha256sum research/quant_lab/run_round1[78].py` on both
+  machines. `scripts/deploy_pi.sh` syncs them (since 2026-12-03). On 2026-12-03 the Pi still had old copies without
+  day-by-day loading (f27311a: the old loader holds ~20 GB in memory, the Pi has 8 GB) and without the clock-wrong
+  drop (52da776).
+- **Run it under `ulimit -v 4000000`** (4 GB), so a memory blow-up stops the test with a MemoryError instead of
+  starving the paper engine (tested on the Pi 2026-12-03). systemd `MemoryMax` does nothing there: the Pi kernel boots
+  with `cgroup_disable=memory`.
 
 ## PREREG22 done (2026-11-13): PREREG18's rules on Tardis free days 2023–2026 all FAIL
 - L1 −78 bps net (gross +2.5), L2 −14.4, F1 −14.1 on the holdout. Coinbase leads Kraken and Binance.US by 4–5 bps
@@ -59,8 +66,9 @@
   `~/piquant-backups/pi-collect` once a day after 03:00 (no delete; alert "Pi tick-data mirror failed" on errors).
   Before this, the Pi's SD card was the only copy of the Dec 9 test data.
 - **Daily checks:** `scripts/pipeline_status.sh` (one screen: Pi services, recorder age, venues, today's book gaps,
-  clock, alert.env, desktop mirror). Before any Pi run: `scripts/sync_pi.sh` (committed code only; writes
-  `.synced_commit` on the Pi). Both take `PI=everett@<ip>` if `raspberrypi.local` does not resolve.
+  clock, alert.env, desktop mirror). Before any Pi run: `scripts/deploy_pi.sh` (pushed code only; syncs the
+  research scripts, the PREREG17/18 runners included, and writes `.synced_commit`; `sync_pi.sh` was removed because
+  it could delete Pi results). Both find the Pi themselves or take `PI=everett@<ip>`.
 - **Monthly archive:** `scripts/collect_archive.sh pack YYYY-MM` packs a finished month into
   `archive/YYYY-MM.tar.zst` (zstd -19 --long; ~25% smaller than the daily gzip files, checked before the
   originals are deleted). `restore` unpacks it for a test and `drop` removes the unpacked copy again.
