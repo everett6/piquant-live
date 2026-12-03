@@ -23,8 +23,8 @@ def sharpe(r: pd.Series) -> float:
     return float(r.mean() / r.std() * np.sqrt(365))
 
 
-def judge_sleeve(ctx: dict, w: dict, seed: int) -> dict:
-    """The sleeve, the book and the ten pass rules of PREREG69."""
+def judge_sleeve(ctx: dict, w: dict, seed: int, share_min: float = 0.983, n_dsr: int = N_DSR) -> dict:
+    """The sleeve, the book and the ten pass rules of PREREG69 (PREREG79 sets share_min and n_dsr)."""
     days, n = ctx["btc"].index, len(ctx["btc"])
     assert days[-1] < lab.DISCOVERY_END and all(x.index.equals(days) and not x.isna().any() for x in w.values())
     close = {"BTC": ctx["btc"]["c"], "ETH": ctx["eth"]["c"].reindex(days).ffill()}
@@ -48,7 +48,7 @@ def judge_sleeve(ctx: dict, w: dict, seed: int) -> dict:
     blocks = [float(ex["base"].iloc[te[10:]].mean()) * 1e4
               for _, te in FS.purged_embargoed_splits(n, 5, purge_bars=10, embargo_bars=10)]
     share = S64.bootstrap_share(books["BOOK"], books["LINE"], seed=seed)
-    dsr = float(lab.deflated_sharpe(books["BOOK"], N_DSR))
+    dsr = float(lab.deflated_sharpe(books["BOOK"], n_dsr))
     rng, real = np.random.default_rng(seed), sharpe(ex["base"])
     fake = []
     for k in rng.integers(60, n - 60, 500, endpoint=True):
@@ -62,13 +62,13 @@ def judge_sleeve(ctx: dict, w: dict, seed: int) -> dict:
         "3_dd": b["max_dd_pct"] >= ln["max_dd_pct"] - 0.5,
         "4_stress": float(ex["stress"].mean()) > 0 and met["BOOK_stress"]["sharpe"] >= ln["sharpe"],
         "5_cost_2x": float(ex["cost_2x"].mean()) > 0, "6_blocks_4of5": sum(x > 0 for x in blocks) >= 4,
-        "7_bootstrap_98.3": share >= 0.983, "8_dsr_0.80": dsr >= 0.80, "9_delay": float(ex["delay"].mean()) > 0,
-        "10_placebo_98.3": beaten >= 0.983}
+        f"7_bootstrap_{share_min * 100:g}": share >= share_min, "8_dsr_0.80": dsr >= 0.80,
+        "9_delay": float(ex["delay"].mean()) > 0, f"10_placebo_{share_min * 100:g}": beaten >= share_min}
     checks = {k: bool(v) for k, v in checks.items()}
     checks["PASS"] = all(checks.values())
 
     e, yrs = ex["base"], n / 365.25
-    return {"n_dsr": N_DSR, "window": [str(days[0].date()), str(days[-1].date())], "checks": checks, "books": met,
+    return {"n_dsr": n_dsr, "window": [str(days[0].date()), str(days[-1].date())], "checks": checks, "books": met,
             "sleeve_excess": {k: {"sharpe": sharpe(r), "mean_pct_year": float(r.mean() * 36500)} for k, r in ex.items()},
             "sleeve_by_year_pct": {str(y): float(((1 + g).prod() - 1) * 100) for y, g in e.groupby(e.index.year)},
             "sleeve_worst_day_pct": float(e.min() * 100), "block_mean_bps": blocks, "bootstrap_share": share, "dsr": dsr,
