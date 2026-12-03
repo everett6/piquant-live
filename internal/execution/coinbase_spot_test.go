@@ -19,13 +19,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestLoadAndSaveCoinbaseCredentials(t *testing.T) {
+func TestLoadCoinbaseCredentials(t *testing.T) {
 	t.Setenv("COINBASE_API_KEY", "")
 	t.Setenv("COINBASE_API_SECRET", "")
 	dir := t.TempDir()
@@ -45,12 +46,8 @@ func TestLoadAndSaveCoinbaseCredentials(t *testing.T) {
 		APIKey:    "organizations/org-1/apiKeys/key-1",
 		APISecret: pemStr,
 	}
-	if err := SaveCoinbaseCredentials(envPath, creds); err != nil {
+	if err := os.WriteFile(envPath, []byte("COINBASE_API_KEY="+creds.APIKey+"\nCOINBASE_API_SECRET="+strconv.Quote(pemStr)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	info, err := os.Stat(envPath)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("expected 0600 perms, got %v err=%v", info.Mode().Perm(), err)
 	}
 
 	loaded := LoadCoinbaseCredentials(envPath)

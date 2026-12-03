@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"piquant-live/internal/durable"
 	"piquant-live/internal/engine"
 	"piquant-live/internal/experiment"
 	"piquant-live/internal/macro"
@@ -527,43 +528,6 @@ type DryRunEngine struct {
 	// Quant hedge fund latency orchestrator and pre-trade guardrails
 	quantOrch     *orchestrator.LatencyAdaptiveOrchestrator
 	preTradeGuard *guardrails.PreTradeGuard
-}
-
-// atomicWriteFile safely writes data to a temporary file, fsyncs data to media, renames,
-// and fsyncs the parent directory to guarantee crash-consistency on ext4 (microSD / NVMe).
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmpFile, err := os.CreateTemp(dir, "atomic-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpPath, perm); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-
-	// Guarantee ext4 parent directory dentry is committed to physical storage
-	syncParentDir(dir)
-	return nil
 }
 
 func syncParentDir(dir string) {
@@ -1941,7 +1905,7 @@ func (e *DryRunEngine) saveCheckpoint() error {
 	}
 	e.state.LastFundingAccrual = e.lastFundingAccrual
 
-	data, err := json.MarshalIndent(e.state, "", "  ")
+	data, err := json.Marshal(e.state)
 	e.mu.Unlock()
 	if err != nil {
 		return err
@@ -1950,21 +1914,8 @@ func (e *DryRunEngine) saveCheckpoint() error {
 	if e.cfg.StateFile == "" {
 		return nil
 	}
-
-	// Rotate existing valid checkpoint to .bak for dual-slot crash safety.
-	// Only overwrite .bak if the current primary file is valid JSON so a corrupt primary never destroys .bak.
-	if oldBytes, err := os.ReadFile(e.cfg.StateFile); err == nil {
-		if trimmed := bytes.Trim(oldBytes, "\x00\r\n \t"); len(trimmed) > 0 && json.Valid(trimmed) {
-			if bakErr := atomicWriteFile(e.cfg.StateFile+".bak", oldBytes, 0o644); bakErr != nil {
-				log.Printf("[DryRunEngine] checkpoint .bak rotation failed: %v", bakErr)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		log.Printf("[DryRunEngine] checkpoint read before .bak rotation failed: %v", err)
-	}
-
-	// Write atomically with fsync and directory sync
-	return atomicWriteFile(e.cfg.StateFile, data, 0o644)
+	// Atomic with fsync; the previous valid copy becomes .bak and a corrupt one is set aside, never kept as .bak.
+	return durable.WriteJSON(e.cfg.StateFile, json.RawMessage(data), "  ")
 }
 
 // loadCheckpoint deserializes state from JSON and handles shutdown gap recovery.
@@ -1973,48 +1924,14 @@ func (e *DryRunEngine) loadCheckpoint() error {
 		return os.ErrNotExist
 	}
 
-	var data []byte
-	var err error
-
-	data, err = os.ReadFile(e.cfg.StateFile)
-	if err != nil && os.IsNotExist(err) {
-		// Primary state file not found; attempt .bak fallback
-		data, err = os.ReadFile(e.cfg.StateFile + ".bak")
-	}
+	// Main file if it is valid JSON, else .bak (a power cut can leave it zeroed); the next write sets a bad one aside.
+	data, _, err := durable.ReadJSON(e.cfg.StateFile)
 	if err != nil {
 		return err
 	}
-
-	cleanData := bytes.Trim(data, "\x00\r\n \t")
 	var st DryRunState
-	var unmarshalErr error
-	if len(cleanData) > 0 {
-		unmarshalErr = json.Unmarshal(cleanData, &st)
-	} else {
-		unmarshalErr = fmt.Errorf("empty checkpoint file %s", e.cfg.StateFile)
-	}
-
-	if len(cleanData) == 0 || unmarshalErr != nil {
-		// Primary checkpoint file was zeroed or corrupted (e.g. power-loss mid-write).
-		// Attempt recovery from .bak secondary slot
-		bakData, bakErr := os.ReadFile(e.cfg.StateFile + ".bak")
-		if bakErr == nil {
-			cleanBak := bytes.Trim(bakData, "\x00\r\n \t")
-			if len(cleanBak) > 0 {
-				if err := json.Unmarshal(cleanBak, &st); err == nil {
-					unmarshalErr = nil
-					_ = os.Rename(e.cfg.StateFile, e.cfg.StateFile+".corrupted")
-				} else {
-					unmarshalErr = err
-				}
-			} else {
-				unmarshalErr = fmt.Errorf("empty backup checkpoint file %s.bak", e.cfg.StateFile)
-			}
-		}
-		if unmarshalErr != nil {
-			_ = os.Rename(e.cfg.StateFile, e.cfg.StateFile+".corrupted")
-			return fmt.Errorf("corrupt or empty checkpoint %s: %w", e.cfg.StateFile, unmarshalErr)
-		}
+	if err := json.Unmarshal(data, &st); err != nil {
+		return fmt.Errorf("checkpoint %s: %w", e.cfg.StateFile, err)
 	}
 
 	if st.Positions == nil {

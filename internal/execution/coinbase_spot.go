@@ -78,23 +78,6 @@ func LoadCoinbaseCredentials(envPath string) CoinbaseCredentials {
 	}
 }
 
-// SaveCoinbaseCredentials persists credentials to envPath with strict 0600 file permissions.
-func SaveCoinbaseCredentials(envPath string, c CoinbaseCredentials) error {
-	if envPath == "" {
-		envPath = DefaultCoinbaseEnvPath()
-	}
-	if envPath == "" {
-		return errors.New("coinbase: cannot determine config path")
-	}
-	if err := os.MkdirAll(filepath.Dir(envPath), 0o700); err != nil {
-		return err
-	}
-	cleanSecret := strings.ReplaceAll(strings.TrimSpace(c.APISecret), "\r\n", "\n")
-	content := fmt.Sprintf("COINBASE_API_KEY=%s\nCOINBASE_API_SECRET=%q\n",
-		strings.TrimSpace(c.APIKey), cleanSecret)
-	return os.WriteFile(envPath, []byte(content), 0o600)
-}
-
 func parseEnvFile(path string) map[string]string {
 	vals := map[string]string{}
 	if path == "" {

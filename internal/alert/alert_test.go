@@ -176,13 +176,13 @@ func TestSendLogsBodyWhenEmailOff(t *testing.T) {
 func TestWiFiOffWindowQuietsOnlyOutageAlerts(t *testing.T) {
 	now := time.Date(2026, 12, 1, 23, 30, 0, 0, time.Local)
 	a := &Alerter{Source: "pi", Logf: func(string, ...any) {}, now: func() time.Time { return now }}
-	for _, k := range []string{"feed", "clock", "trend-guard-price"} {
+	for _, k := range []string{"feed", "clock", "trend-guard-price", "venue-kraken", "stale-BTC-USD", "gap-ETH-USD"} {
 		if a.Send(k, "s", "b") {
 			t.Fatalf("%s sent during the nightly WiFi-off", k)
 		}
 	}
-	if !a.Send("kill", "s", "b") {
-		t.Fatal("kill alert quieted")
+	if !a.Send("kill", "s", "b") || !a.Send("ticks-flush", "s", "b") {
+		t.Fatal("kill or disk-write alert quieted")
 	}
 	now = time.Date(2026, 12, 2, 2, 10, 0, 0, time.Local)
 	if a.Send("feed", "s", "b") {

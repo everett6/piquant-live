@@ -128,7 +128,7 @@ func (a *Alerter) Send(key, subject, body string) bool {
 		return false
 	}
 	now := a.clock()
-	if wifiOffKeys[key] && inWiFiOff(now) {
+	if wifiOffKey(key) && inWiFiOff(now) {
 		return false // not stamped: an outage that outlasts the window still alerts right after it
 	}
 	cooldown := a.Cooldown
@@ -166,6 +166,12 @@ func (a *Alerter) Send(key, subject, body string) bool {
 // The home WiFi is switched off every night, about 23:10-02:03 local time (owner, 2026-12-01). These alerts only say
 // the internet is gone, so they stay quiet from 23:05 to 02:15; every other alert is sent as usual.
 var wifiOffKeys = map[string]bool{"feed": true, "clock": true, "trend-guard-price": true}
+
+// wifiOffKey also covers the recorder's per-venue and per-coin keys (venue-kraken, stale-BTC-USD, gap-ETH-USD).
+func wifiOffKey(key string) bool {
+	return wifiOffKeys[key] || strings.HasPrefix(key, "venue-") || strings.HasPrefix(key, "stale-") ||
+		strings.HasPrefix(key, "gap-")
+}
 
 func inWiFiOff(t time.Time) bool {
 	t = t.Local()

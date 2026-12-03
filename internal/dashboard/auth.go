@@ -248,6 +248,16 @@ func clientIP(trustProxy bool, r *http.Request) string {
 	return host
 }
 
+// loginIP is the login rate-limit bucket. The Pi's Cloudflare tunnel delivers every visitor from loopback, so one
+// stranger's wrong tokens would lock everyone out; there the edge-set CF-Connecting-IP names the visitor instead.
+func loginIP(r *http.Request) string {
+	ip := clientIP(false, r)
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" && net.ParseIP(ip).IsLoopback() {
+		return cf
+	}
+	return ip
+}
+
 // withHeaders adds the security headers every response carries: no framing, no
 // MIME sniffing, no referrer, and a CSP that allows only the page's own inline
 // stylesheet and script block.

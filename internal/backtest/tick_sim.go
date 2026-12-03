@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"piquant-live/internal/durable"
 	"piquant-live/internal/engine"
 	"piquant-live/internal/event"
 	"piquant-live/internal/macro"
@@ -1772,5 +1773,5 @@ func SaveOptimalParams(outPath string, winner GridSearchCandidate) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWriteFile(outPath, b, 0644)
+	return durable.WriteFile(outPath, b, 0o644)
 }

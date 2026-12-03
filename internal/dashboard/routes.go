@@ -382,7 +382,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// Bound the form: a login is a few dozen bytes, and the body limit keeps
 	// a malformed request from buffering.
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	ip := clientIP(false, r)
+	ip := loginIP(r)
 	if !s.lim.allow(ip) {
 		wait := s.lim.retryAfter(ip).Round(time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))

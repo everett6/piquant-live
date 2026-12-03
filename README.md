@@ -11,7 +11,7 @@ PiQuant is a personal crypto trading system with two parts:
 > backtests, and they come with large drawdowns.
 
 **Goal and where it stands (2026-11-13):** the owner's target is 7% a month, with drawdowns under 25%.
-- 76 pre-registrations run or scheduled and **945 charged trials** have found one strategy that reaches 7% a month in backtests:
+- 76 pre-registrations run or scheduled and **946 charged trials** have found one strategy that reaches 7% a month in backtests:
   P1, the BTC+ETH trend core at 2x. Its maximum drawdown is −84%.
 - One market-neutral strategy passed: C1, funding carry, at about +5–8% a year with a −1% drawdown.
 - Every attempt to cut P1's bear-market losses without cutting more profit has failed.
@@ -37,9 +37,8 @@ PiQuant is a personal crypto trading system with two parts:
 
 | Machine | Service | What it does |
 |---|---|---|
-| **Raspberry Pi 5** (wired Ethernet) | `piquant.service` | Paper engine on Coinbase. Paper market-making entries are on since 2026-11-30 (quarantine lifted by the owner, drop-in `mft-on.conf`; remove it, `daemon-reload` and restart to turn them off). The in-process 2x/1x trend ledger writes to `~/piquant-data/trend`. |
-| Pi | `piquant-collect.service` | Records Coinbase/Kraken/Binance.US trades and 1 s top-10 order books into `~/piquant-collect`. Unit copy: `deploy/piquant-collect-pi.service`. |
-| Pi | `wifi-watchdog` | Restarts networking when 1.1.1.1 and 8.8.8.8 both stop answering (`scripts/wifi-watchdog.sh`). |
+| **Raspberry Pi 5** (wired Ethernet) | `piquant.service` | Paper engine on Binance.US spot since 2026-12-02 (`--region us`: its own Binance.US order book, 0/2 bps, 340 ms order latency). Paper market-making entries are on since 2026-11-30 (quarantine lifted by the owner, drop-in `mft-on.conf`; remove it, `daemon-reload` and restart to turn them off). The in-process 2x/1x trend ledger writes to `~/piquant-data/trend`. |
+| Pi | `piquant-collect.service` | Records Coinbase/Kraken/Binance.US trades and 1 s top-10 order books into `~/piquant-collect`. Unit copy: `deploy/piquant-collect.service`. |
 | **Desktop** | `piquant-collect` (user unit) | Collects news, candles and the carry ledger, backs up the Pi every night, mirrors the Pi's tick data to `~/piquant-backups/pi-collect`, and since 2026-11-13 records ticks and books itself as a second copy (`~/piquant-collect`). The Pi's copy is the main one. |
 | Desktop | `piquant trend` | The daily trend paper ledger (PREREG6 + P1), `~/.local/bin/piquant-trend`. |
 

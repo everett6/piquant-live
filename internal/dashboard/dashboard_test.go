@@ -953,3 +953,16 @@ func TestProxyToEngineClientTimeoutAndContext(t *testing.T) {
 		t.Fatal("proxyToEngine returned true on canceled request context")
 	}
 }
+
+func TestLoginIPSeparatesVisitorsBehindTheTunnel(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("CF-Connecting-IP", "198.51.100.7")
+	if got := loginIP(req); got != "198.51.100.7" {
+		t.Fatalf("tunnel visitor bucket = %q, want the Cloudflare client IP", got)
+	}
+	req.RemoteAddr = "10.0.0.5:50000" // a direct client cannot pick its bucket with the header
+	if got := loginIP(req); got != "10.0.0.5" {
+		t.Fatalf("direct client bucket = %q, want 10.0.0.5", got)
+	}
+}

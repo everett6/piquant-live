@@ -145,5 +145,9 @@ fi
 for m in $ENTRY; do
   $SSH "cd $QL && $PYBIN -c 'import $m'" >/dev/null 2>&1 || echo "warning: $m does not import on the Pi"
 done
+# Unit files are installed by hand, so warn when an installed one has drifted from the repo copy.
+UNITFILES=$(cd "$WORK/deploy" && find . \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \) | sed 's|^\./||' | sort)
+$SSH "cd /etc/systemd/system && sha256sum $(echo $UNITFILES) 2>/dev/null" | (cd "$WORK/deploy" && sha256sum -c --quiet 2>/dev/null) |
+  sed 's/: FAILED$//; s/^/warning: Pi unit differs from deploy\/: /' || true
 $SSH "printf '%s\n' '$V' > ~/PiQuant/piquant-live/.synced_commit && sync"
 echo "synced research/quant_lab scripts and .synced_commit ($V) to $PI"
