@@ -124,8 +124,9 @@ REMOTE
 $SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/results"
 # Entry points the Pi runs; every local module they import (transitively) is synced with them, so a new
 # import can never be left behind.
-# run_round17/18 and dq_ticks are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone).
-ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18 dq_ticks"
+# run_round17/18 are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone). Not dq_ticks:
+# it runs on import (no __main__ guard), so the import check below would execute it.
+ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18"
 mapfile -t SYNC < <(cd "$WORK/research/quant_lab" && python3 - $ENTRY <<'PY'
 import ast, os, sys
 local = {f[:-3] for f in os.listdir(".") if f.endswith(".py")}
