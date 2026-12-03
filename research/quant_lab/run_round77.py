@@ -17,27 +17,27 @@ COSTS = {"BNUS": (2.0, 2.0), "BNUS_STRESS": (2.0, 8.0)}  # (fee, slip) bps one w
 NAMES = ("Q51_btc_eth_sol_volparity_spot", "BH")
 
 
-def report(ret: pd.Series, fee: float) -> dict:
+def report(ret: pd.Series, fee: float, need_profit: bool = False) -> dict:
     assert ret.index.max() < lab.DISCOVERY_END
     m = R76.metrics(ret)
     m["y2022_pct"] = R76.total(R76.window(ret, "2022-01-01", "2022-12-31"))
     m["blocks_pct"] = [R76.total(R76.window(ret, a, b)) for a, b in R76.BLOCKS]
-    m["plan"] = R76.plan_summary(ret, ret, seed=77, fee=fee)
+    m["plan"] = R76.plan_summary(ret, ret, seed=77, fee=fee, need_profit=need_profit)
     return m
 
 
-def main() -> None:
+def main(prereg: str = "PREREG77", need_profit: bool = False) -> None:
     R76.COSTS.update(COSTS)
     cal = pd.date_range(*R76.SEL, freq="D", tz="UTC")
-    out: dict = {"prereg": "PREREG77", "trials_charged": 0, "window": R76.SEL, "costs_bps": COSTS}
+    out: dict = {"prereg": prereg, "trials_charged": 0, "window": R76.SEL, "costs_bps": COSTS, "need_profit": need_profit}
     with tempfile.TemporaryDirectory() as tmp:
         binary = os.path.join(tmp, "trendreplay")
         subprocess.run(["go", "build", "-o", binary, "./research/quant_lab/trendreplay"], cwd=R76.ROOT, check=True)
         for level, (fee, slip) in COSTS.items():
             leds = R76.go_replay(binary, *R76.SEL, level, tmp)
-            out[level] = {n: report(R76.go_series(leds[n])[0].reindex(cal).fillna(0), (fee + slip) * 1e-4)
+            out[level] = {n: report(R76.go_series(leds[n])[0].reindex(cal).fillna(0), (fee + slip) * 1e-4, need_profit)
                           for n in NAMES}
-    with open(os.path.join(R76.HERE, "results", "round77.json"), "w") as f:
+    with open(os.path.join(R76.HERE, "results", f"round{prereg[6:]}.json"), "w") as f:
         json.dump(out, f, indent=1, default=float)
     for level in COSTS:
         for n in NAMES:

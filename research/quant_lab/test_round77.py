@@ -21,3 +21,15 @@ def test_report_refuses_the_holdout_and_runs():
     assert len(m["blocks_pct"]) == 4 and m["plan"]["bootstrap"]["years"] == 2000 and m["plan"]["start_2022"]
     with pytest.raises(AssertionError):
         R.report(pd.Series(0.0, index=pd.date_range("2025-06-30", periods=3, freq="D", tz="UTC")), 0.0004)
+
+
+def test_need_profit_tops_up_only_when_up():
+    q = [0, 90, 180, 270, 360]
+    r = np.zeros(360)
+    r[10] = 0.01  # Q1 ends up 1%: both rules top up to $500
+    r[100] = -0.05  # Q2 ends down 5%: the old rule (no 10% dip) still tops up, the new one does not until it is up again
+    assert R76.plan_year(r, q, fee=0.0)["deposited"] == 1000
+    assert R76.plan_year(r, q, fee=0.0, need_profit=True)["deposited"] == 500
+    r[200] = 0.10  # Q3 recovers above the $500 put in: the new rule adds the last $500 after Q3
+    assert R76.plan_year(r, q, fee=0.0, need_profit=True)["deposited"] == 1000
+    assert R76.plan_year(np.zeros(360), q, fee=0.001, need_profit=True)["deposited"] == 100  # flat minus fee is not up

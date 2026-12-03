@@ -107,9 +107,10 @@ def trades_from_exposure(expo: pd.DataFrame, equity: pd.Series) -> list:
     return [(abs(v), eq_before.iloc[i]) for i, row in enumerate(d.to_numpy()) for v in row if abs(v) > 1e-9]
 
 
-def plan_year(r: np.ndarray, qbounds: list[int], fee: float = 0.0085) -> dict:
+def plan_year(r: np.ndarray, qbounds: list[int], fee: float = 0.0085, need_profit: bool = False) -> dict:
     """The owner's plan on one year of daily returns: $100, then top up to $500 and $1,000 after a quarter that never fell
-    more than 10% below its start value; each deposit pays the fee on the whole deposit."""
+    more than 10% below its start value (need_profit, PREREG78: after a quarter that ends above all money put in);
+    each deposit pays the fee on the whole deposit."""
     levels, lvl = [100.0, 500.0, 1000.0], 0
     v, dep = 100.0 * (1 - fee), 100.0
     for q in range(4):
@@ -117,7 +118,7 @@ def plan_year(r: np.ndarray, qbounds: list[int], fee: float = 0.0085) -> dict:
         for x in r[qbounds[q]:qbounds[q + 1]]:
             v *= 1 + x
             low = min(low, v)
-        if q < 3 and low >= 0.9 * vq and lvl < 2:
+        if q < 3 and lvl < 2 and (v > dep if need_profit else low >= 0.9 * vq):
             lvl += 1
             add = levels[lvl] - dep
             v += add * (1 - fee)
@@ -126,7 +127,7 @@ def plan_year(r: np.ndarray, qbounds: list[int], fee: float = 0.0085) -> dict:
 
 
 def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, seed: int = 76,
-                 fee: float = 0.0085) -> dict:
+                 fee: float = 0.0085, need_profit: bool = False) -> dict:
     res, years = {}, []
     d = daily.fillna(0)
     q = pd.date_range(d.index.min(), d.index.max(), freq="QS")
@@ -136,7 +137,7 @@ def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, see
             break
         seg = d[(d.index >= bounds[0]) & (d.index < bounds[4])]
         qb = [int((seg.index < b).sum()) for b in bounds]
-        out = plan_year(seg.to_numpy(), qb, fee)
+        out = plan_year(seg.to_numpy(), qb, fee, need_profit)
         out["start"] = str(s.date())
         years.append(out)
     rng = np.random.default_rng(seed)
@@ -144,7 +145,7 @@ def plan_summary(daily: pd.Series, sel_daily: pd.Series, n_boot: int = 2000, see
     boot = []
     for _ in range(n_boot):
         idx = np.concatenate([np.arange(st, st + 20) for st in rng.integers(0, len(x) - 20, 19)])[:365]
-        boot.append(plan_year(x[idx], [0, 91, 182, 273, 365], fee))
+        boot.append(plan_year(x[idx], [0, 91, 182, 273, 365], fee, need_profit))
     for name, paths in (("rolling", years), ("bootstrap", boot)):
         if not paths:
             res[name] = None
