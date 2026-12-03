@@ -84,3 +84,44 @@ PASS (and Stage 2 passed, if the owner runs it): a paper ledger of the winner at
 real money; the owner's go-live bar (a month of paper profit) still applies, and putting in real money stays the owner's decision.
 FAIL: no strategy here is shown to work at a $100-$1,000 account's fees. Closed: no other cost level, window, threshold, feature rule
 or candidate list. `run_round76.py` writes `results/round76.json`.
+
+## Result (2026-12-02, run once, `results/round76.json`): **FAIL** (rules 1, 2, 4)
+87 candidates, all inputs cut before 2025-07-01 (asserted in Python and refused in Go). Only **2 of 87** were eligible (at most
+1x and drawdown no deeper than -25% at BASE): D2 and PAPER50. Every other candidate fell more than 25% in 2021-09..2025-06.
+
+**Winner: `D2_btc_eth_pullback_1x`** (PREREG16 pullback rule, failed there). BASE: +8.96% a year, drawdown -10.5%, Calmar 0.85,
+Sharpe 0.70. It made 0.0% in 2022 because it never traded: BTC and ETH stayed below SMA200 all year.
+
+| rule | value | pass |
+|---|---|---|
+| 1. Deflated Sharpe >= 0.80 (n = 1,095) | 0.024 | FAIL |
+| 2. Growth >= 10%/yr at BASE, >= 5% at HIGH | 8.96% / 8.07% | FAIL |
+| 3. 2022 return >= -10%, drawdown >= -15% | 0.0% / 0.0% | pass |
+| 4. Early window: drawdown >= -30%, 2018 >= -15% | -65.4% / -35.4% (growth -18.2%/yr, 2018-01..2021-08) | FAIL |
+| 5. PBO <= 0.30 | 0.004 (2 candidates only, so this says little) | pass |
+| 6. Return > 0 in >= 3 of 4 one-year blocks | +4.2, +13.0, +15.7, +2.0% | pass |
+
+**Fees decide it.** At BASE (85 bps a side) the live ledgers lose most of their edge: Q51 +1.7%/yr (MAKER +9.2%), drawdown -29.6%;
+Q42 safe -4.2%; Q56 -1.5%; Q57 -1.0%. Their daily rebalancing turns over 8-10 times the account a year, about 7-9% a year in
+fees. BTC buy-and-hold made +22.5%/yr but fell -76.7% (-64.2% in 2022). The holds fell 76-85%. The 64 feature rules turn over a
+median 68 times a year: median growth -41.8%/yr at BASE, only 3 above 0, none with drawdown better than -45.6% (best growth:
+`F_news_sent_3d_up`, +16.8%/yr, drawdown -46.7%). At MAKER cost 9 of 64 are above 0.
+
+**The owner's plan ($100, then $500, then $1,000), reported, not judged.**
+
+| candidate | years run | reach $1,000 | median gain | 5th pct gain | worst year | start 2018 | start 2022 |
+|---|---|---|---|---|---|---|---|
+| D2 (rolling starts 2018-2024) | 27 | 96% | +$4 | -$178 | -$314 (from 2019-04) | -$44 | -$9 (fees only) |
+| D2 (2,000 bootstrapped years) | 2,000 | 99.9% | +$34 | -$50 | -$142 | | |
+| BTC buy-and-hold (rolling) | 27 | 37% | +$143 | -$268 | -$289 (from 2021-10) | -$251 of $500 | -$127 of $500 |
+| H2 BTC/ETH quarterly (rolling) | 27 | 26% | +$10 | -$304 | -$310 | -$306 of $500 | -$119 of $500 |
+
+D2 reaches $1,000 so often because it is in cash most of the time, so it rarely dips; but it also earns little: about half of its
+rolling years lose money (48%). D2's trades are $50 on a $100 account, so none is under $5.
+
+**Intraday.** A round trip costs 170 bps at BASE, 80 at MAKER. Earlier intraday tests lost 10-14 bps a trade at 9-14 bps round
+trips (PREREG8 M1 -13.8, M2 -10.4; PREREG9 -11.5, -11.1, -10.6), which is about -165 to -173 bps a trade at BASE and -76 to -83 at
+MAKER.
+
+**Decision:** FAIL. No strategy or feature here is shown to work at a $100-$1,000 account's fees. Closed: no other cost, window,
+threshold, feature rule or candidate list. Stage 2 is not run (Stage 1 failed). Trials 858 -> 945.

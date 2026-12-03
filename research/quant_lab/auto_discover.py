@@ -64,7 +64,7 @@ DEFAULT_LLAMA_MODEL = _resolve_default_llama_model()
 DEFAULT_LLAMA_THREADS = 3
 DEFAULT_LLAMA_URL = ""
 
-INITIAL_TRIALS = 854  # registered trials (README rule 4); raise it with the README and _load_state adds the difference
+INITIAL_TRIALS = 945  # registered trials (README rule 4); raise it with the README and _load_state adds the difference
 MAX_EXPR_LEN = 300
 MAX_AST_NODES = 80
 
