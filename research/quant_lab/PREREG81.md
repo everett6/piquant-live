@@ -43,3 +43,22 @@ a 30-minute hold should earn less.
 ## Decision
 A pass earns one paper entry in the engine. Fail: no other window, hour, coin, venue, threshold, regime filter, or maker
 version. `run_round81.py` writes `results/round81.json`.
+
+## Result (2026-12-03, one run, `results/round81.json`)
+**FAIL on all 3 rules.** The 4 synthetic tests in `test_strategies81.py` passed first (one of them caught microsecond
+timestamps that would have mis-timed the funding charge; fixed before the run).
+
+| Period | Trades | Net bps | Gross bps | Win rate | t (net) |
+|---|---|---|---|---|---|
+| D 2016-17 | 689 | -9.3 | +2.7 | 32% | -3.9 |
+| C 2018-20 | 1,091 | -15.5 | -3.4 | 31% | -8.7 |
+| B 2021-22 | 714 | -15.5 | -3.4 | 34% | -7.2 |
+| E 2022-25 | 926 | -13.8 | -1.7 | 23% | -15.8 |
+| Pooled | 3,420 | -13.8 | -1.7 | 30% | -15.3 |
+
+Pooled 1x: -4.1% a month. Gross already includes 2 bps of slippage, so the raw edge is about +0.3 bps a trade.
+
+**What went wrong.** There is no intraday momentum in Coinbase BTC: the slope of the last half-hour's return on the first
+half-hour's is -0.017 (t -1.23), the wrong sign. Downturns (close below SMA50) were no better: -2.4 bps gross against
+-1.2 in up markets. Only 2016-17 was positive before costs (+2.7 bps), far below the 14 bps cost. Closed: no other window,
+hour, coin, venue, threshold, regime filter or maker version.
