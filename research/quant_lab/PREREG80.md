@@ -46,3 +46,18 @@ long/short sleeve on two coins must clear a book bar built for strong signals.
 ## Decision
 A pass earns one shadow paper ledger. Fail: no other article, language, window, lag, sign, band, Google Trends version or
 "negative attention" variant. `run_round80.py` writes `results/round80.json`.
+
+## Result (2026-12-03, one run, `results/round80.json`)
+**FAIL on all 10 rules.** Integrity passed; no view days missing. The 6 synthetic tests in `test_strategies80.py` passed
+first.
+- Sleeve excess Sharpe -0.00 (-0.0% a year); +0.13 before costs (+4.0% a year); -0.91 at stress costs. Turnover 14.6 a
+  year, mean gross 0.35.
+- Book Sharpe 1.443 against LINE 1.646 and Q42 1.615; max drawdown -18.5% against -15.5%; bootstrap 5%; DSR 0.54.
+- Placebo: beat 66% of shifted copies (their mean -0.17). Block means (bps a day) +6.7, -5.8, -0.4, -0.5, -0.8.
+- By year: 2020 +24.6%, 2021 -26.3%, 2022 -5.9%, 2023 +4.7%, 2024 -11.1%, 2025 -3.2%. Correlation with Q42 0.26.
+
+**What went wrong.** Attention carries no forecast in 2020-2025. Rank correlation of z with the next 5 days is +0.01 (BTC)
+and +0.02 (ETH); with the next day it is 0.00. The sleeve sat long or short about half the time each and paid its costs
+for nothing. z moves a little with the trend position (0.13 BTC, 0.27 ETH), so what it had was a weak copy of Q42, which is
+why the book got worse. The published 2011-2018 effect came from crypto's early years. Closed: no other article, window,
+lag, sign, band, Google Trends or "negative attention" version.
