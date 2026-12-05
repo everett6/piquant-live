@@ -37,6 +37,16 @@
   starving the paper engine (tested on the Pi 2026-12-03). systemd `MemoryMax` does nothing there: the Pi kernel boots
   with `cgroup_disable=memory`.
 
+## After PREREG17/18: QD on a volatility clock (owner OK 2026-12-04)
+- **Idea:** run QD's rule in volatility time instead of calendar days. The clock runs faster on volatile days
+  (for example, Parkinson variance from the 1-minute Coinbase candles), so lookbacks shrink in crashes and stretch in
+  quiet chop. QD passed (Q42), so this is a new candidate, not a variant of a failed test.
+- **Before any code runs:** pre-register it with the clock and its 1-2 knobs fixed, discovery window only (to
+  2025-06-30), judged against Q42 as it stands. Optional basis term: decide in the pre-registration, not after.
+- **Not this:** the other ideas pasted 2026-12-04 (signature regime detectors, conformal allocator, timed puts,
+  synthetic crash paths, Hamiltonian sizing). They repeat failed tests (PREREG26/27, 62, 65, rounds 48/49) or need
+  options code and data we don't have.
+
 ## PREREG22 done (2026-11-13): PREREG18's rules on Tardis free days 2023–2026 all FAIL
 - L1 −78 bps net (gross +2.5), L2 −14.4, F1 −14.1 on the holdout. Coinbase leads Kraken and Binance.US by 4–5 bps
   within 30 s; nothing leads Coinbase. Full result in quant_lab/PREREG22.md. Trials: 740.
