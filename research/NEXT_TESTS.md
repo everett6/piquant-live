@@ -37,7 +37,9 @@
   starving the paper engine (tested on the Pi 2026-12-03). systemd `MemoryMax` does nothing there: the Pi kernel boots
   with `cgroup_disable=memory`.
 
-## After PREREG17/18: QD on a volatility clock (owner OK 2026-12-04)
+## QD on a volatility clock: run early as PREREG82 (owner asked 2026-12-04): FAIL 6/9, closed
+- Q42 with it at 90 bps: Sharpe 1.238 vs 1.249, DD -20.0% vs -21.6%; bootstrap 43%, placebo 71%. Trials 950.
+  Details in `quant_lab/PREREG82.md`. The plan below is kept as it was written.
 - **Idea:** run QD's rule in volatility time instead of calendar days. The clock runs faster on volatile days
   (for example, Parkinson variance from the 1-minute Coinbase candles), so lookbacks shrink in crashes and stretch in
   quiet chop. QD passed (Q42), so this is a new candidate, not a variant of a failed test.

@@ -11,7 +11,7 @@ PiQuant is a personal crypto trading system with two parts:
 > backtests, and they come with large drawdowns.
 
 **Goal and where it stands (2026-11-13):** the owner's target is 7% a month, with drawdowns under 25%.
-- 76 pre-registrations run or scheduled and **949 charged trials** have found one strategy that reaches 7% a month in backtests:
+- 76 pre-registrations run or scheduled and **950 charged trials** have found one strategy that reaches 7% a month in backtests:
   P1, the BTC+ETH trend core at 2x. Its maximum drawdown is −84%.
 - One market-neutral strategy passed: C1, funding carry, at about +5–8% a year with a −1% drawdown.
 - Every attempt to cut P1's bear-market losses without cutting more profit has failed.
@@ -137,7 +137,7 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
 2. **Run once.** The real run happens a single time, after synthetic tests pass. Failures are recorded with their
    numbers.
 3. **No variants of a failed test.** A failed idea is closed. Re-running it with different parameters is not allowed.
-4. **Count every trial.** A running trial counter (now **949**) is used for multiple-testing corrections.
+4. **Count every trial.** A running trial counter (now **950**) is used for multiple-testing corrections.
    The nightly discovery job adds its own candidates on top (150 more by 2026-12-02, so 1,095 in all after PREREG76). It sees no data
    from 2025-07-01 on.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.

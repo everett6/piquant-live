@@ -65,3 +65,24 @@ Q42 rarely clear the LINE and bootstrap rules.
 ## Decision
 A pass earns one paper entry beside Q42 (paper only). Fail: no other speed estimator, reference window, SMA length, tau,
 basis term, cap, or R3-on-the-clock version. `run_round82.py` writes `results/round82.json`.
+
+## Result (2026-12-04, one run, `results/round82.json`)
+**FAIL on 6 of 9 rules** (1, 2, 5, 6, 7, 8; passed 3, 4, 9). Integrity passed, and the clock code at speed 1 matched
+calendar QD exactly on the real data. The 5 synthetic tests in `test_strategies82.py` passed first.
+
+| one-way cost | Q42 Sharpe / geo / DD | candidate | LINE |
+|---|---|---|---|
+| 3 bps | 1.615 / 2.74 / -19.4 | 1.586 / 2.67 / -17.5 | 1.613 / 2.75 / -19.5 |
+| 50 bps | 1.409 / 2.30 / -20.7 | 1.393 / 2.26 / -18.9 | 1.406 / 2.31 / -20.8 |
+| 90 bps | 1.249 / 1.97 / -21.6 | 1.238 / 1.94 / -20.0 | 1.246 / 1.97 / -21.7 |
+| futures stress | 0.691 / 0.94 / -22.6 | 0.697 / 0.95 / -23.1 | 0.689 / 0.94 / -22.7 |
+
+At 90: blocks 3 of 5 above LINE; bootstrap 43% vs Q42, 45% vs LINE; placebo 71% (shifted clocks: median Sharpe 1.19,
+5-95% 1.08-1.31); DSR 0.35. Turnover 29.1 vs 30.2 a year. By year at 90: 2020 +100.9% vs +89.4%, 2021 +65.4% vs
++72.4%, 2022 -11.1% vs -11.6%, 2023-24 a little worse.
+
+**What went wrong.** The clock changed QD's position on about 60% of days, but the gains and losses cancel. It cut the
+worst drawdown by about 1.6 to 1.9 points (it left crashes sooner) and gave up a little return and Sharpe in the
+volatile chop of 2021 and 2023-24. The SMA window ran 30 to 75-82 days (median 52-56). Real volatility timing beat 71% of
+shifted clocks, which is noise, not evidence. Closed: no other speed estimator, reference window, SMA length, tau, basis
+term, cap, or R3-on-the-clock version.
