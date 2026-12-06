@@ -49,7 +49,7 @@ def optimise(method, h1, seed):
 
 def main():
     t0 = time.time()
-    df = lab.load_candles()
+    df = lab.load_candles(until=None)
     h1 = lab.resample(df, "1h")
     disc, hold = h1[h1.index < lab.DISCOVERY_END], h1[h1.index >= lab.DISCOVERY_END]
     res, seen = {}, set()

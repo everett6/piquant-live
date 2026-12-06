@@ -19,8 +19,8 @@ N_TRIALS = 755
 
 
 def main():
-    m_btc = lab.load_candles(product="BTC-USD", since=None)
-    m_eth = lab.load_candles(product="ETH-USD", since=None)
+    m_btc = lab.load_candles(product="BTC-USD", since=None, until=None)
+    m_eth = lab.load_candles(product="ETH-USD", since=None, until=None)
     b6 = {"BTC": S30.bars_6h(m_btc), "ETH": S30.bars_6h(m_eth)}
     d_btc, d_eth = lab.resample(m_btc, "1D"), lab.resample(m_eth, "1D")
     reg = S5.regime_months(S5.complete_months(cut(d_btc["c"].pct_change().fillna(0), "2016-01-01", None)))

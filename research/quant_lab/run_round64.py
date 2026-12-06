@@ -53,7 +53,7 @@ def main() -> None:
     carry = S19.portfolio([S19.coin_returns(d[c], load_funding(f"{c}USDT"), "C1", S19.BASE) for c in ("BTC", "ETH")]
                           ).reindex(idx).fillna(0.0)
 
-    bars = {c: lab.load_candles(product=f"{c}-USD", since=None) for c in ("BTC", "ETH")}
+    bars = {c: lab.load_candles(product=f"{c}-USD", since=None, until=None) for c in ("BTC", "ETH")}
     bars["SOL"] = pd.read_parquet(SOL5)
     har = {c: S64.har_vol(S63.daily_rv(bars[c])) for c in COINS}
     ref_inv = ref_inverse(d, dual, idx)

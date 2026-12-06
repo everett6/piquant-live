@@ -27,8 +27,8 @@ def reg_means(r, reg):
 
 
 def main():
-    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None), "1D")
-    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None), "1D")
+    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None, until=None), "1D")
+    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None, until=None), "1D")
     closes = load_alts(btc.index)
     closes.insert(0, "ETH", eth["c"].reindex(btc.index))
     closes.insert(0, "BTC", btc["c"])

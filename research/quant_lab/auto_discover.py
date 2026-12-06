@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 import feature_store as FS
+import lab
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RESULTS_DIR = os.path.join(HERE, "results")
@@ -1079,9 +1080,11 @@ def _check_full_gates(
     return True, "PASS"
 
 
-def _load_daily_candles(product: str, lab_mod: Any, daily_csv_dir: str | None = None) -> pd.DataFrame:
+def _load_daily_candles(product: str, lab_mod: Any, daily_csv_dir: str | None = None,
+                        until: pd.Timestamp | None = lab.DISCOVERY_END) -> pd.DataFrame:
     """Load 1D OHLCV candles from a lightweight daily CSV cache (Pi 5 friendly,
-    no pyarrow required) if available, otherwise fall back to `lab.load_candles`."""
+    no pyarrow required) if available, otherwise fall back to `lab.load_candles`.
+    Cut before `until`: holdout A stays out unless until=None (forward paper scripts only)."""
     candidates: list[str] = []
     if daily_csv_dir:
         candidates.append(os.path.join(os.path.expanduser(daily_csv_dir), f"{product}_1D.csv"))
@@ -1093,8 +1096,9 @@ def _load_daily_candles(product: str, lab_mod: Any, daily_csv_dir: str | None = 
                 df.index = df.index.tz_localize("UTC")
             else:
                 df.index = df.index.tz_convert("UTC")
-            return df[["o", "h", "l", "c", "v"]].astype("float64").dropna()
-    return lab_mod.resample(lab_mod.load_candles(product=product, since=None), "1D")
+            df = df[["o", "h", "l", "c", "v"]].astype("float64").dropna()
+            return df if until is None else df[df.index < until]
+    return lab_mod.resample(lab_mod.load_candles(product=product, since=None, until=until), "1D")
 
 
 def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any]:

@@ -26,7 +26,7 @@ N_TRIALS = 771
 
 
 def main():
-    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     closes_all = load_alts(full["BTC"].index)
     closes_all.insert(0, "ETH", full["ETH"]["c"].reindex(full["BTC"].index))
     closes_all.insert(0, "BTC", full["BTC"]["c"])

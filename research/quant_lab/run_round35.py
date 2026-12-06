@@ -47,7 +47,7 @@ def book(d, pos, costs):
 
 
 def main():
-    d = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    d = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     bh = d["BTC"]["c"].pct_change().fillna(0)
     p1 = {c: S5.m1_positions(d[c], 50, 2.0) for c in d}
     closes = load_alts(d["BTC"].index)

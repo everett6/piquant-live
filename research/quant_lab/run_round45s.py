@@ -34,7 +34,7 @@ def metrics(r: pd.Series, reg: pd.Series) -> dict:
 
 
 def main() -> None:
-    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     d = {c: full[c][(full[c].index >= START) & (full[c].index < END)] for c in ("BTC", "ETH")}
     btc_sub, eth_sub = d["BTC"], d["ETH"]
     qd = {c: pd.Series(S35.coherence_positions(full[c], lev=1.0), index=full[c].index) for c in d}

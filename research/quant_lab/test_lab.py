@@ -76,6 +76,26 @@ def test_daily_from_trades_sums_by_exit_day():
     assert np.allclose(d.to_numpy(), [0.01, -0.02, 0.0]), d
 
 
+def test_loaders_cut_at_holdout_unless_asked():
+    import gzip
+    import json
+    import os
+    import tempfile
+
+    import auto_discover as AD
+    days = pd.date_range(lab.DISCOVERY_END - pd.Timedelta(days=3), periods=6, freq="D", tz="UTC")
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "candles", "BTC-USD"))
+        with gzip.open(os.path.join(d, "candles", "BTC-USD", "x.jsonl.gz"), "wt") as f:
+            for t in days:
+                f.write(json.dumps({"t": int(t.timestamp()), "o": 1, "h": 2, "l": 1, "c": 1.5, "v": 1}) + "\n")
+        assert lab.load_candles(d, cache=False, since=None).index.max() < lab.DISCOVERY_END
+        assert lab.load_candles(d, cache=False, since=None, until=None).index.max() == days[-1]
+        pd.DataFrame({k: 1.0 for k in "ohlcv"}, index=days.tz_localize(None)).to_csv(os.path.join(d, "BTC-USD_1D.csv"))
+        assert AD._load_daily_candles("BTC-USD", lab, daily_csv_dir=d).index.max() < lab.DISCOVERY_END
+        assert AD._load_daily_candles("BTC-USD", lab, daily_csv_dir=d, until=None).index.max() == days[-1]
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

@@ -20,7 +20,7 @@ VARIANTS = {"P1_comparator": (S.p1_signal, False, False), "S1_stop": (S.p1_signa
 
 
 def main():
-    m1 = {p: lab.load_candles(product=p, since=None) for p in ("BTC-USD", "ETH-USD")}
+    m1 = {p: lab.load_candles(product=p, since=None, until=None) for p in ("BTC-USD", "ETH-USD")}
     d1 = {p: lab.resample(df, "1D") for p, df in m1.items()}
     idx = d1["BTC-USD"].index
     res = {"n_trials": N_TRIALS, "variants": {}}

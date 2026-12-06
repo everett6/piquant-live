@@ -47,7 +47,7 @@ def judge(tr, idx_end):
 
 
 def main():
-    df = lab.load_candles(since=None)
+    df = lab.load_candles(since=None, until=None)
     regime = S8.daily_regime_1m(lab.resample(df, "1D")["c"], 50, df.index)
     idx_end = df.index[-1]
     res = {"n_trials": N_TRIALS}

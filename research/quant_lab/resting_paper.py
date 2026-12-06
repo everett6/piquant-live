@@ -116,7 +116,7 @@ def save_rows(path: str, rows: list[dict]) -> None:
 
 def main() -> None:
     rows = load_rows(OUT)
-    daily = {c: AD._load_daily_candles(f"{c}-USD", lab, daily_csv_dir=CSV_DIR) for c in COINS}
+    daily = {c: AD._load_daily_candles(f"{c}-USD", lab, daily_csv_dir=CSV_DIR, until=None) for c in COINS}
     new = new_rows(daily, {(r["day"], r["coin"]) for r in rows}, pd.Timestamp.now(tz="UTC"))
     if new:
         save_rows(OUT, rows + new)

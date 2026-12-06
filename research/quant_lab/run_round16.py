@@ -23,7 +23,7 @@ def tstat(x):
 
 
 def main():
-    d = {p: lab.resample(lab.load_candles(product=p, since=None), "1D") for p in ("BTC-USD", "ETH-USD")}
+    d = {p: lab.resample(lab.load_candles(product=p, since=None, until=None), "1D") for p in ("BTC-USD", "ETH-USD")}
     start = pd.Timestamp("2016-01-01", tz="UTC")
     p1 = {}
     for costs in (lab.US_FUTURES, lab.US_FUTURES_STRESS):

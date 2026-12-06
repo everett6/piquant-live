@@ -18,7 +18,8 @@ CORE = ("D_2016_17", "C_2018_20", "B_2021_22", "discovery", "A_2025_26")
 
 
 def main():
-    d = {p: lab.resample(lab.load_candles(product=p, since=None), "1D")["c"] for p in ("BTC-USD", "ETH-USD")}
+    d = {p: lab.resample(lab.load_candles(product=p, since=None, until=None), "1D")["c"]
+         for p in ("BTC-USD", "ETH-USD")}
     idx = d["BTC-USD"].index.intersection(d["ETH-USD"].index)
     idx = idx[idx >= START][:-1]  # drop the current, incomplete day
     rb = d["BTC-USD"].reindex(idx).pct_change()

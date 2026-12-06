@@ -94,7 +94,8 @@ def evaluate(m1s: dict[str, pd.DataFrame], ks: dict[str, pd.Series]) -> dict:
 
 def main() -> None:
     t0 = time.time()
-    m1s = {c: lab.load_candles(product=f"{c}-USD", since=pd.Timestamp("2024-04-01", tz="UTC")) for c in ("BTC", "ETH")}
+    m1s = {c: lab.load_candles(product=f"{c}-USD", since=pd.Timestamp("2024-04-01", tz="UTC"), until=None)
+           for c in ("BTC", "ETH")}
     pred, ks = predictor(), {}
     for c, m1 in m1s.items():
         rv = S63.daily_rv(m1)

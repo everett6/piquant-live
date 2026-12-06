@@ -36,7 +36,7 @@ def _full_metrics(ret: pd.Series, reg: pd.Series, mean_mult: float) -> dict:
 
 
 def main() -> None:
-    raw_1m = {c: lab.load_candles(product=f"{c}-USD", since=None) for c in ("BTC", "ETH")}
+    raw_1m = {c: lab.load_candles(product=f"{c}-USD", since=None, until=None) for c in ("BTC", "ETH")}
     daily_full = {c: lab.resample(raw_1m[c], "1D") for c in ("BTC", "ETH")}
     d = {c: daily_full[c][(daily_full[c].index >= START) & (daily_full[c].index < END)] for c in ("BTC", "ETH")}
     btc_sub, eth_sub = d["BTC"], d["ETH"]

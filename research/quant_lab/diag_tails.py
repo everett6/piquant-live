@@ -118,7 +118,7 @@ def sharpe(r: pd.Series, per_year: float) -> float:
 def main():
     res = {"note": "descriptive only; window 2016-01-01 onward; no strategy tested"}
     # PREREG15 data rule: drop flat 1m bars below half the prior daily close (one BTC bar at $0.06, 2017-04-15)
-    m1 = {p: S14.drop_bad_prints(lab.load_candles(product=p, since=None)) for p in ("BTC-USD", "ETH-USD")}
+    m1 = {p: S14.drop_bad_prints(lab.load_candles(product=p, since=None, until=None)) for p in ("BTC-USD", "ETH-USD")}
     for coin, prod, f4, fd in (("BTC", "BTC-USD", "btc_4h_binance.csv", "btc_daily_full.csv"),
                                ("ETH", "ETH-USD", "eth_4h_binance.csv", "eth_daily_full.csv")):
         one = m1[prod][m1[prod].index >= START]

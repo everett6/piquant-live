@@ -18,8 +18,8 @@ CORE_PERIODS = ("D_2016_17", "C_2018_20", "B_2021_22", "discovery", "A_2025_26")
 
 
 def main():
-    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None), "1D")
-    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None), "1D")
+    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None, until=None), "1D")
+    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None, until=None), "1D")
     sol = pd.read_parquet(os.path.expanduser("~/piquant-collect/train/SOL-USD_1d.parquet"))
     bh_m = S5.complete_months(cut(btc["c"].pct_change().fillna(0), "2016-01-01", None))
     reg = S5.regime_months(bh_m)

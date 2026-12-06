@@ -90,7 +90,7 @@ def evaluate(name, grid, frame, sigfn, max_hold, n_trials):
 
 def main():
     t0 = time.time()
-    full = lab.load_candles(since=None)
+    full = lab.load_candles(since=None, until=None)
     res = {"data": {"earliest": str(full.index[0]), "latest": str(full.index[-1])}}
     n_trials = PRIOR_TRIALS + len(S3.S7_GRID) + len(S3.S8_GRID)
     res["n_trials"] = n_trials

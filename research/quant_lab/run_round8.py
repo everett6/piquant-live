@@ -69,7 +69,7 @@ def lev_for_7(tr_by_split, idx_end):
 
 
 def main():
-    df = lab.load_candles(since=None)
+    df = lab.load_candles(since=None, until=None)
     c = df["c"]
     arr = [df[k].to_numpy() for k in ("o", "h", "l", "c")] + [df.index.as_unit("ns").asi8]
     regime = S8.daily_regime_1m(lab.resample(df, "1D")["c"], 50, df.index)

@@ -46,7 +46,7 @@ def segments_as_trades(r: pd.Series, pos: np.ndarray) -> pd.DataFrame:
 
 def main():
     t0 = time.time()
-    df = lab.load_candles()
+    df = lab.load_candles(until=None)
     disc = df[df.index < lab.DISCOVERY_END]
     hold = df[df.index >= lab.DISCOVERY_END]
     h1 = lab.resample(df, "1h")

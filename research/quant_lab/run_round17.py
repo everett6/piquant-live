@@ -119,7 +119,7 @@ def clock_ok_windows() -> set[int]:
 
 
 def trend_gate(product: str):
-    d = lab.resample(lab.load_candles(product=product, since=None), "1D")["c"]
+    d = lab.resample(lab.load_candles(product=product, since=None, until=None), "1D")["c"]
     up = (d > d.rolling(50, min_periods=50).mean()).shift(1).fillna(False)  # previous day's close vs its SMA50
     table = {k.strftime("%Y-%m-%d"): bool(v) for k, v in up.items()}
     return lambda t: table.get(pd.Timestamp(t, unit="ms", tz="UTC").strftime("%Y-%m-%d"), False)

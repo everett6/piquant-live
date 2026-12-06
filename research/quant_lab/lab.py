@@ -37,16 +37,18 @@ US_SPOT = Costs("us-spot", taker_bps=2.0, slip_bps=1.0, funding_bps_h=0.0, can_s
 
 
 def load_candles(collect_dir: str = "~/piquant-collect", product: str = "BTC-USD", cache: bool = True,
-                 since: pd.Timestamp | None = DATA_START) -> pd.DataFrame:
-    """1-minute OHLCV indexed by UTC time. Cached to parquet; the cache is rebuilt when new day files appear."""
+                 since: pd.Timestamp | None = DATA_START,
+                 until: pd.Timestamp | None = DISCOVERY_END) -> pd.DataFrame:
+    """1-minute OHLCV indexed by UTC time, cut to [since, until). The default `until` keeps holdout A out; pass
+    until=None only where the holdout or live data is meant to be read. Cached to parquet (uncut); the cache is
+    rebuilt when new day files appear."""
     collect_dir = os.path.expanduser(collect_dir)
     files = sorted(glob.glob(os.path.join(collect_dir, "candles", product, "*.jsonl.gz")))
     cache_path = os.path.join(collect_dir, "train", f"{product}_1m.parquet")
     if cache and os.path.exists(cache_path):
         df = pd.read_parquet(cache_path)
         if "n_files" in df and len(files) == int(df["n_files"].iloc[0]):
-            df = df.drop(columns=["n_files"])
-            return df if since is None else df[df.index >= since]
+            return _window(df.drop(columns=["n_files"]), since, until)
     rows = []
     for p in files:
         try:
@@ -63,7 +65,13 @@ def load_candles(collect_dir: str = "~/piquant-collect", product: str = "BTC-USD
         out = df.copy()
         out["n_files"] = len(files)
         out.to_parquet(cache_path)
-    return df if since is None else df[df.index >= since]
+    return _window(df, since, until)
+
+
+def _window(df: pd.DataFrame, since: pd.Timestamp | None, until: pd.Timestamp | None) -> pd.DataFrame:
+    if since is not None:
+        df = df[df.index >= since]
+    return df if until is None else df[df.index < until]
 
 
 def resample(df: pd.DataFrame, rule: str) -> pd.DataFrame:

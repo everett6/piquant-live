@@ -41,7 +41,7 @@ def total(r: pd.Series) -> float:
 
 
 def main():
-    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     p1_full = {c: pd.Series(S5.m1_positions(full[c], 50, 2.0), index=full[c].index) for c in full}
     d = {c: full[c][(full[c].index >= START) & (full[c].index < END)] for c in full}
     p1 = {c: p1_full[c].reindex(d[c].index).to_numpy() for c in d}

@@ -210,8 +210,8 @@ def evaluate_shadow_candidates(
             btc, eth, mm = _make_synthetic_market(entry_days)
         else:
             csv_dir = os.path.expanduser(daily_csv_dir) if daily_csv_dir else DEFAULT_DAILY_CSV_DIR
-            btc = _normalize_daily_df(AD._load_daily_candles("BTC-USD", lab, daily_csv_dir=csv_dir))
-            eth_raw = _normalize_daily_df(AD._load_daily_candles("ETH-USD", lab, daily_csv_dir=csv_dir))
+            btc = _normalize_daily_df(AD._load_daily_candles("BTC-USD", lab, daily_csv_dir=csv_dir, until=None))
+            eth_raw = _normalize_daily_df(AD._load_daily_candles("ETH-USD", lab, daily_csv_dir=csv_dir, until=None))
             eth = eth_raw.reindex(btc.index).ffill()
             mm_path = os.path.join(csv_dir, "multimodal_1D.csv")
             mm = MF.load_multimodal_csv(mm_path)

@@ -37,7 +37,7 @@ def stats(r: pd.Series, reg: pd.Series, w0: str) -> dict:
 
 
 def main():
-    d = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    d = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     raw = pd.read_csv(SUPPLY)
     supply = pd.Series(raw["usd"].to_numpy(dtype=float), index=pd.to_datetime(raw["date"], utc=True))
     growth = {c: S32.supply_growth(supply, d[c].index) for c in d}

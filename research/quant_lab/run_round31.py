@@ -35,7 +35,7 @@ def stats(r: pd.Series, reg: pd.Series) -> dict:
 
 
 def main():
-    d = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    d = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     sig = {c: S31.crowd_signal(load_funding(f"{c}USDT"), d[c].index) for c in d}
     gates = {"G1_fixed_level": {c: S31.gate_abs(sig[c]) for c in d},
              "G2_relative_level": {c: S31.gate_rel(sig[c]) for c in d}}

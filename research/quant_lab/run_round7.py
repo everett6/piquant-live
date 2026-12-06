@@ -32,7 +32,7 @@ def geo(m):
 
 
 def main():
-    daily = lab.resample(lab.load_candles(since=None), "1D")
+    daily = lab.resample(lab.load_candles(since=None, until=None), "1D")
     bh = daily["c"].pct_change().fillna(0)
     bh_m = S5.complete_months(cut(bh, "2016-01-01", None))
     reg = S5.regime_months(bh_m)

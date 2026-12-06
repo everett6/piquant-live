@@ -49,7 +49,7 @@ def adopt(g1: dict, live: dict) -> dict:
 
 def main():
     t0 = time.time()
-    full = lab.load_candles(since=None)
+    full = lab.load_candles(since=None, until=None)
     conv = S3.s1_conv(full)
     n_trials = PRIOR_TRIALS + len(G1_GRID) + 1
     res = {"data": {"earliest": str(full.index[0]), "latest": str(full.index[-1])}, "n_trials": n_trials}

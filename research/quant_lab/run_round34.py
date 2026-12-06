@@ -26,7 +26,7 @@ def mean_from(x, index) -> float:
 
 
 def main():
-    m = {c: lab.load_candles(product=f"{c}-USD", since=None) for c in ("BTC", "ETH")}
+    m = {c: lab.load_candles(product=f"{c}-USD", since=None, until=None) for c in ("BTC", "ETH")}
     b6 = {c: S30.bars_6h(m[c]) for c in m}
     d = {c: lab.resample(m[c], "1D") for c in m}
     reg = S5.regime_months(S5.complete_months(cut(d["BTC"]["c"].pct_change().fillna(0), "2016-01-01", None)))

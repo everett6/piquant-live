@@ -250,7 +250,8 @@ def load_discovery_context(
     end_ts = pd.Timestamp(end_date, tz="UTC")
     start_ts = pd.Timestamp(start_date, tz="UTC")
 
-    full_raw = {c: AD._load_daily_candles(f"{c}-USD", lab, daily_csv_dir=daily_csv_dir) for c in ("BTC", "ETH")}
+    full_raw = {c: AD._load_daily_candles(f"{c}-USD", lab, daily_csv_dir=daily_csv_dir, until=None)
+                for c in ("BTC", "ETH")}
     # STRICT ANTI-LEAKAGE TRUNCATION before computing ANY indicators or features
     full = {c: df[df.index < end_ts].copy() for c, df in full_raw.items()}
     d = {c: full[c][(full[c].index >= start_ts) & (full[c].index < end_ts)].copy() for c in ("BTC", "ETH")}

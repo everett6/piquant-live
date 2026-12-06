@@ -26,7 +26,7 @@ def periods(frame):
 
 def main():
     t0 = time.time()
-    full = lab.load_candles(since=None)
+    full = lab.load_candles(since=None, until=None)
     res = {"data": {"earliest": str(full.index[0]), "latest": str(full.index[-1])}}
     b_months = (B_END - full.index[0]).days / 30.4
     res["holdout_B_months"] = round(b_months, 1)

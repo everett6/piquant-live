@@ -23,7 +23,7 @@ MFT = dict(th=0.65, tp=39.0, sl=30.0)
 
 
 def main():
-    full = lab.load_candles(since=None)
+    full = lab.load_candles(since=None, until=None)
     daily = lab.resample(full, "1D")
     core_daily = lab.position_returns(daily, S5.m1_positions(daily, CORE["n"], CORE["lev"]), lab.US_FUTURES)
     # regime known at each daily close, usable from the next day: map to 1m bars causally

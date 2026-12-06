@@ -20,8 +20,8 @@ NAME = "H1_iron_fly_ladder"
 
 
 def main():
-    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None), "1D")
-    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None), "1D")
+    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None, until=None), "1D")
+    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None, until=None), "1D")
     coins = {"BTC": btc, "ETH": eth}
     iv = {c: load_iv(c) for c in coins}
     reg = S5.regime_months(S5.complete_months(cut(btc["c"].pct_change().fillna(0), W0, None)))

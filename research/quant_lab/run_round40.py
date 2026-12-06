@@ -24,7 +24,7 @@ N_TRIALS = 775
 
 
 def main():
-    raw_1m = {c: lab.load_candles(product=f"{c}-USD", since=None) for c in ("BTC", "ETH")}
+    raw_1m = {c: lab.load_candles(product=f"{c}-USD", since=None, until=None) for c in ("BTC", "ETH")}
     b6_full = {c: S30.bars_6h(raw_1m[c]) for c in ("BTC", "ETH")}
     daily_full = {c: lab.resample(raw_1m[c], "1D") for c in ("BTC", "ETH")}
 

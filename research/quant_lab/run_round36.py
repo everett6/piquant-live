@@ -38,7 +38,7 @@ def extended_metrics(r: pd.Series, reg: pd.Series, extra_2022: pd.Series | None 
 
 
 def main():
-    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in ("BTC", "ETH")}
+    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in ("BTC", "ETH")}
     d = {c: full[c][(full[c].index >= START) & (full[c].index < END)] for c in full}
     btc_sub, eth_sub = d["BTC"], d["ETH"]
 

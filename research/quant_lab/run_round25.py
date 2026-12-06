@@ -29,8 +29,8 @@ def load_alts(index):
 
 
 def main():
-    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None), "1D")
-    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None), "1D")
+    btc = lab.resample(lab.load_candles(product="BTC-USD", since=None, until=None), "1D")
+    eth = lab.resample(lab.load_candles(product="ETH-USD", since=None, until=None), "1D")
     alts = load_alts(btc.index)
     bh_m = S5.complete_months(cut(btc["c"].pct_change().fillna(0), "2016-01-01", None))
     reg = S5.regime_months(bh_m)

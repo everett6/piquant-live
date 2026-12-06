@@ -34,7 +34,7 @@ def main():
     coins = {"BTC": ("BTC-USD", "BTCUSDT"), "ETH": ("ETH-USD", "ETHUSDT")}
     data = {}
     for k, (prod, sym) in coins.items():
-        d = lab.resample(lab.load_candles(product=prod, since=None), "1D")
+        d = lab.resample(lab.load_candles(product=prod, since=None, until=None), "1D")
         d = d[(d.index >= START) & (d.index < END)]
         data[k] = (d, load_funding(sym))
     years = (END - START).days / 365.25

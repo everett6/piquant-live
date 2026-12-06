@@ -39,7 +39,7 @@ def strat_returns(daily, p, costs):
 
 def main():
     t0 = time.time()
-    full = lab.load_candles(since=None)
+    full = lab.load_candles(since=None, until=None)
     daily = lab.resample(full, "1D")
     bh = daily["c"].pct_change().fillna(0)
     res = {"data": {"earliest": str(daily.index[0]), "latest": str(daily.index[-1])},

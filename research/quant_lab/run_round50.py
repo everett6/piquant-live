@@ -35,7 +35,7 @@ def metrics(r: pd.Series, reg: pd.Series) -> dict:
 
 
 def main() -> None:
-    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None), "1D") for c in COINS}
+    full = {c: lab.resample(lab.load_candles(product=f"{c}-USD", since=None, until=None), "1D") for c in COINS}
     d = {c: full[c][(full[c].index >= START) & (full[c].index < END)] for c in COINS}
     idx = d["BTC"].index
     raw = pd.read_csv(DTB3, parse_dates=["date"])
