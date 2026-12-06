@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,22 @@ import (
 	"piquant-live/internal/trend"
 	"piquant-live/internal/trendcache"
 )
+
+// schwabAuthCode takes a raw authorization code or the whole callback URL (?code=...&session=...). Both forms are
+// usually still percent-encoded (the code ends in %40); decode once, or the token form encodes it a second time.
+func schwabAuthCode(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, "code="); i >= 0 {
+		s = s[i+5:]
+		if amp := strings.IndexByte(s, '&'); amp >= 0 {
+			s = s[:amp]
+		}
+	}
+	if d, err := url.PathUnescape(s); err == nil {
+		return d
+	}
+	return s
+}
 
 func runSchwab(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("schwab", flag.ContinueOnError)
@@ -60,14 +77,7 @@ func runSchwab(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	if code := strings.TrimSpace(*exchangeCode); code != "" {
-		// Accept either a raw authorization code or the full callback URL containing ?code=...
-		if i := strings.Index(code, "code="); i >= 0 {
-			code = code[i+5:]
-			if amp := strings.IndexByte(code, '&'); amp >= 0 {
-				code = code[:amp]
-			}
-		}
+	if code := schwabAuthCode(*exchangeCode); code != "" {
 		client := execution.NewOptimizedHTTPClient(12 * time.Second)
 		tok, err := execution.ExchangeSchwabAuthCode(ctx, client, "", creds.ClientID, creds.ClientSecret, code, creds.RedirectURI)
 		if err != nil {
