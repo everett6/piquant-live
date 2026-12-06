@@ -267,3 +267,21 @@ func TestSchwabCryptoTargetsKeepsSOL(t *testing.T) {
 		t.Fatalf("no SOL line when SOL is 0: %+v", without)
 	}
 }
+
+func TestSaveSchwabCredentialsTightensOldFileAndBackup(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), "schwab.env")
+	if err := os.WriteFile(envFile, []byte("SCHWAB_REFRESH_TOKEN=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSchwabCredentials(envFile, SchwabCredentials{ClientID: "a", RefreshToken: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{envFile, envFile + ".bak"} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: want 0600, got %v err=%v", p, info.Mode().Perm(), err)
+		}
+	}
+	if got := LoadSchwabCredentials(envFile).RefreshToken; got != "new" {
+		t.Fatalf("refresh token = %q", got)
+	}
+}

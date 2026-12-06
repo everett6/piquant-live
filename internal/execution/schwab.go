@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"piquant-live/internal/durable"
 )
 
 const (
@@ -487,7 +490,11 @@ func SaveSchwabCredentials(envPath string, c SchwabCredentials) error {
 	}
 	content := fmt.Sprintf("SCHWAB_APP_KEY=%s\nSCHWAB_APP_SECRET=%s\nSCHWAB_REFRESH_TOKEN=%s\nSCHWAB_REDIRECT_URI=%s\n",
 		c.ClientID, c.ClientSecret, c.RefreshToken, c.RedirectURI)
-	return os.WriteFile(envPath, []byte(content), 0o600)
+	// Tighten an existing file first: os.WriteFile kept its old mode, and durable keeps it as a hard-linked .bak.
+	if err := os.Chmod(envPath, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return durable.WriteFile(envPath, []byte(content), 0o600) // atomic: a crash leaves the old or the new token
 }
 
 // SchwabETFAllocation describes the target dollar and percentage allocation for one US ETF proxy.
