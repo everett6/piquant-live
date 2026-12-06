@@ -60,13 +60,19 @@ set -u
 trap '' HUP PIPE  # if the ssh link drops mid-check, keep going so the rollback still runs
 BIN=/usr/local/bin/piquant
 PREV=$BIN.rollback
-fresh() {  # recorder status written in the last 150 s (and since the restart when it was restarted)
+fresh() {  # tick recorder status under 150 s old; after a recorder restart, also newer than it, all venues connected
   python3 - "$T0" "$COLLECT" <<'PY'
 import datetime, json, os, sys
-s = json.load(open(os.path.expanduser("~/piquant-collect/status.json")))
-t = datetime.datetime.fromisoformat(s["updated_at"][:26].rstrip("Z") + "+00:00")
+try:
+    s = json.load(open(os.path.expanduser("~/piquant-collect/ticks_status.json")))
+    t = datetime.datetime.fromisoformat(s["updated_at"][:26].rstrip("Z") + "+00:00")
+except (OSError, ValueError, KeyError):
+    sys.exit(1)
 ok = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() < 150
-sys.exit(0 if ok and (sys.argv[2] != "1" or t.timestamp() > float(sys.argv[1])) else 1)
+if sys.argv[2] == "1":
+    c = s.get("connected") or {}
+    ok = ok and t.timestamp() > float(sys.argv[1]) and bool(c) and all(c.values())
+sys.exit(0 if ok else 1)
 PY
 }
 live() {  # engine state saved since the restart and within 15 s, with real exchange data flowing
