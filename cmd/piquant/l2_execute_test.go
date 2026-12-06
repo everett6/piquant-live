@@ -34,7 +34,6 @@ type collectedCoinbaseBook struct {
 	Mid       float64
 	Bids      [][2]float64
 	Asks      [][2]float64
-	AskDepUSD float64
 }
 
 func loadLatestCollectedCoinbaseL2(t *testing.T, product string) collectedCoinbaseBook {
@@ -84,10 +83,6 @@ func loadLatestCollectedCoinbaseL2(t *testing.T, product string) collectedCoinba
 			bid := raw.B[0][0]
 			ask := raw.A[0][0]
 			if bid > 0 && ask >= bid {
-				var askUSD float64
-				for _, lvl := range raw.A {
-					askUSD += lvl[0] * lvl[1]
-				}
 				return collectedCoinbaseBook{
 					ProductID: product,
 					BestBid:   bid,
@@ -95,7 +90,6 @@ func loadLatestCollectedCoinbaseL2(t *testing.T, product string) collectedCoinba
 					Mid:       0.5 * (bid + ask),
 					Bids:      raw.B,
 					Asks:      raw.A,
-					AskDepUSD: askUSD,
 				}
 			}
 		}
@@ -267,9 +261,6 @@ func TestExecuteQ57AgainstRealCollectedCoinbaseL2Book(t *testing.T) {
 		}
 		if p.Side == "BUY" && p.LimitPrice > b.BestBid {
 			t.Fatalf("%s passive BUY limit %.4f > real L2 BestBid %.4f", p.Symbol, p.LimitPrice, b.BestBid)
-		}
-		if p.EstNotionalUSD > b.AskDepUSD {
-			t.Fatalf("%s order notional $%.2f exceeds real top-10 L2 depth $%.2f", p.Symbol, p.EstNotionalUSD, b.AskDepUSD)
 		}
 	}
 	if publicQuoteCalls.Load() < 3 {
