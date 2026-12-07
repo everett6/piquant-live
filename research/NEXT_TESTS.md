@@ -49,7 +49,10 @@
   synthetic crash paths, Hamiltonian sizing). They repeat failed tests (PREREG26/27, 62, 65, rounds 48/49) or need
   options code and data we don't have.
 
-## After PREREG17/18: daily news risk gate with the LFM3 model (owner OK 2026-12-06)
+## Daily news risk gate with the LFM3 model: run early as PREREG83 (owner asked 2026-12-06): FAIL 3/4, closed
+- Warning AUC 0.696 passed (11 events only), but the gate cost return: BH Sharpe 1.013 vs 1.328 at 90 bps, DD -34.9%
+  vs -28.2%; Q42 Sharpe -0.18 vs 0.43; placebo 69% / 6.5%. Only 216 headline days. Trials 951. Details in
+  `quant_lab/PREREG83.md`. Headline-sentiment gates are closed. The plan below is kept as it was written.
 - **Why:** the owner asked after the Nov-Dec 2026 sell-off (BTC -42% from 11-11 to the 12-05 close; every trend
   ledger was in cash) whether a Liquid AI news detector would help. That sell-off is in sealed holdout A and was
   already seen, so it cannot judge anything.

@@ -78,3 +78,29 @@ FAIL, about 1 in 10. PREREG4 L1 found no headline-level link, sentiment ranked w
   on this headline set. Headline-sentiment gates are closed.
 - `research/news_distill/score_prereg83.py` writes `~/piquant-collect/train/prereg83_scores.parquet` once;
   `run_round83.py` writes `results/round83.json` once.
+
+## Result (2026-12-06, one run, `results/round83.json`)
+**FAIL on 3 of 4 rules** (2, 3, 4; passed 1). Integrity passed. The 5 synthetic tests in `test_strategies83.py` and the
+2 in `news_distill/test_score_prereg83.py` passed first. Scoring ran once on the RTX 5070 (bf16, batch 64): 61,343
+headlines in 25.5 minutes, valid JSON 99.98%.
+
+**The sample was smaller than written above.** Val headlines from these two sources stop at 2025-01-31, so `B` is
+defined on only 216 days (2024-07-01 to 2025-01-31), not about 365; from February 2025 the gate stays off. That gave 11
+event days, not about 18. The rules were not changed for it.
+
+| one-way cost | BH Sharpe / DD / total | BH_G | Q42 | Q42_G |
+|---|---|---|---|---|
+| 50 bps | 1.328 / -28.2 / +71.0% | 1.182 / -32.2 / +57.7% | 0.744 / -9.2 / +9.9% | 0.153 / -8.1 / +1.1% |
+| 90 bps | 1.328 / -28.2 / +71.0% | 1.013 / -34.9 / +45.4% | 0.428 / -9.0 / +4.8% | -0.183 / -8.0 / -2.2% |
+
+- Rule 1 passed: AUC of `B` 0.696 vs `|r_t|` 0.604 and 20-day volatility 0.437 (needed 0.654); above 99.3% of shuffled
+  AUCs (95th percentile 0.639). With 11 events this is weak evidence.
+- The gate fired on 15 days (4.1%): 2024-08-03/04/05, 09-04/06/07, 10-02, 11-15, 11-26, 12-03, 12-19/20, 12-31,
+  2025-01-08/09. Next-day BTC: 6 down (-7.1% and -4.2% after Aug 3-4) and 9 up (+4.4%, +3.7%, +2.9% among them).
+- Placebo at 90: BH_G beat 69% of shifted gates, Q42_G 6.5%. Gate one day later at 90: BH_G Sharpe 1.037, Q42_G 0.433.
+- Turnover a year: BH_G 20.0, Q42 30.7, Q42_G 44.1.
+
+**What went wrong.** Bearish news days did come before more of the worst next days than chance, but the gate also sat
+out big up days, and every switch paid the cost twice. BH_G's drawdown got 4 to 7 points deeper, not 3 shallower, and
+Q42_G lost most of Q42's return. Closed as written: no other threshold, percentile, window, score formula,
+valid-headline minimum, lag, model size or other LLM on this headline set. No Pi port.
