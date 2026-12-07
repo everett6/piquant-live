@@ -49,6 +49,27 @@
   synthetic crash paths, Hamiltonian sizing). They repeat failed tests (PREREG26/27, 62, 65, rounds 48/49) or need
   options code and data we don't have.
 
+## After PREREG17/18: daily news risk gate with the LFM3 model (owner OK 2026-12-06)
+- **Why:** the owner asked after the Nov-Dec 2026 sell-off (BTC -42% from 11-11 to the 12-05 close; every trend
+  ledger was in cash) whether a Liquid AI news detector would help. That sell-off is in sealed holdout A and was
+  already seen, so it cannot judge anything.
+- **Idea:** score each UTC day's headlines with the LFM3 model already on disk (`~/models/piquant-news-lfm3-v1`). If
+  the day looks risk-off, go to cash the next day. A newer Liquid AI model would be a download, so it needs the
+  owner's OK first.
+- **How it differs from PREREG4 L1 (scrapped, |rho| <= 0.03):** L1 judged single headlines against 1-24 h returns.
+  This test judges whole days against big next-day drops, and judges the gate on drawdown. The model and signal are
+  the same, so the prior is low.
+- **Data:** `~/piquant-collect/train/labels.parquet`, val split 2024-07-01 to 2025-06-30, coindesk and
+  cryptonewsimpact. About 68.8k headlines the Jan teacher never labeled; drop PREREG4's 4,000 (seed 11), which were
+  scored before. That is about 360 days, so the worst 5% is only about 18 days: only a large effect can pass. Older,
+  unlabeled train-split rows overlap LFM3's training period; use them or not, but decide in the pre-registration.
+- **Before any code runs:** pre-register the day score (for example, the share of bearish, high-magnitude headlines
+  published before the close), its one threshold, and the books (buy-and-hold BTC and Q42, each with and without the
+  gate). Questions: does the score flag the worst 5% of next days better than the day's own return and volatility?
+  Does the gate cut max drawdown without losing Sharpe, beating day-shuffled placebos? Discovery window only.
+- **Prediction:** FAIL, about 1 in 10 (PREREG4 L1; sentiment ranked weakest of 141 BTC predictors, Sanhueza 2026).
+  No trial charged until it is pre-registered.
+
 ## PREREG22 done (2026-11-13): PREREG18's rules on Tardis free days 2023–2026 all FAIL
 - L1 −78 bps net (gross +2.5), L2 −14.4, F1 −14.1 on the holdout. Coinbase leads Kraken and Binance.US by 4–5 bps
   within 30 s; nothing leads Coinbase. Full result in quant_lab/PREREG22.md. Trials: 740.
