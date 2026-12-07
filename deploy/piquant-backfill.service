@@ -16,6 +16,7 @@ IOSchedulingClass=idle
 MemoryMax=1800M
 TimeoutStartSec=900
 
-# Rescans the last 3 days so a run that was cut short is finished the next night. Capped at 12 min: SIGTERM flushes
-# what it fetched (2026-11-27: a 700k-trade gap ran into TimeoutStartSec and nothing else ran).
-ExecStart=/bin/bash -lc 'exec timeout 720 /usr/local/bin/piquant backfill-gaps --dir /home/everett/piquant-collect --from "$(date -u -d "3 days ago" +%%Y-%%m-%%d)" --to "$(date -u -d yesterday +%%Y-%%m-%%d)"'
+# Rescans the last 7 days so a run that was cut short is finished on later nights. Capped at 12 min: SIGTERM flushes
+# what it fetched (2026-11-27: a 700k-trade gap ran into TimeoutStartSec and nothing else ran). 3 days was too few:
+# after the Pi's DNS outage of 2026-12-04/05, three capped nights left ~310k Kraken trades about to age out.
+ExecStart=/bin/bash -lc 'exec timeout 720 /usr/local/bin/piquant backfill-gaps --dir /home/everett/piquant-collect --from "$(date -u -d "7 days ago" +%%Y-%%m-%%d)" --to "$(date -u -d yesterday +%%Y-%%m-%%d)"'
