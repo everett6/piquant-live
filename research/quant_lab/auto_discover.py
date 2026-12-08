@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -600,10 +601,17 @@ def parse_llm_expressions(text: str) -> list[str]:
     return out
 
 
+def pick_focus(seed: int, k: int = 6, now: float | None = None) -> list[str]:
+    """A different random group of inputs each hour, so a fixed seed still varies run to run."""
+    rng = np.random.default_rng([seed, int(time.time() if now is None else now) // 3600])
+    return [str(f) for f in rng.choice(ALLOWED_FEATURES, size=k, replace=False)]
+
+
 def _build_alpha_prompt(
     n_candidates: int,
     recent_feedback: list[str] | None = None,
     latency_profile: dict[str, Any] | None = None,
+    focus: list[str] | None = None,
 ) -> str:
     fb_block = ""
     if recent_feedback:
@@ -637,7 +645,8 @@ def _build_alpha_prompt(
         f"(btc_vrp, dvol_z20, btc_fund_z20, fund_spread_be, stable_flow_21d, alt_breadth_20d, "
         f"btc_rv_1m_ann, btc_jump_ratio, btc_vpin_1m, qqq_ret21, uup_ret21) alongside trend/spread features."
         f"{lat_block}{fb_block}\n"
-        f"Return ONLY a JSON array of {n_candidates} expression strings, nothing else."
+        + (f"This round, build each expression mainly from these inputs: {', '.join(focus)}.\n" if focus else "")
+        + f"Return ONLY a JSON array of {n_candidates} expression strings, nothing else."
     )
 
 
@@ -845,6 +854,11 @@ def generate_openrouter_candidates(
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:  # the account's free quota is used up; a retry only burns another request
+                return [], f"openrouter rate limited (429): {exc.reason}"
+            note = f"openrouter unavailable ({exc})"
+            continue
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
             note = f"openrouter unavailable ({exc})"
             continue
@@ -938,6 +952,7 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
 # were 7 distinct ideas at this cut).
 NOVELTY_MAX_CORR = 0.90
+OPENROUTER_RATE_LIMITED = 75  # exit code (EX_TEMPFAIL) the factory reads as "OpenRouter quota used up"
 
 
 def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, float]:
@@ -1375,6 +1390,7 @@ def run_discovery(
         llama_bin=llama_bin, llama_model=llama_model, llama_threads=llama_threads, llama_url=llama_url,
         ollama_url=ollama_url, openrouter_model=openrouter_model, openrouter_url=openrouter_url, model=model,
         seed=seed, recent_feedback=recent_fb, latency_profile=latency_profile,
+        prompt_fn=functools.partial(_build_alpha_prompt, focus=pick_focus(seed)),
     )
     llamacpp_note, openrouter_note, ollama_note = notes["llamacpp"], notes["openrouter"], notes["ollama"]
 
@@ -1640,6 +1656,8 @@ def main() -> None:
         print(f"  openrouter note: {summary['openrouter_note']}")
     if summary["ollama_note"]:
         print(f"  ollama note: {summary['ollama_note']} (fell back to symbolic generator)")
+    if args.mode == "openrouter" and "rate limited (429)" in (summary.get("openrouter_note") or ""):
+        raise SystemExit(OPENROUTER_RATE_LIMITED)  # the factory skips OpenRouter until the next UTC day
     if args.mode == "openrouter" and not summary["evaluated"]:
         raise SystemExit("openrouter gave no candidates")  # the unit must show the failure
     for r in summary["results"]:
