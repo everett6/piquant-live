@@ -128,6 +128,8 @@ def weekly_body(shadow: dict, log: list[dict], now: dt.datetime) -> str:
               f"DD={c.get('live_max_dd_pct')}% {c.get('health')} | {c.get('expr')}" for c in top]
     lines.append(f"Last 7 days: {len(week)} ideas checked, {sum(bool(e.get('accepted')) for e in week)} accepted, "
                  f"{sum('NOVELTY_GATE' in str(e.get('reject_reason')) for e in week)} dropped as near-copies, "
+                 f"{sum('TREND_TWIN_GATE' in str(e.get('reject_reason')) for e in week)} as trend copies, "
+                 f"{sum('REPEAT_GATE' in str(e.get('reject_reason')) for e in week)} repeats skipped, "
                  f"{sum(bool(e.get('cv_summary')) for e in week)} trials charged.")
     return "\n".join(lines)
 

@@ -635,11 +635,13 @@ def _build_alpha_prompt(
         f"Allowed functions ONLY: abs(x), tanh(x), sign(x), sigmoid(x), clip(x,lo,hi), "
         f"where(cond,a,b), min(a,b), max(a,b), ema(x,span), roll_mean(x,win).\n"
         f"Allowed operators: + - * / < <= > >= & | ~.\n"
-        f"Example valid expressions:\n"
-        f"- ema(btc_sma50_dist, 10) * 3.0 - max(vol_ratio_5_20 - 1.2, 0.0) * 1.5\n"
-        f"- tanh(ema(btc_ret21, 5) * 4.0) - clip(btc_vol20_ann - 0.75, 0.0, 1.0) * 2.0\n"
-        f"Goal: low-turnover, fee-efficient daily signal that scales risk up in calm uptrends and down "
-        f"in vol spikes or choppy regimes. Keep expressions concise (<160 chars).\n"
+        f"Example valid expressions (format only):\n"
+        f"- 1.0 - 0.5 * clip(dvol_z20, 0.0, 2.0)\n"
+        f"- 1.0 + 0.3 * tanh(ema(stable_flow_21d, 5)) - 0.2 * max(btc_vpin_1m - 0.5, 0.0)\n"
+        f"Goal: low-turnover, fee-efficient daily overlay that multiplies the book's position. The book already "
+        f"trades BTC/ETH trend (moving averages, past returns), and a signal that mostly tracks trend is rejected "
+        f"untested, so use information trend does not carry: flows, positioning, volatility structure, "
+        f"cross-asset moves, microstructure. Keep expressions concise (<160 chars).\n"
         f"At least half of the returned expressions should incorporate orthogonal multi-modal features "
         f"(btc_vrp, dvol_z20, btc_fund_z20, fund_spread_be, stable_flow_21d, alt_breadth_20d, "
         f"btc_rv_1m_ann, btc_jump_ratio, btc_vpin_1m, qqq_ret21, uup_ret21) alongside trend/spread features."
@@ -951,7 +953,17 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
 # were 7 distinct ideas at this cut).
 NOVELTY_MAX_CORR = 0.90
+TREND_MAX_CORR = 0.70  # |corr| with the book's trend position; on the Pi's log 23% of tested ideas were above it
 OPENROUTER_RATE_LIMITED = 75  # exit code (EX_TEMPFAIL) the factory reads as "OpenRouter quota used up"
+
+
+def _book_trend(btc: pd.DataFrame, eth: pd.DataFrame) -> pd.Series:
+    """Q42's trend position (mean of the BTC and ETH dual-speed 1x positions) on synthetic candles."""
+    import strategies35 as S35
+    import strategies40 as S40
+
+    return pd.Series(sum(0.25 * (np.asarray(S35.coherence_positions(d, lev=1.0)) +
+                                 np.asarray(S40.r3_fastexit_qd_positions(d, lev=1.0))) for d in (btc, eth)), index=btc.index)
 
 
 def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, float]:
@@ -965,6 +977,26 @@ def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, f
         if r > rho:
             best, rho = expr, r
     return best, rho
+
+
+def _tested_keys(log_path: str) -> set[tuple[str, str, str]]:
+    """(expr, venue, role) of every idea already logged on the locked window: a repeat gives the same answer.
+
+    Gates only get stricter and DSR only rises with the trial count, so a past reject cannot pass on a retest.
+    """
+    keys: set[tuple[str, str, str]] = set()
+    if not os.path.exists(log_path):
+        return keys
+    with open(log_path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("holdout_locked") and rec.get("expr"):
+                keys.add((_sanitize_expr(str(rec["expr"])) or str(rec["expr"]), str(rec.get("venue", "futures")),
+                          str(rec.get("role", "overlay"))))
+    return keys
 
 
 def _load_recent_feedback(log_path: str, limit: int = 5) -> list[str]:
@@ -1403,6 +1435,8 @@ def run_discovery(
         btc_syn = eth_syn = features_syn = None
 
     features = features_syn if dry_run_synth else ctx["features"]
+    trend_s = _book_trend(btc_syn, eth_syn) if dry_run_synth else 0.5 * (ctx["dual_1x"]["BTC"] + ctx["dual_1x"]["ETH"])
+    trend_arr = trend_s.reindex(features.index).fillna(0.0).to_numpy()
     queued_sigs: dict[str, np.ndarray] = {}
     for e in same_book:
         try:
@@ -1423,8 +1457,20 @@ def run_discovery(
     results: list[CandidateResult] = []
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
 
+    tested = _tested_keys(log_path)
     for raw_expr, src in expr_pairs:
         expr = _sanitize_expr(raw_expr) or raw_expr
+        # Gate 0: an idea already tested on this window would pay a second trial for the same answer
+        if (expr, venue, role) in tested:
+            res = CandidateResult(
+                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
+                reject_reason="REPEAT_GATE: tested before on this window", venue=venue, timestamp_utc=now_iso,
+            )
+            results.append(res)
+            _append_jsonl(log_path, asdict(res))
+            state["rejected"] += 1
+            continue
+        tested.add((expr, venue, role))
         # Gate 1: AST safety
         try:
             SafeAlphaEvaluator.validate(expr)
@@ -1457,6 +1503,19 @@ def run_discovery(
             res = CandidateResult(
                 expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
                 reject_reason=f"NOVELTY_GATE: signal corr {rho:.3f} with queued {twin[:80]}", venue=venue,
+                timestamp_utc=now_iso,
+            )
+            results.append(res)
+            _append_jsonl(log_path, asdict(res))
+            state["rejected"] += 1
+            continue
+
+        # Gate 2c: the book already trades trend; an idea that mostly copies it would spend a trial on nothing new
+        _, rho_t = closest_twin(sig.fillna(1.0 if role == "overlay" else 0.0).to_numpy(), {"trend": trend_arr})
+        if rho_t >= TREND_MAX_CORR:
+            res = CandidateResult(
+                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
+                reject_reason=f"TREND_TWIN_GATE: signal corr {rho_t:.3f} with the book's trend position", venue=venue,
                 timestamp_utc=now_iso,
             )
             results.append(res)

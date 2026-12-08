@@ -85,10 +85,11 @@ def test_weekly_body_counts_the_last_7_days():
         {"expr": "a", "live_sharpe": 0.4, "health": "WARMUP"}, {"expr": "b", "live_sharpe": 1.2, "health": "HEALTHY"}]}
     log = [{"timestamp_utc": "2026-11-01T00:00:00+00:00", "cv_summary": {"x": 1}},
            {"timestamp_utc": "2026-12-08T00:00:00+00:00", "cv_summary": {"x": 1}, "accepted": True},
-           {"timestamp_utc": "2026-12-09T00:00:00+00:00", "reject_reason": "NOVELTY_GATE: corr 0.99"}]
+           {"timestamp_utc": "2026-12-09T00:00:00+00:00", "reject_reason": "NOVELTY_GATE: corr 0.99"},
+           {"timestamp_utc": "2026-12-10T00:00:00+00:00", "reject_reason": "TREND_TWIN_GATE: signal corr 0.81"}]
     body = F.weekly_body(shadow, log, at("2026-12-14", "01:00"))
     assert body.index("| b") < body.index("| a")
-    assert "2 ideas checked, 1 accepted, 1 dropped as near-copies, 1 trials charged" in body
+    assert "3 ideas checked, 1 accepted, 1 dropped as near-copies, 1 as trend copies, 0 repeats skipped, 1 trials charged" in body
 
 
 def test_rate_limit_exit_code_matches_auto_discover():

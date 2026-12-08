@@ -309,7 +309,7 @@ def test_venue_spot_gate_and_shadow_dedup(tmp_path, monkeypatch):
     shadow_p = str(tmp_path / "shadow.json")
     log_p = str(tmp_path / "log.jsonl")
 
-    # Run twice for spot -> only 1 entry in shadow queue, with venue="spot"; the repeat is a novelty reject (no trial)
+    # Run twice for spot -> only 1 entry in shadow queue, with venue="spot"; the repeat is a repeat reject (no trial)
     for accepted in (1, 0):
         s1 = AD.run_discovery(
             n_candidates=1, mode="symbolic", role="overlay", venue="spot",
@@ -318,7 +318,7 @@ def test_venue_spot_gate_and_shadow_dedup(tmp_path, monkeypatch):
         assert s1["accepted"] == accepted
         assert s1["shadow_queue_len"] == 1
         assert s1["n_trials_total"] == AD.INITIAL_TRIALS + 1
-    assert s1["results"][0]["reject_reason"].startswith("NOVELTY_GATE: signal corr 1.000")
+    assert s1["results"][0]["reject_reason"].startswith("REPEAT_GATE")
 
     # Same expr on futures -> distinct (expr, venue, role) key -> appended (len=2)
     s2 = AD.run_discovery(
@@ -511,3 +511,31 @@ def test_cv_fails_an_overlay_whose_gain_sits_in_one_period():
     one.iloc[250:350] += 0.5 * nxt.iloc[250:350]  # inside the third of five folds only
     res = AD.evaluate_purged_cv(btc, eth, one, base, base, role="overlay")
     assert not res["passed"] and res["positive_folds"] == 1
+
+
+def test_trend_twin_gate_drops_a_copy_of_the_books_trend_without_a_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(AD, "_book_trend", lambda btc, eth: btc["c"] / btc["c"].rolling(50, min_periods=1).mean() - 1)
+    monkeypatch.setattr(AD, "generate_symbolic_candidates",
+                        lambda n_candidates, seed=42: ["btc_sma50_dist", "1.0 + 0.3 * tanh(btc_ret1 * 20.0)"])
+    monkeypatch.setattr(AD, "evaluate_purged_cv", lambda *a, **k: {
+        "fold_sharpes": [0.0] * 5, "median_fold_sharpe": 0.0, "positive_folds": 0, "passed": False})
+    s = AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"),
+                         log_path=str(tmp_path / "l.jsonl"))
+    reasons = [r["reject_reason"] for r in s["results"]]
+    assert reasons[0].startswith("TREND_TWIN_GATE") and reasons[1].startswith("PURGED_CV_GATE")
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS + 1  # only the second idea was charged
+
+
+def test_prompt_steers_away_from_trend():
+    p = AD._build_alpha_prompt(4)
+    assert "rejected untested" in p and "btc_sma50_dist, 10" not in p
+
+
+def test_tested_keys_count_only_ideas_logged_on_the_locked_window(tmp_path):
+    log = tmp_path / "l.jsonl"
+    log.write_text("\n".join(json.dumps(r) for r in [
+        {"expr": "abs(btc_ret1)", "venue": "spot", "role": "overlay", "holdout_locked": True},
+        {"expr": "abs(eth_ret5)", "venue": "spot", "role": "overlay"},  # before the lock: other data, may be retested
+    ]) + "\nnot json\n")
+    assert AD._tested_keys(str(log)) == {("abs(btc_ret1)", "spot", "overlay")}
