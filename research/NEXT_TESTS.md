@@ -11,6 +11,14 @@
 - PREREG73 (causal bull/bear detector vs hindsight 20% bull/bear periods, display only): **FAIL** (2026-12-01, rule 1 for both). Trials 857. BTC agreement: SMA50/200 cross 58.5%, online 20% rule 71.0% (85% needed); lags passed (6 and 13 days). `piquant regime` and `/api/market/regime` show plain facts only.
 - PREREG74 (owner choice: show the 20% rule label at 71% with its past record at 1/7/30/90 days): reported only, 0 trials. After BTC BEAR days the price was higher 30 days later 57% of the time (BULL 59%): the label describes, it barely predicts.
 
+## PREREG84 (2026-12-07): big traders vs the crowd on Binance positioning: NOT SCORED, closed
+- Owner asked for a new alpha. Stopped by its own missing-day rule: Binance's free metrics archive has no top-trader
+  data (positions or accounts) from 2021-12-31 to 2022-12-14. Trial charged (952). Details in `quant_lab/PREREG84.md`.
+- Screened out the same day, no trial: open-interest growth (Hong-Yogo JFE 2012 uses a 12-month average; Binance OI
+  starts 2020-09, about 3 years of signal, too few cycles), and quarter-hour opening order flow (arXiv 2607.09426: about
+  0.5 bps gross a trade; the 4-12 h effect is a few bps at usual imbalance, against 14 bps round trip).
+- Data kept: `~/piquant-data/positioning/` (BTCUSDT 2020-09.., ETHUSDT 2021-12.., to 2025-06-30, 39 MB).
+
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in
   `~/piquant-collect/ticks/<product>/` and `~/piquant-collect/book/<product>/`. Status is in

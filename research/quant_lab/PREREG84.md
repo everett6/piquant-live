@@ -58,3 +58,14 @@ A pass earns one shadow paper ledger: the daily files appear on the archive with
 and the Binance API itself is geo-blocked here. Fail: closed, with no other ratio pair (accounts against positions),
 window, lag, sign, band, coin or venue. Open-interest growth (Hong and Yogo, JFE 2012) is a different idea, not a variant,
 and would need its own pre-registration. `run_round84.py` writes `results/round84.json`.
+
+## Result (2026-12-07, one run, stopped by its own data rule before scoring)
+**NOT SCORED. Closed.** The run stopped at the missing-day check: BTC 321 and ETH 320 days in the scored window have
+fewer than 144 usable rows. All daily files exist, but Binance's archive leaves **both** top-trader fields (positions
+and accounts) empty from 2021-12-31 to 2022-12-14, apart from 2022-05-28..06-24; BTC also has one thin day (2021-06-22).
+Only row counts and field presence were looked at; no signal was compared with any return, and no `round84.json` exists.
+The 6 synthetic tests in `test_strategies84.py` passed first.
+
+Not amended. Starting after the hole (z from about 2023-06) would leave about two years, too short for this judge (rule 8
+at N = 1106), and that window would be chosen after seeing the data. The account-based pair has the same hole, so a
+field swap does not help either. The trial stays charged (952). Big-trader positioning from this archive is closed.
