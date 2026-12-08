@@ -485,3 +485,29 @@ def test_each_hour_asks_for_ideas_from_a_different_group_of_inputs():
     prompt = AD._build_alpha_prompt(4, focus=a)
     assert f"mainly from these inputs: {', '.join(a)}." in prompt
     assert "mainly from these inputs" not in AD._build_alpha_prompt(4)
+
+
+def _cv_market(n=600):
+    btc, eth = AD._make_synthetic_ohlcv(n=n, seed=5)
+    nxt = np.sign(btc["c"].pct_change().shift(-1).fillna(0.0))  # foresight: tests the CV maths, not causality
+    return btc, eth, pd.Series(1.0, index=btc.index), nxt
+
+
+def test_cv_scores_an_overlay_on_its_gain_so_a_do_nothing_overlay_fails():
+    btc, eth, base, _ = _cv_market()
+    res = AD.evaluate_purged_cv(btc, eth, pd.Series(1.0, index=btc.index), base, base, role="overlay")
+    assert not res["passed"] and res["positive_folds"] == 0 and res["median_fold_sharpe"] == 0.0
+
+
+def test_cv_passes_an_overlay_that_helps_in_every_period():
+    btc, eth, base, nxt = _cv_market()
+    res = AD.evaluate_purged_cv(btc, eth, 1.0 + 0.5 * nxt, base, base, role="overlay")
+    assert res["passed"] and res["positive_folds"] == 5
+
+
+def test_cv_fails_an_overlay_whose_gain_sits_in_one_period():
+    btc, eth, base, nxt = _cv_market()
+    one = pd.Series(1.0, index=btc.index)
+    one.iloc[250:350] += 0.5 * nxt.iloc[250:350]  # inside the third of five folds only
+    res = AD.evaluate_purged_cv(btc, eth, one, base, base, role="overlay")
+    assert not res["passed"] and res["positive_folds"] == 1

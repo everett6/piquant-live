@@ -417,35 +417,34 @@ def evaluate_purged_cv(
     purge_bars: int = 5,
     embargo_bars: int = 2,
 ) -> dict[str, Any]:
-    """Gate 3: Out-of-sample Purged & Embargoed K-Fold CV net of fees/slippage."""
+    """Gate 3: Out-of-sample Purged & Embargoed K-Fold CV net of fees/slippage.
+
+    An overlay on base positions is scored on its gain over the base (overlay book minus base book): the base alone
+    already clears the bar, so scoring the book would pass a do-nothing overlay.
+    """
     idx = btc.index
     rb = btc["c"].pct_change().fillna(0.0).to_numpy(dtype=float)
     re = eth["c"].reindex(idx).ffill().pct_change().fillna(0.0).to_numpy(dtype=float)
     sig = signal.reindex(idx).fillna(1.0 if role == "overlay" else 0.0).to_numpy(dtype=float)
-
-    if role == "overlay" and base_pos_b is not None and base_pos_e is not None:
-        wb = 0.5 * base_pos_b.reindex(idx).fillna(0.0).to_numpy(dtype=float) * sig
-        we = 0.5 * base_pos_e.reindex(idx).fillna(0.0).to_numpy(dtype=float) * sig
-    else:
-        wb = 0.5 * sig
-        we = 0.5 * sig
-
-    # Strict 1-bar execution lag: weight decided at close t earns return at t+1
-    held_wb = np.roll(wb, 1)
-    held_we = np.roll(we, 1)
-    held_wb[0] = 0.0
-    held_we[0] = 0.0
-
-    prev_wb = np.roll(held_wb, 1)
-    prev_we = np.roll(held_we, 1)
-    prev_wb[0] = 0.0
-    prev_we[0] = 0.0
-
+    on_base = role == "overlay" and base_pos_b is not None and base_pos_e is not None
+    pb = base_pos_b.reindex(idx).fillna(0.0).to_numpy(dtype=float) if on_base else 1.0
+    pe = base_pos_e.reindex(idx).fillna(0.0).to_numpy(dtype=float) if on_base else 1.0
     cost_rate = (taker_bps + slip_bps) * 1e-4
     fund_rate = funding_bps_h * 24.0 * 1e-4
-    turn = np.abs(held_wb - prev_wb) + np.abs(held_we - prev_we)
-    gross = np.abs(held_wb) + np.abs(held_we)
-    net_ret = held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate
+
+    def _net(s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # Strict 1-bar execution lag: weight decided at close t earns return at t+1
+        held_wb, held_we = np.roll(0.5 * pb * s, 1), np.roll(0.5 * pe * s, 1)
+        held_wb[0] = held_we[0] = 0.0
+        prev_wb, prev_we = np.roll(held_wb, 1), np.roll(held_we, 1)
+        prev_wb[0] = prev_we[0] = 0.0
+        turn = np.abs(held_wb - prev_wb) + np.abs(held_we - prev_we)
+        gross = np.abs(held_wb) + np.abs(held_we)
+        return held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate, turn
+
+    net_ret, turn = _net(sig)
+    if on_base:
+        net_ret = net_ret - _net(np.ones_like(sig))[0]
 
     fold_sharpes: list[float] = []
     for _train_idx, test_idx in FS.purged_embargoed_splits(
