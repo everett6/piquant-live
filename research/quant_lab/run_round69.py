@@ -23,19 +23,25 @@ def sharpe(r: pd.Series) -> float:
     return float(r.mean() / r.std() * np.sqrt(365))
 
 
-def judge_sleeve(ctx: dict, w: dict, seed: int, share_min: float = 0.983, n_dsr: int = N_DSR) -> dict:
-    """The sleeve, the book and the ten pass rules of PREREG69 (PREREG79 sets share_min and n_dsr)."""
-    days, n = ctx["btc"].index, len(ctx["btc"])
+def judge_sleeve(ctx: dict, w: dict, seed: int, share_min: float = 0.983, n_dsr: int = N_DSR,
+                 start: pd.Timestamp | None = None) -> dict:
+    """The sleeve, the book and the ten pass rules of PREREG69 (PREREG79 sets share_min and n_dsr, PREREG84 start)."""
+    days = ctx["btc"].index
     assert days[-1] < lab.DISCOVERY_END and all(x.index.equals(days) and not x.isna().any() for x in w.values())
     close = {"BTC": ctx["btc"]["c"], "ETH": ctx["eth"]["c"].reindex(days).ffill()}
     rf = ctx["rate"].reindex(days, method="ffill").fillna(0.0).shift(1).fillna(0.0) / 100.0 / 365.0
+    q = q42_daily(ctx, lab.US_SPOT)
+    if start is not None:  # Q42 keeps its full warm-up; everything is scored from start
+        keep = days >= start
+        days, rf, q = days[keep], rf[keep], q[keep]
+        close, w = {c: x[keep] for c, x in close.items()}, {c: x[keep] for c, x in w.items()}
+    n = len(days)
     fu, fs = lab.US_FUTURES, lab.US_FUTURES_STRESS
     turn = fu.taker_bps + fu.slip_bps
     ex = {"base": S.sleeve(close, w, turn, fu.funding_bps_h), "cost_2x": S.sleeve(close, w, 2 * turn, fu.funding_bps_h),
           "stress": S.sleeve(close, w, fs.taker_bps + fs.slip_bps, fs.funding_bps_h),
           "gross": S.sleeve(close, w, 0.0, 0.0),
           "delay": S.sleeve(close, {c: x.shift(1).fillna(0.0) for c, x in w.items()}, turn, fu.funding_bps_h)}
-    q = q42_daily(ctx, lab.US_SPOT)
     books = {"Q42": q, "LINE": 0.8 * q + 0.2 * rf, "BOOK": 0.8 * q + 0.2 * (ex["base"] + rf),
              "BOOK_stress": 0.8 * q + 0.2 * (ex["stress"] + rf)}
     keys = ("geo_monthly_pct", "max_dd_pct", "sharpe", "worst_month_pct")
