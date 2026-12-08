@@ -1,0 +1,24 @@
+[Unit]
+Description=PiQuant always-on alpha factory (mini PC; shadow-paper only, never trades)
+After=network-online.target
+Wants=network-online.target
+Documentation=https://github.com/everett6/piquant-live
+
+[Service]
+NoNewPrivileges=true
+Type=simple
+User=everett
+WorkingDirectory=/home/everett/PiQuant/piquant-live
+Nice=10
+IOSchedulingClass=idle
+
+# Only one machine may run discovery: take the auto_discover, shadow_paper_eval and resting_paper steps out of the
+# Pi's piquant-discover.service before enabling this, or the two keep separate trial counters and shadow queues.
+# The venv matches the Pi's (python 3 + numpy, pandas, scipy, pyarrow); llama.cpp is optional (symbolic and
+# OpenRouter rounds run without it). The factory runs the daily steps itself after 00:35 UTC.
+ExecStart=/home/everett/prereg22-env/bin/python3 research/quant_lab/factory.py --budget 100
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
