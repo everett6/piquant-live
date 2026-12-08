@@ -309,14 +309,16 @@ def test_venue_spot_gate_and_shadow_dedup(tmp_path, monkeypatch):
     shadow_p = str(tmp_path / "shadow.json")
     log_p = str(tmp_path / "log.jsonl")
 
-    # Run twice for spot -> only 1 entry in shadow queue, with venue="spot"
-    for _ in range(2):
+    # Run twice for spot -> only 1 entry in shadow queue, with venue="spot"; the repeat is a novelty reject (no trial)
+    for accepted in (1, 0):
         s1 = AD.run_discovery(
             n_candidates=1, mode="symbolic", role="overlay", venue="spot",
             dry_run_synth=True, state_path=state_p, shadow_path=shadow_p, log_path=log_p,
         )
-        assert s1["accepted"] == 1
+        assert s1["accepted"] == accepted
         assert s1["shadow_queue_len"] == 1
+        assert s1["n_trials_total"] == AD.INITIAL_TRIALS + 1
+    assert s1["results"][0]["reject_reason"].startswith("NOVELTY_GATE: signal corr 1.000")
 
     # Same expr on futures -> distinct (expr, venue, role) key -> appended (len=2)
     s2 = AD.run_discovery(
@@ -335,6 +337,32 @@ def test_venue_spot_gate_and_shadow_dedup(tmp_path, monkeypatch):
     with open(log_p, "r", encoding="utf-8") as fh:
         logged = [json.loads(line) for line in fh if line.strip()]
     assert [r["venue"] for r in logged] == ["spot", "spot", "futures"]
+
+
+def test_closest_twin_measures_signal_likeness():
+    x = np.sin(np.arange(200) / 7.0)
+    queued = {"a": x * 2 + 1, "b": np.cos(np.arange(200) / 3.0), "flat": np.ones(200)}
+    assert AD.closest_twin(x, queued)[0] == "a" and AD.closest_twin(x, queued)[1] == pytest.approx(1.0)
+    assert AD.closest_twin(-x, {"a": x})[1] == pytest.approx(1.0)  # a mirror image is the same idea
+    assert AD.closest_twin(np.ones(200) * 3, queued) == ("flat", 1.0)
+    assert AD.closest_twin(x, {}) == ("", 0.0)
+
+
+def test_novelty_gate_drops_a_tweaked_copy_in_the_same_batch_without_a_trial(tmp_path, monkeypatch):
+    exprs = ["ema(btc_sma50_dist, 10) * 3.0", "ema(btc_sma50_dist, 10) * 3.1"]
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: exprs)
+    monkeypatch.setattr(AD, "evaluate_purged_cv", lambda *a, **k: {
+        "fold_sharpes": [1.5] * 5, "median_fold_sharpe": 1.5, "positive_folds": 5, "passed": True})
+    good = {"deflated_sharpe": 0.9, "max_dd_pct": -18.0, "mean_dd_pct": 8.0, "geo_monthly_pct": 2.6, "sharpe": 1.7,
+            "calmar": 1.8}
+    monkeypatch.setattr(AD, "_evaluate_synthetic_full", lambda *a, **k: (good, {"geo_monthly_pct": 0.6}, good))
+    s = AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"),
+                         log_path=str(tmp_path / "l.jsonl"))
+    assert s["accepted"] == 1 and s["shadow_queue_len"] == 1 and s["n_trials_total"] == AD.INITIAL_TRIALS + 1
+    assert s["results"][1]["reject_reason"].startswith("NOVELTY_GATE")
+    prompt = AD._build_alpha_prompt(4, recent_feedback=[f'expr="{exprs[0]}" (already queued: x)'])
+    assert "already queued" in prompt and "close variants" in prompt
 
 
 def test_latency_profile_prompt_and_turnover_gate():

@@ -607,8 +607,8 @@ def _build_alpha_prompt(
 ) -> str:
     fb_block = ""
     if recent_feedback:
-        fb_block = "\nRecent rejected attempts (avoid repeating these failure modes):\n- " + "\n- ".join(
-            recent_feedback[-5:]
+        fb_block = "\nDo not resubmit these or close variants (recent rejects, and ideas already queued):\n- " + (
+            "\n- ".join(recent_feedback[-10:])
         )
 
     lat_block = ""
@@ -933,6 +933,24 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
+
+
+# Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
+# were 7 distinct ideas at this cut).
+NOVELTY_MAX_CORR = 0.90
+
+
+def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, float]:
+    """The queued expression whose signal is most correlated with sig, and that |correlation|. Two flat signals
+    count as identical; a flat signal against a moving one as unrelated."""
+    best, rho = "", 0.0
+    a = np.asarray(sig, dtype=float)
+    for expr, b in queued.items():
+        flat_a, flat_b = a.std() < 1e-12, b.std() < 1e-12
+        r = float(flat_a and flat_b) if flat_a or flat_b else abs(float(np.corrcoef(a, b)[0, 1]))
+        if r > rho:
+            best, rho = expr, r
+    return best, rho
 
 
 def _load_recent_feedback(log_path: str, limit: int = 5) -> list[str]:
@@ -1331,6 +1349,21 @@ def run_discovery(
     state = _load_state(state_path)
     recent_fb = _load_recent_feedback(log_path, limit=5)
 
+    # Load existing shadow queue and deduplicate by (expr, venue, role)
+    shadow_queue: list[dict[str, Any]] = []
+    if os.path.exists(shadow_path):
+        # A damaged queue must stop the run: treating it as empty would overwrite every accepted idea.
+        with open(shadow_path, "r", encoding="utf-8") as fh:
+            shadow_queue = json.load(fh)
+        if not isinstance(shadow_queue, list):
+            raise ValueError(f"{shadow_path} is not a JSON list; restore it from a backup")
+    same_book = [
+        _sanitize_expr(str(item.get("expr", ""))) for item in shadow_queue
+        if isinstance(item, dict) and item.get("expr")
+        and str(item.get("venue", "futures")) == venue and str(item.get("role", "overlay")) == role
+    ]
+    recent_fb += [f'expr="{e}" (already queued: propose a different idea, not a variant)' for e in same_book[-5:]]
+
     measured_ms = latency_ms
     if measured_ms is None and probe_latency and not dry_run_synth:
         measured_ms = probe_venue_latency_ms()
@@ -1354,14 +1387,13 @@ def run_discovery(
         ctx = _load_real_market_context(daily_csv_dir=daily_csv_dir)
         btc_syn = eth_syn = features_syn = None
 
-    # Load existing shadow queue and deduplicate by (expr, venue, role)
-    shadow_queue: list[dict[str, Any]] = []
-    if os.path.exists(shadow_path):
-        # A damaged queue must stop the run: treating it as empty would overwrite every accepted idea.
-        with open(shadow_path, "r", encoding="utf-8") as fh:
-            shadow_queue = json.load(fh)
-        if not isinstance(shadow_queue, list):
-            raise ValueError(f"{shadow_path} is not a JSON list; restore it from a backup")
+    features = features_syn if dry_run_synth else ctx["features"]
+    queued_sigs: dict[str, np.ndarray] = {}
+    for e in same_book:
+        try:
+            queued_sigs[e] = SafeAlphaEvaluator.evaluate(e, features, role=role).to_numpy()
+        except UnsafeExpressionError:
+            continue  # written under an older feature list; it cannot be compared
 
     existing_shadow_keys: set[tuple[str, str, str]] = {
         (
@@ -1403,10 +1435,23 @@ def run_discovery(
             state["rejected"] += 1
             continue
 
+        # Gate 2b: novelty. Checked on the signal alone, before any return is seen, so a rejection charges no trial.
+        sig = SafeAlphaEvaluator.evaluate(expr, features, role=role)
+        twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
+        if rho >= NOVELTY_MAX_CORR:
+            res = CandidateResult(
+                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
+                reject_reason=f"NOVELTY_GATE: signal corr {rho:.3f} with queued {twin[:80]}", venue=venue,
+                timestamp_utc=now_iso,
+            )
+            results.append(res)
+            _append_jsonl(log_path, asdict(res))
+            state["rejected"] += 1
+            continue
+
         # Gate 3: Purged & Embargoed CV
         if dry_run_synth:
-            assert btc_syn is not None and eth_syn is not None and features_syn is not None
-            sig = SafeAlphaEvaluator.evaluate(expr, features_syn, role=role)
+            assert btc_syn is not None and eth_syn is not None
             if venue == "spot":
                 cv_res = evaluate_purged_cv(
                     btc_syn, eth_syn, sig, None, None, role=role,
@@ -1416,7 +1461,6 @@ def run_discovery(
                 cv_res = evaluate_purged_cv(btc_syn, eth_syn, sig, None, None, role=role)
         else:
             assert ctx is not None
-            sig = SafeAlphaEvaluator.evaluate(expr, ctx["features"], role=role)
             cv_costs = ctx["lab"].US_SPOT if venue == "spot" else ctx["lab"].US_FUTURES
             cv_res = evaluate_purged_cv(
                 ctx["btc"], ctx["eth"], sig,
@@ -1481,6 +1525,7 @@ def run_discovery(
                 entry = asdict(res)
                 entry["status"] = "SHADOW_PAPER_ONLY"
                 shadow_queue.append(entry)
+                queued_sigs[expr] = sig.to_numpy()
         else:
             state["rejected"] += 1
 
