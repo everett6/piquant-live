@@ -227,7 +227,7 @@ def test_dry_run_synth_evaluates_forward_oos(tmp_path):
     assert state["dry_run_synth"] is True
     assert state["count"] == 1
     c = state["candidates"][0]
-    assert c["live_days"] == 45
+    assert c["live_days"] + c["flat_days"] == 45  # every forward day is either held or flat
     assert c["health"] in ("HEALTHY", "DECAYING", "KILLED")
     assert c["venue"] == "spot"
     assert os.path.exists(out_p)
@@ -246,3 +246,25 @@ def test_dry_run_synth_writes_cusum_from_pre_admission_reference(tmp_path):
     assert -35.0 <= c["dd_limit_pct"] <= -10.0
     with open(out_p, encoding="utf-8") as fh:
         assert json.load(fh)["candidates"][0]["cusum"] == cu
+
+
+def test_overlay_scored_on_gain_over_base_and_flat_days_do_not_count(tmp_path):
+    # Rise, then a steady fall after admission: the trend base goes flat for most forward days.
+    dates = pd.date_range("2026-03-01", "2026-11-30", freq="1D", tz="UTC")
+    n = len(dates)
+    e = int(dates.get_loc(pd.Timestamp("2026-10-01", tz="UTC")))
+    c = 50000.0 * np.exp(0.004 * np.arange(n))
+    c[e:] = c[e] * np.exp(-0.01 * np.arange(n - e))
+    daily_dir = _write_daily_dir(tmp_path, dates, c, c / 25.0)
+    shadow_p = str(tmp_path / "shadow_candidates.json")
+    with open(shadow_p, "w", encoding="utf-8") as fh:
+        # Overlay multiplier is 0.40 + 0.85 * sigmoid(x); x = ln(2.4) gives exactly 1.0 (changes nothing).
+        json.dump([{"expr": f"{float(np.log(2.4))!r} + 0.0 * btc_ret21", "role": "overlay", "venue": "spot",
+                    "status": "SHADOW_PAPER_ONLY", "timestamp_utc": "2026-10-01T12:00:00Z"}], fh)
+    cand = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=str(tmp_path / "out.json"),
+                                          daily_csv_dir=daily_dir)["candidates"][0]
+    assert "error" not in cand
+    assert abs(cand["live_return_pct"]) < 1e-6  # a do-nothing overlay earns nothing, not the base's return
+    assert cand["live_days"] + cand["flat_days"] == 60
+    assert cand["flat_days"] > 0 and cand["live_days"] < 14  # 60 calendar days, but too few held days
+    assert cand["health"] == "WARMUP"

@@ -105,46 +105,43 @@ def _compute_candidate_net_returns(
     expr: str,
     role: str,
     venue: str,
-) -> pd.Series:
-    """Compute causal close-to-close daily net returns on btc.index."""
+) -> tuple[pd.Series, pd.Series]:
+    """Causal daily net returns on btc.index and a mask of days with a position held.
+
+    An overlay is scored on its gain over the plain base book (same rule as the purged CV gate),
+    so an overlay that changes nothing earns 0, not the base's return.
+    """
     idx = btc.index
     sig = AD.SafeAlphaEvaluator.evaluate(expr, features, role=role).reindex(idx)
     sig = sig.fillna(1.0 if role == "overlay" else 0.0).to_numpy(dtype=float)
-
-    if role == "overlay":
-        wb = 0.5 * dual_b.reindex(idx).fillna(0.0).to_numpy(dtype=float) * sig
-        we = 0.5 * dual_e.reindex(idx).fillna(0.0).to_numpy(dtype=float) * sig
-    elif role == "standalone":
-        wb = 0.5 * sig
-        we = 0.5 * sig
-    else:
+    if role not in ("overlay", "standalone"):
         raise ValueError(f"unknown role: {role}")
-
     costs = lab.US_SPOT if venue == "spot" else lab.US_FUTURES
-    if not costs.can_short:
-        wb = np.clip(wb, 0.0, None)
-        we = np.clip(we, 0.0, None)
-
-    # Strict 1-bar causal execution lag: weights decided at close t earn return on t+1
-    held_wb = np.roll(wb, 1)
-    held_we = np.roll(we, 1)
-    held_wb[0] = 0.0
-    held_we[0] = 0.0
-
-    prev_wb = np.roll(held_wb, 1)
-    prev_we = np.roll(held_we, 1)
-    prev_wb[0] = 0.0
-    prev_we[0] = 0.0
-
     rb = btc["c"].pct_change().fillna(0.0).to_numpy(dtype=float)
     re = eth["c"].reindex(idx).ffill().pct_change().fillna(0.0).to_numpy(dtype=float)
-
+    db = dual_b.reindex(idx).fillna(0.0).to_numpy(dtype=float)
+    de = dual_e.reindex(idx).fillna(0.0).to_numpy(dtype=float)
     cost_rate = (costs.taker_bps + costs.slip_bps) * 1e-4
     fund_rate = costs.funding_bps_h * 24.0 * 1e-4
-    turn = np.abs(held_wb - prev_wb) + np.abs(held_we - prev_we)
-    gross = np.abs(held_wb) + np.abs(held_we)
-    net_ret = held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate
-    return pd.Series(net_ret, index=idx, dtype=float)
+
+    def _book(s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        wb, we = (0.5 * db * s, 0.5 * de * s) if role == "overlay" else (0.5 * s, 0.5 * s)
+        if not costs.can_short:
+            wb, we = np.clip(wb, 0.0, None), np.clip(we, 0.0, None)
+        # Strict 1-bar causal execution lag: weights decided at close t earn return on t+1
+        held_wb, held_we = np.roll(wb, 1), np.roll(we, 1)
+        held_wb[0] = held_we[0] = 0.0
+        prev_wb, prev_we = np.roll(held_wb, 1), np.roll(held_we, 1)
+        prev_wb[0] = prev_we[0] = 0.0
+        turn = np.abs(held_wb - prev_wb) + np.abs(held_we - prev_we)
+        gross = np.abs(held_wb) + np.abs(held_we)
+        return held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate, gross
+
+    net_ret, gross = _book(sig)
+    if role == "overlay":
+        base_ret, gross = _book(np.ones_like(sig))  # an overlay can only act while the base holds
+        net_ret = net_ret - base_ret
+    return pd.Series(net_ret, index=idx, dtype=float), pd.Series(gross > 1e-12, index=idx)
 
 
 def _load_shadow_entries(shadow_path: str) -> list[dict[str, Any]]:
@@ -242,15 +239,18 @@ def evaluate_shadow_candidates(
                 "entry_day_utc": entry_day.strftime("%Y-%m-%d"),
             }
             try:
-                net_ret = _compute_candidate_net_returns(
+                net_ret, held = _compute_candidate_net_returns(
                     btc, eth, features, dual_b, dual_e, expr=expr, role=role, venue=venue
                 )
                 oos_mask = bar_days > entry_day
-                oos_ret = net_ret[oos_mask]
+                # Days with nothing held are no evidence: they must not age an idea into HEALTHY.
+                oos_ret = net_ret[oos_mask & held]
+                ref_ret = net_ret[~oos_mask & held]
                 metrics = compute_live_metrics(oos_ret)
-                cusum = DC.cusum_decay(net_ret[~oos_mask].to_numpy(), oos_ret.to_numpy())
+                metrics["flat_days"] = int((oos_mask & ~held).sum())
+                cusum = DC.cusum_decay(ref_ret.to_numpy(), oos_ret.to_numpy())
                 metrics["cusum"] = cusum
-                dd_limit = DC.dd_limit_pct(net_ret[~oos_mask].to_numpy())
+                dd_limit = DC.dd_limit_pct(ref_ret.to_numpy())
                 metrics["dd_limit_pct"] = None if dd_limit is None else round(dd_limit, 4)
                 if USE_DD_V2_HEALTH and cusum is not None and dd_limit is not None:
                     metrics["health"] = DC.classify_health_v2(
@@ -330,7 +330,7 @@ def main() -> None:
     )
     for c in state["candidates"]:
         print(
-            f"  [{c['venue']}/{c['role']}] {c['health']} | days={c['live_days']} "
+            f"  [{c['venue']}/{c['role']}] {c['health']} | days={c['live_days']} flat={c.get('flat_days', 0)} "
             f"ret={c['live_return_pct']:+.2f}% maxDD={c['live_max_dd_pct']:.2f}% "
             f"sharpe={c['live_sharpe']:.3f} cusum={_cusum_text(c.get('cusum'))} | expr={c['expr']}"
         )
