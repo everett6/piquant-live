@@ -19,7 +19,7 @@ def test_no_pyarrow_required_at_import_time():
     code = (
         "import sys; sys.modules['pyarrow'] = None; "
         "import micro_news_features, feature_store, auto_discover; "
-        "assert len(auto_discover.ALLOWED_FEATURES) == 32"
+        "assert len(auto_discover.ALLOWED_FEATURES) == 27"
     )
     ql_dir = os.path.dirname(os.path.abspath(__file__))
     proc = subprocess.run(

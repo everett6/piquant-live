@@ -106,12 +106,13 @@ def _compute_candidate_net_returns(
     role: str,
     venue: str,
     oos: np.ndarray,
+    ref: np.ndarray,
 ) -> tuple[pd.Series, pd.Series]:
     """Causal daily net returns on btc.index and a mask of days with a position held.
 
     An overlay is scored on its gain over the base held at the overlay's average multiplier, taken separately
-    before and after admission (`oos`), the same rule as the purged CV gate: only timing earns, so a do-nothing
-    or constant-leverage overlay earns 0.
+    in the pre-holdout reference block (`ref`) and after admission (`oos`), the same rule as the purged CV gate:
+    only timing earns, so a do-nothing or constant-leverage overlay earns 0.
     """
     idx = btc.index
     sig = AD.SafeAlphaEvaluator.evaluate(expr, features, role=role).reindex(idx)
@@ -143,7 +144,7 @@ def _compute_candidate_net_returns(
     if role == "overlay":
         base1, gross = _book(np.ones_like(sig))  # an overlay acts only while the base holds; c x base = c * base1
         w = np.abs(db) + np.abs(de)
-        for blk in (oos, ~oos):
+        for blk in (oos, ref):
             net_ret[blk] -= (np.average(sig[blk], weights=w[blk]) if w[blk].sum() > 0 else 1.0) * base1[blk]
     return pd.Series(net_ret, index=idx, dtype=float), pd.Series(gross > 1e-12, index=idx)
 
@@ -244,12 +245,14 @@ def evaluate_shadow_candidates(
             }
             try:
                 oos_mask = np.asarray(bar_days > entry_day)
+                ref_mask = ~oos_mask & np.asarray(bar_days < lab.DISCOVERY_END)  # holdout A stays sealed
                 net_ret, held = _compute_candidate_net_returns(
-                    btc, eth, features, dual_b, dual_e, expr=expr, role=role, venue=venue, oos=oos_mask
+                    btc, eth, features, dual_b, dual_e, expr=expr, role=role, venue=venue, oos=oos_mask,
+                    ref=ref_mask,
                 )
                 # Days with nothing held are no evidence: they must not age an idea into HEALTHY.
                 oos_ret = net_ret[oos_mask & held]
-                ref_ret = net_ret[~oos_mask & held]
+                ref_ret = net_ret[ref_mask & held]
                 metrics = compute_live_metrics(oos_ret)
                 metrics["flat_days"] = int((oos_mask & ~held).sum())
                 cusum = DC.cusum_decay(ref_ret.to_numpy(), oos_ret.to_numpy())

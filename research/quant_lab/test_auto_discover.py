@@ -1,7 +1,9 @@
 """Unit tests for autonomous causal alpha-discovery daemon (`auto_discover.py`)."""
 from __future__ import annotations
 
+import http.client
 import json
+import time
 import os
 
 import numpy as np
@@ -47,6 +49,7 @@ def test_safe_alpha_evaluator_accepts_valid_expressions():
         "(lambda x: x)(btc_ret1)",
         "[x for x in btc_ret1]",
         "btc_ret1 < eth_ret5 < btc_ret21",  # chained compare
+        "btc_ret21 + abs",  # a function name as a value passed validation, then crashed the nightly run
     ],
 )
 def test_safe_alpha_evaluator_rejects_unsafe_asts(bad_expr: str):
@@ -404,12 +407,17 @@ def test_latency_profile_prompt_and_turnover_gate():
     assert "turnover" in reason and "0.35" in reason
 
 
-def test_allowed_features_32_and_micro_news_causality():
-    assert len(AD.ALLOWED_FEATURES) == 32
-    for col in FS.EXTRA_MULTIMODAL_COLS:
-        assert col in AD.ALLOWED_FEATURES
-        ok, msg = AD.check_causality_sandbox(f"ema({col}, 5) * 1.5", role="overlay")
-        assert ok, f"Causality sandbox failed for {col}: {msg}"
+def test_retired_features_are_closed_to_new_ideas_and_read_as_zero_in_old_ones():
+    # micro_* is fitted on 2020-2024 next-day outcomes; none of the five exists in the Pi's nightly CSV.
+    assert len(AD.ALLOWED_FEATURES) == 27 and set(AD.RETIRED_FEATURES) == set(FS.EXTRA_MULTIMODAL_COLS)
+    p = AD._build_alpha_prompt(4)
+    for col in AD.RETIRED_FEATURES:
+        assert col not in p
+        with pytest.raises(AD.UnsafeExpressionError):
+            AD.SafeAlphaEvaluator.validate(f"ema({col}, 5) * 1.5")
+    f = pd.DataFrame({"btc_ret1": [0.1, -0.2], "micro_tox_score": [5.0, -5.0]})
+    old = AD.SafeAlphaEvaluator.evaluate("btc_ret1 + micro_tox_score", f)
+    assert np.allclose(old, AD.SafeAlphaEvaluator.evaluate("btc_ret1 + 0.0 * btc_ret1", f))
 
 
 @pytest.mark.parametrize("damaged", ["", '[{"expr": "ret_1h"', "{}"])
@@ -577,3 +585,90 @@ def test_novelty_gate_drops_a_copy_of_an_idea_that_failed_on_an_earlier_night(tm
                          state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"), log_path=str(log))
     assert s["results"][0]["reject_reason"].startswith("NOVELTY_GATE")
     assert s["n_trials_total"] == AD.INITIAL_TRIALS  # the copy was dropped before any trial
+
+
+GOOD_FULL = {"deflated_sharpe": 0.9, "max_dd_pct": -18.0, "mean_dd_pct": 8.0, "geo_monthly_pct": 2.6, "sharpe": 1.7,
+             "calmar": 1.8}
+
+
+def test_a_run_that_dies_midway_keeps_its_charged_trials_and_queued_ideas(tmp_path, monkeypatch):
+    exprs = ["ema(btc_sma50_dist, 10) * 3.0", "abs(eth_ret5) * 7.0"]
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: exprs)
+    monkeypatch.setattr(AD, "evaluate_purged_cv", lambda *a, **k: {
+        "fold_sharpes": [1.5] * 5, "median_fold_sharpe": 1.5, "positive_folds": 5, "passed": True})
+    calls = []
+
+    def full(*a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("killed mid-run")
+        return GOOD_FULL, {"geo_monthly_pct": 0.6}, GOOD_FULL
+
+    monkeypatch.setattr(AD, "_evaluate_synthetic_full", full)
+    paths = {k: str(tmp_path / f) for k, f in (("state_path", "s.json"), ("shadow_path", "q.json"),
+                                                ("log_path", "l.jsonl"))}
+    with pytest.raises(RuntimeError):
+        AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True, **paths)
+    assert AD._load_state(paths["state_path"])["n_trials"] == AD.INITIAL_TRIALS + 2  # both charged before the crash
+    with open(paths["shadow_path"], encoding="utf-8") as fh:
+        assert [e["expr"] for e in json.load(fh)] == [exprs[0]]
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+@pytest.mark.parametrize("reply", [http.client.IncompleteRead(b"x"), b"[1, 2]", b"\xff\xfe",
+                                   ValueError("Invalid header value b'Bearer sk-or-test\\nX'")])
+def test_a_dropped_or_odd_openrouter_reply_is_a_note_not_a_crash_and_never_shows_the_key(monkeypatch, reply):
+    def urlopen(req, timeout=None):
+        if isinstance(reply, Exception):
+            raise reply
+        return _Resp(reply)
+
+    monkeypatch.setattr(AD.urllib.request, "urlopen", urlopen)
+    exprs, note = AD.generate_openrouter_candidates(3, api_key="sk-or-test")
+    assert exprs == [] and "unavailable" in note and "sk-or-test" not in note
+
+
+def test_full_gate_fails_closed_on_a_nan_metric():
+    stress = {"geo_monthly_pct": 0.6}
+    assert AD._check_full_gates(GOOD_FULL, stress, venue="futures")[0]
+    for k in list(GOOD_FULL) + ["stress"]:
+        base, st = (GOOD_FULL, {"geo_monthly_pct": float("nan")}) if k == "stress" else (
+            dict(GOOD_FULL, **{k: float("nan")}), stress)
+        ok, why = AD._check_full_gates(base, st, venue="futures")
+        assert not ok and "non-finite" in why, k
+
+
+def test_only_ideas_admitted_on_the_locked_window_are_quoted_to_the_model(tmp_path, monkeypatch):
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps([{"expr": "dvol_z20 * 0.5", "venue": "spot", "role": "overlay"},  # before the lock
+                             {"expr": "btc_vrp * 0.5", "venue": "spot", "role": "overlay", "holdout_locked": True}]))
+    seen = {}
+
+    def gen(**k):
+        seen["fb"] = k["recent_feedback"]
+        return [], {"llamacpp": None, "openrouter": None, "ollama": None}
+
+    monkeypatch.setattr(AD, "generate_candidates", gen)
+    AD.run_discovery(venue="spot", dry_run_synth=True, state_path=str(tmp_path / "s.json"), shadow_path=str(q),
+                     log_path=str(tmp_path / "l.jsonl"))
+    quoted = " ".join(seen["fb"])
+    assert "btc_vrp * 0.5" in quoted and "dvol_z20" not in quoted
+
+
+def test_sanitize_gives_up_on_a_huge_line_instead_of_stalling():
+    t = time.time()
+    assert AD._sanitize_expr("a" + " " * 200_000 + "b") == ""
+    assert time.time() - t < 0.5

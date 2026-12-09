@@ -239,7 +239,7 @@ def test_dry_run_synth_writes_cusum_from_pre_admission_reference(tmp_path):
     with open(shadow_p, "w", encoding="utf-8") as fh:
         json.dump([{"expr": "ema(btc_sma50_dist, 10) * 3.0", "role": "overlay", "venue": "spot",
                     "source": "symbolic", "status": "SHADOW_PAPER_ONLY",
-                    "timestamp_utc": "2026-11-18T00:00:00+00:00"}], fh)
+                    "timestamp_utc": "2025-07-15T00:00:00+00:00"}], fh)
     c = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=out_p, dry_run_synth=True)["candidates"][0]
     cu = c["cusum"]
     assert cu is not None and cu["h"] > 0 and cu["ref_days"] >= 180 and cu["s"] >= 0
@@ -270,3 +270,14 @@ def test_overlay_scored_on_gain_over_base_and_flat_days_do_not_count(tmp_path):
     assert cand["live_days"] + cand["flat_days"] == 60
     assert cand["flat_days"] > 0 and cand["live_days"] < 14  # 60 calendar days, but too few held days
     assert cand["health"] == "WARMUP"
+
+
+def test_reference_block_never_uses_holdout_a_days(tmp_path):
+    # Admitted 2026-11-18: all 400 synthetic days fall after DISCOVERY_END, so there is no reference to build.
+    shadow_p, out_p = str(tmp_path / "q.json"), str(tmp_path / "o.json")
+    with open(shadow_p, "w", encoding="utf-8") as fh:
+        json.dump([{"expr": "ema(btc_sma50_dist, 10) * 3.0", "role": "overlay", "venue": "spot",
+                    "source": "symbolic", "status": "SHADOW_PAPER_ONLY",
+                    "timestamp_utc": "2026-11-18T00:00:00+00:00"}], fh)
+    c = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=out_p, dry_run_synth=True)["candidates"][0]
+    assert not c.get("error") and c["cusum"] is None and c["dd_limit_pct"] is None

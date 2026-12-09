@@ -20,6 +20,7 @@ import argparse
 import ast
 import datetime as dt
 import functools
+import http.client
 import json
 import os
 import re
@@ -68,6 +69,10 @@ DEFAULT_LLAMA_URL = ""
 
 INITIAL_TRIALS = 952  # registered trials (README rule 4); raise it with the README and _load_state adds the difference
 MAX_EXPR_LEN = 300
+# A dropped connection (IncompleteRead), a non-UTF-8 or non-JSON body, or JSON of the wrong shape: that source
+# fails and the run goes on to the next one.
+REPLY_ERRORS = (urllib.error.URLError, TimeoutError, OSError, ValueError, AttributeError, TypeError,
+                http.client.HTTPException)
 MAX_AST_NODES = 80
 
 ALLOWED_FEATURES: tuple[str, ...] = (
@@ -98,13 +103,11 @@ ALLOWED_FEATURES: tuple[str, ...] = (
     "alt_breadth_20d",
     "qqq_ret21",
     "uup_ret21",
-    "micro_tox_score",
-    "micro_imbalance_score",
-    "news_sent_3d",
-    "news_shock_1d",
-    "news_vol_7d",
 )
 ALLOWED_FEATURE_SET = frozenset(ALLOWED_FEATURES)
+# Never live on the Pi (its nightly CSV refresh keeps only the 12 base columns), and the micro_* encoder is fitted on
+# 2020-2024 next-day outcomes, inside the discovery window. New ideas may not use them; old ones evaluate them as 0.
+RETIRED_FEATURES: tuple[str, ...] = FS.EXTRA_MULTIMODAL_COLS
 
 # (n_candidates, recent_feedback, latency_profile) -> prompt text; lets other asset classes reuse the LLM cascade
 PromptFn = Callable[[int, "list[str] | None", "dict[str, Any] | None"], str]
@@ -209,6 +212,7 @@ class SafeAlphaEvaluator:
             raise UnsafeExpressionError(f"expression exceeds {MAX_AST_NODES} AST nodes")
 
         used_features = 0
+        call_names = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
         for node in nodes:
             if not isinstance(node, cls.ALLOWED_NODES):
                 raise UnsafeExpressionError(f"disallowed AST node: {type(node).__name__}")
@@ -220,7 +224,7 @@ class SafeAlphaEvaluator:
             elif isinstance(node, ast.Name):
                 if node.id in feature_set:
                     used_features += 1
-                elif node.id not in ALLOWED_FUNC_SET:
+                elif node.id not in ALLOWED_FUNC_SET or id(node) not in call_names:  # 'x + abs' crashed the run
                     raise UnsafeExpressionError(f"unknown identifier: {node.id}")
             elif isinstance(node, ast.Call):
                 if not isinstance(node.func, ast.Name) or node.func.id not in ALLOWED_FUNC_SET:
@@ -328,12 +332,12 @@ class SafeAlphaEvaluator:
         role: str = "overlay",
         allowed: tuple[str, ...] | None = None,
     ) -> pd.Series:
-        names = ALLOWED_FEATURES if allowed is None else allowed
-        tree = cls.validate(expr, None if allowed is None else frozenset(allowed))
+        names = ALLOWED_FEATURES + RETIRED_FEATURES if allowed is None else allowed
+        tree = cls.validate(expr, frozenset(names))
         n = len(features)
         env: dict[str, np.ndarray] = {}
         for col in names:
-            if col in features.columns:
+            if col in features.columns and col not in RETIRED_FEATURES:
                 arr = features[col].to_numpy(dtype=float)
                 env[col] = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
             else:
@@ -521,7 +525,7 @@ def build_latency_profile(latency_ms: float | None, venue: str = "spot") -> dict
 
 def _sanitize_expr(expr: str) -> str:
     """Strip trailing feedback annotations (' -> ...', '(reason: ...)') and surrounding quotes/backticks."""
-    if not isinstance(expr, str):
+    if not isinstance(expr, str) or len(expr) > 2000:  # the regexes below are quadratic on long whitespace runs
         return ""
     s = expr.strip().strip("`\"'")
     if s.startswith("expr="):
@@ -720,7 +724,7 @@ def generate_llamacpp_candidates(
             if exprs:
                 return exprs[:n_candidates], None, "llamacpp:server"
             server_err = "llama-server returned no parseable expressions"
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        except REPLY_ERRORS as exc:
             server_err = f"llama-server unavailable ({exc})"
 
     # Direct native C++ `llama-cli` invocation
@@ -762,7 +766,7 @@ def generate_llamacpp_candidates(
     ]
     model_tag = f"llamacpp:{os.path.basename(model_path)}"
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout_s, check=False)
     except (subprocess.TimeoutExpired, OSError) as exc:
         return [], f"llama-cli execution failed ({exc})", model_tag
 
@@ -806,7 +810,7 @@ def generate_ollama_candidates(
         raw_text = body.get("response", "")
         exprs = parse_llm_expressions(raw_text)
         return exprs[:n_candidates], None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+    except REPLY_ERRORS as exc:
         return [], f"ollama unavailable ({exc})"
 
 
@@ -875,17 +879,17 @@ def generate_openrouter_candidates(
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
+            choices = body.get("choices") or []
+            choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+            raw_text = str((choice.get("message") or {}).get("content") or "")
         except urllib.error.HTTPError as exc:
             if exc.code == 429:  # the account's free quota is used up; a retry only burns another request
                 return [], f"openrouter rate limited (429): {exc.reason}"
-            note = f"openrouter unavailable ({exc})"
+            note = f"openrouter unavailable ({exc})".replace(key, "***")
             continue
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
-            note = f"openrouter unavailable ({exc})"
+        except REPLY_ERRORS as exc:  # a key with a stray newline lands in http.client's error text
+            note = f"openrouter unavailable ({exc})".replace(key, "***")
             continue
-        choices = body.get("choices") or []
-        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-        raw_text = str((choice.get("message") or {}).get("content") or "")
         exprs = parse_llm_expressions(raw_text)
         if exprs:
             return exprs[:n_candidates], None
@@ -1146,6 +1150,11 @@ def _check_full_gates(
         raise ValueError(f"unknown venue: {venue}")
 
     reasons: list[str] = []
+    bad = [k for k in ("deflated_sharpe", "max_dd_pct", "mean_dd_pct", "geo_monthly_pct", "sharpe", "calmar")
+           if not np.isfinite(float(target.get(k, np.nan)))] + (
+        [] if np.isfinite(float(stress.get("geo_monthly_pct", np.nan))) else ["stress geo_monthly_pct"])
+    if bad:  # every hurdle below is a '<' test, and NaN < x is False: a NaN metric would pass them all
+        reasons.append(f"non-finite {', '.join(bad)}")
     if float(target.get("deflated_sharpe", 0.0)) < min_dsr:
         reasons.append(f"DSR {target.get('deflated_sharpe')} < {min_dsr}")
     if float(target.get("max_dd_pct", -100.0)) < min_max_dd:
@@ -1429,12 +1438,15 @@ def run_discovery(
             shadow_queue = json.load(fh)
         if not isinstance(shadow_queue, list):
             raise ValueError(f"{shadow_path} is not a JSON list; restore it from a backup")
-    same_book = [
-        _sanitize_expr(str(item.get("expr", ""))) for item in shadow_queue
+    book = [
+        (_sanitize_expr(str(item.get("expr", ""))), bool(item.get("holdout_locked"))) for item in shadow_queue
         if isinstance(item, dict) and item.get("expr")
         and str(item.get("venue", "futures")) == venue and str(item.get("role", "overlay")) == role
     ]
-    recent_fb += [f'expr="{e}" (already queued: propose a different idea, not a variant)' for e in same_book[-5:]]
+    same_book = [e for e, _ in book]
+    # Quote only ideas admitted on the locked window: the others passed gates that could see holdout A.
+    recent_fb += [f'expr="{e}" (already queued: propose a different idea, not a variant)'
+                  for e in [e for e, locked in book if locked][-5:]]
 
     measured_ms = latency_ms
     if measured_ms is None and probe_latency and not dry_run_synth:
@@ -1576,6 +1588,7 @@ def run_discovery(
 
         # Charge multiple-testing trial counter for every real/CV evaluation
         state["n_trials"] += 1
+        _save_json(state_path, state)  # the log keeps this charge even if the run dies later; so must the counter
         cur_trials = state["n_trials"]
         queued_sigs[expr] = sig.to_numpy()  # charged now: a copy later in this batch is not new
 
@@ -1629,6 +1642,7 @@ def run_discovery(
                 entry = asdict(res)
                 entry["status"] = "SHADOW_PAPER_ONLY"
                 shadow_queue.append(entry)
+                _save_json(shadow_path, shadow_queue)  # logged as accepted now, so REPEAT would never re-queue it
         else:
             state["rejected"] += 1
 
