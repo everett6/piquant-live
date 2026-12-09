@@ -537,5 +537,19 @@ def test_tested_keys_count_only_ideas_logged_on_the_locked_window(tmp_path):
     log.write_text("\n".join(json.dumps(r) for r in [
         {"expr": "abs(btc_ret1)", "venue": "spot", "role": "overlay", "holdout_locked": True},
         {"expr": "abs(eth_ret5)", "venue": "spot", "role": "overlay"},  # before the lock: other data, may be retested
+        {"expr": "abs(btc_ret5)", "venue": "spot", "role": "overlay", "holdout_locked": True,
+         "reject_reason": "FULL_GATE: DSR 0.7 < 0.8"},
     ]) + "\nnot json\n")
-    assert AD._tested_keys(str(log)) == {("abs(btc_ret1)", "spot", "overlay")}
+    assert AD._tested_keys(str(log)) == {("abs(btc_ret1)", "spot", "overlay"): False,
+                                         ("abs(btc_ret5)", "spot", "overlay"): True}
+
+
+def test_novelty_gate_drops_a_copy_of_an_idea_that_failed_on_an_earlier_night(tmp_path, monkeypatch):
+    log = tmp_path / "l.jsonl"
+    log.write_text(json.dumps({"expr": "ema(btc_sma50_dist, 10) * 3.0", "venue": "spot", "role": "overlay",
+                               "holdout_locked": True, "reject_reason": "FULL_GATE: DSR 0.7 < 0.8"}) + "\n")
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: ["ema(btc_sma50_dist, 10) * 3.1"])
+    s = AD.run_discovery(n_candidates=1, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"), log_path=str(log))
+    assert s["results"][0]["reject_reason"].startswith("NOVELTY_GATE")
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS  # the copy was dropped before any trial

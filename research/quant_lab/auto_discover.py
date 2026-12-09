@@ -979,12 +979,13 @@ def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, f
     return best, rho
 
 
-def _tested_keys(log_path: str) -> set[tuple[str, str, str]]:
-    """(expr, venue, role) of every idea already logged on the locked window: a repeat gives the same answer.
+def _tested_keys(log_path: str) -> dict[tuple[str, str, str], bool]:
+    """(expr, venue, role) of every idea already logged on the locked window -> whether it was charged a trial.
 
-    Gates only get stricter and DSR only rises with the trial count, so a past reject cannot pass on a retest.
+    A repeat gives the same answer: gates only get stricter and DSR only rises with the trial count, so a past
+    reject cannot pass on a retest.
     """
-    keys: set[tuple[str, str, str]] = set()
+    keys: dict[tuple[str, str, str], bool] = {}
     if not os.path.exists(log_path):
         return keys
     with open(log_path, "r", encoding="utf-8") as fh:
@@ -994,8 +995,11 @@ def _tested_keys(log_path: str) -> set[tuple[str, str, str]]:
             except json.JSONDecodeError:
                 continue
             if rec.get("holdout_locked") and rec.get("expr"):
-                keys.add((_sanitize_expr(str(rec["expr"])) or str(rec["expr"]), str(rec.get("venue", "futures")),
-                          str(rec.get("role", "overlay"))))
+                key = (_sanitize_expr(str(rec["expr"])) or str(rec["expr"]), str(rec.get("venue", "futures")),
+                       str(rec.get("role", "overlay")))
+                charged = bool(rec.get("accepted")) or str(rec.get("reject_reason", "")).startswith(
+                    ("PURGED_CV_GATE", "FULL_GATE"))
+                keys[key] = keys.get(key, False) or charged
     return keys
 
 
@@ -1437,8 +1441,12 @@ def run_discovery(
     features = features_syn if dry_run_synth else ctx["features"]
     trend_s = _book_trend(btc_syn, eth_syn) if dry_run_synth else 0.5 * (ctx["dual_1x"]["BTC"] + ctx["dual_1x"]["ETH"])
     trend_arr = trend_s.reindex(features.index).fillna(0.0).to_numpy()
+    tested = _tested_keys(log_path)
+    # Novelty pool: queued ideas plus every idea already charged a trial here. On the Pi's log 112 of 209
+    # charged ideas were >= 0.90 copies of an earlier one (85 of them not trend copies).
+    known = same_book + [e for (e, v, r), charged in tested.items() if charged and (v, r) == (venue, role)]
     queued_sigs: dict[str, np.ndarray] = {}
-    for e in same_book:
+    for e in dict.fromkeys(known):
         try:
             queued_sigs[e] = SafeAlphaEvaluator.evaluate(e, features, role=role).to_numpy()
         except UnsafeExpressionError:
@@ -1457,7 +1465,6 @@ def run_discovery(
     results: list[CandidateResult] = []
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
 
-    tested = _tested_keys(log_path)
     for raw_expr, src in expr_pairs:
         expr = _sanitize_expr(raw_expr) or raw_expr
         # Gate 0: an idea already tested on this window would pay a second trial for the same answer
@@ -1470,7 +1477,7 @@ def run_discovery(
             _append_jsonl(log_path, asdict(res))
             state["rejected"] += 1
             continue
-        tested.add((expr, venue, role))
+        tested[(expr, venue, role)] = False
         # Gate 1: AST safety
         try:
             SafeAlphaEvaluator.validate(expr)
@@ -1502,7 +1509,7 @@ def run_discovery(
         if rho >= NOVELTY_MAX_CORR:
             res = CandidateResult(
                 expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
-                reject_reason=f"NOVELTY_GATE: signal corr {rho:.3f} with queued {twin[:80]}", venue=venue,
+                reject_reason=f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}", venue=venue,
                 timestamp_utc=now_iso,
             )
             results.append(res)
@@ -1548,6 +1555,7 @@ def run_discovery(
         # Charge multiple-testing trial counter for every real/CV evaluation
         state["n_trials"] += 1
         cur_trials = state["n_trials"]
+        queued_sigs[expr] = sig.to_numpy()  # charged now: a copy later in this batch is not new
 
         if not cv_res["passed"]:
             res = CandidateResult(
@@ -1599,7 +1607,6 @@ def run_discovery(
                 entry = asdict(res)
                 entry["status"] = "SHADOW_PAPER_ONLY"
                 shadow_queue.append(entry)
-                queued_sigs[expr] = sig.to_numpy()
         else:
             state["rejected"] += 1
 
