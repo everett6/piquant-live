@@ -419,8 +419,11 @@ def evaluate_purged_cv(
 ) -> dict[str, Any]:
     """Gate 3: Out-of-sample Purged & Embargoed K-Fold CV net of fees/slippage.
 
-    An overlay on base positions is scored on its gain over the base (overlay book minus base book): the base alone
-    already clears the bar, so scoring the book would pass a do-nothing overlay.
+    An overlay on base positions is scored, fold by fold, on its gain over the base held at the overlay's average
+    multiplier in that fold, so only timing earns. Against a plain 1.0x base a constant 1.25x lever-up passed 5/5
+    folds, and since Sharpe ignores scale even a 0.7% leverage gap brought back the base's whole Sharpe.
+    A passing overlay must also beat time-shifted copies of itself (same shape, timing broken): on the locked
+    window 15.9% of shifted copies of queued ideas cleared the median/fold rule alone.
     """
     idx = btc.index
     rb = btc["c"].pct_change().fillna(0.0).to_numpy(dtype=float)
@@ -442,30 +445,41 @@ def evaluate_purged_cv(
         gross = np.abs(held_wb) + np.abs(held_we)
         return held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate, turn
 
-    net_ret, turn = _net(sig)
+    turn = _net(sig)[1]
     if on_base:
-        net_ret = net_ret - _net(np.ones_like(sig))[0]
+        base1, w = _net(np.ones_like(sig))[0], np.abs(pb) + np.abs(pe)  # the base at c x is c * base1 (c >= 0)
+    splits = list(FS.purged_embargoed_splits(len(idx), n_splits=n_splits, purge_bars=purge_bars,
+                                             embargo_bars=embargo_bars))
 
-    fold_sharpes: list[float] = []
-    for _train_idx, test_idx in FS.purged_embargoed_splits(
-        len(idx), n_splits=n_splits, purge_bars=purge_bars, embargo_bars=embargo_bars
-    ):
-        r = net_ret[test_idx]
-        std = float(np.std(r, ddof=1)) if len(r) > 1 else 0.0
-        sh = float((np.mean(r) / std) * np.sqrt(365.0)) if std > 1e-12 else 0.0
-        fold_sharpes.append(round(sh, 4))
+    def _fold_sharpes(s: np.ndarray) -> list[float]:
+        net, out = _net(s)[0], []
+        for _train_idx, test_idx in splits:
+            r = net[test_idx]
+            if on_base:
+                wt = w[test_idx]
+                r = r - (np.average(s[test_idx], weights=wt) if wt.sum() > 0 else 1.0) * base1[test_idx]
+            std = float(np.std(r, ddof=1)) if len(r) > 1 else 0.0
+            out.append(round(float((np.mean(r) / std) * np.sqrt(365.0)) if std > 1e-12 else 0.0, 4))
+        return out
 
+    fold_sharpes = _fold_sharpes(sig)
     median_sh = float(np.median(fold_sharpes)) if fold_sharpes else 0.0
     pos_folds = int(sum(1 for s in fold_sharpes if s > 0.0))
     mean_turnover = float(np.mean(turn)) if len(turn) > 0 else 0.0
     passed = (median_sh >= 0.50) and (pos_folds >= 3)
-    return {
+    out: dict[str, Any] = {
         "fold_sharpes": fold_sharpes,
         "median_fold_sharpe": round(median_sh, 4),
         "positive_folds": pos_folds,
         "mean_daily_turnover": round(mean_turnover, 5),
-        "passed": passed,
     }
+    if passed and on_base and len(sig) > 2 * SHIFT_MIN_BARS:
+        shifts = np.linspace(SHIFT_MIN_BARS, len(sig) - SHIFT_MIN_BARS, CV_SHIFTS).astype(int)
+        beaten_by = sum(float(np.median(_fold_sharpes(np.roll(sig, int(k))))) >= median_sh for k in shifts)
+        out["shift_p"] = round((1 + beaten_by) / (1 + CV_SHIFTS), 4)
+        passed = out["shift_p"] <= 0.05
+    out["passed"] = passed
+    return out
 
 
 def probe_venue_latency_ms(url: str = "https://api.exchange.coinbase.com/time", timeout_s: float = 3.0) -> float | None:
@@ -955,6 +969,8 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
 # were 7 distinct ideas at this cut).
 NOVELTY_MAX_CORR = 0.90
+CV_SHIFTS = 39  # shifted copies per passing overlay: p = (1 + copies at least as good) / 40, pass at p <= 0.05
+SHIFT_MIN_BARS = 60
 TREND_MAX_CORR = 0.70  # |corr| with the book's trend position; on the Pi's log 23% of tested ideas were above it
 OPENROUTER_RATE_LIMITED = 75  # exit code (EX_TEMPFAIL) the factory reads as "OpenRouter quota used up"
 

@@ -499,10 +499,24 @@ def test_cv_scores_an_overlay_on_its_gain_so_a_do_nothing_overlay_fails():
     assert not res["passed"] and res["positive_folds"] == 0 and res["median_fold_sharpe"] == 0.0
 
 
+def test_cv_fails_a_constant_lever_up_overlay():
+    btc, eth, base, _ = _cv_market()
+    res = AD.evaluate_purged_cv(btc, eth, pd.Series(1.25, index=btc.index), base, base, role="overlay")
+    assert not res["passed"] and res["positive_folds"] == 0  # leverage is not timing
+
+
 def test_cv_passes_an_overlay_that_helps_in_every_period():
     btc, eth, base, nxt = _cv_market()
     res = AD.evaluate_purged_cv(btc, eth, 1.0 + 0.5 * nxt, base, base, role="overlay")
-    assert res["passed"] and res["positive_folds"] == 5
+    assert res["passed"] and res["positive_folds"] == 5 and res["shift_p"] == 0.025  # beats all 39 shifted copies
+
+
+def test_cv_fails_a_lucky_slow_wave_that_does_not_beat_its_own_shifted_copies():
+    btc, eth, base, _ = _cv_market()
+    wave = pd.Series(1.0 + 0.3 * np.sign(np.sin(np.arange(len(btc)) / 15.0)), index=btc.index)  # no information
+    res = AD.evaluate_purged_cv(btc, eth, wave, base, base, role="overlay")
+    assert res["median_fold_sharpe"] >= 0.5 and res["positive_folds"] >= 3  # clears the fold rule by luck
+    assert res["shift_p"] > 0.05 and not res["passed"]
 
 
 def test_cv_fails_an_overlay_whose_gain_sits_in_one_period():

@@ -105,11 +105,13 @@ def _compute_candidate_net_returns(
     expr: str,
     role: str,
     venue: str,
+    oos: np.ndarray,
 ) -> tuple[pd.Series, pd.Series]:
     """Causal daily net returns on btc.index and a mask of days with a position held.
 
-    An overlay is scored on its gain over the plain base book (same rule as the purged CV gate),
-    so an overlay that changes nothing earns 0, not the base's return.
+    An overlay is scored on its gain over the base held at the overlay's average multiplier, taken separately
+    before and after admission (`oos`), the same rule as the purged CV gate: only timing earns, so a do-nothing
+    or constant-leverage overlay earns 0.
     """
     idx = btc.index
     sig = AD.SafeAlphaEvaluator.evaluate(expr, features, role=role).reindex(idx)
@@ -139,8 +141,10 @@ def _compute_candidate_net_returns(
 
     net_ret, gross = _book(sig)
     if role == "overlay":
-        base_ret, gross = _book(np.ones_like(sig))  # an overlay can only act while the base holds
-        net_ret = net_ret - base_ret
+        base1, gross = _book(np.ones_like(sig))  # an overlay acts only while the base holds; c x base = c * base1
+        w = np.abs(db) + np.abs(de)
+        for blk in (oos, ~oos):
+            net_ret[blk] -= (np.average(sig[blk], weights=w[blk]) if w[blk].sum() > 0 else 1.0) * base1[blk]
     return pd.Series(net_ret, index=idx, dtype=float), pd.Series(gross > 1e-12, index=idx)
 
 
@@ -239,10 +243,10 @@ def evaluate_shadow_candidates(
                 "entry_day_utc": entry_day.strftime("%Y-%m-%d"),
             }
             try:
+                oos_mask = np.asarray(bar_days > entry_day)
                 net_ret, held = _compute_candidate_net_returns(
-                    btc, eth, features, dual_b, dual_e, expr=expr, role=role, venue=venue
+                    btc, eth, features, dual_b, dual_e, expr=expr, role=role, venue=venue, oos=oos_mask
                 )
-                oos_mask = bar_days > entry_day
                 # Days with nothing held are no evidence: they must not age an idea into HEALTHY.
                 oos_ret = net_ret[oos_mask & held]
                 ref_ret = net_ret[~oos_mask & held]

@@ -259,12 +259,14 @@ def test_overlay_scored_on_gain_over_base_and_flat_days_do_not_count(tmp_path):
     shadow_p = str(tmp_path / "shadow_candidates.json")
     with open(shadow_p, "w", encoding="utf-8") as fh:
         # Overlay multiplier is 0.40 + 0.85 * sigmoid(x); x = ln(2.4) gives exactly 1.0 (changes nothing).
-        json.dump([{"expr": f"{float(np.log(2.4))!r} + 0.0 * btc_ret21", "role": "overlay", "venue": "spot",
-                    "status": "SHADOW_PAPER_ONLY", "timestamp_utc": "2026-10-01T12:00:00Z"}], fh)
-    cand = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=str(tmp_path / "out.json"),
-                                          daily_csv_dir=daily_dir)["candidates"][0]
-    assert "error" not in cand
-    assert abs(cand["live_return_pct"]) < 1e-6  # a do-nothing overlay earns nothing, not the base's return
+        # 5.0 gives a constant 1.244x: leverage, not timing, so it must earn nothing either.
+        json.dump([{"expr": f"{x!r} + 0.0 * btc_ret21", "role": "overlay", "venue": "spot",
+                    "status": "SHADOW_PAPER_ONLY", "timestamp_utc": "2026-10-01T12:00:00Z"}
+                   for x in (float(np.log(2.4)), 5.0)], fh)
+    cands = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=str(tmp_path / "out.json"),
+                                           daily_csv_dir=daily_dir)["candidates"]
+    assert all("error" not in c and abs(c["live_return_pct"]) < 1e-6 for c in cands)  # not the base's return
+    cand = cands[0]
     assert cand["live_days"] + cand["flat_days"] == 60
     assert cand["flat_days"] > 0 and cand["live_days"] < 14  # 60 calendar days, but too few held days
     assert cand["health"] == "WARMUP"
