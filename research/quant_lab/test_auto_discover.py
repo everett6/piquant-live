@@ -546,6 +546,16 @@ def test_prompt_steers_away_from_trend():
     assert "rejected untested" in p and "btc_sma50_dist, 10" not in p
 
 
+def test_prompt_states_the_size_mapping_the_evaluator_uses():
+    # Logged ideas averaged 0.825x: the model wrote 0 for "no change", which the evaluator maps to 0.825x.
+    p = AD._build_alpha_prompt(4)
+    f = pd.DataFrame({"btc_ret1": np.zeros(3)})
+    for x, size in (("0.875", "1.00x"), ("0", "0.825x"), ("3", "1.21x"), ("-3", "0.44x")):
+        assert f"x={x} " in p and size in p
+        got = AD.SafeAlphaEvaluator.evaluate(f"{x} + 0.0 * btc_ret1", f).iloc[0]
+        assert abs(got - float(size[:-1])) < 0.006, (x, got)
+
+
 def test_tested_keys_count_only_ideas_logged_on_the_locked_window(tmp_path):
     log = tmp_path / "l.jsonl"
     log.write_text("\n".join(json.dumps(r) for r in [
