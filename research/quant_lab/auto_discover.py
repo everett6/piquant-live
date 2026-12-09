@@ -729,7 +729,7 @@ def generate_llamacpp_candidates(
         bin_path,
         "-m", model_path,
         "-t", str(threads),
-        "-c", "1536",
+        "-c", "4096",  # the prompt alone reached 1701 tokens on 2026-12-08; 1.7B model, Pi has 7 GB free
         "-n", str(n_predict),
         "--temp", str(temperature),
         "--top-k", "50",
@@ -753,6 +753,8 @@ def generate_llamacpp_candidates(
         tail_msg = err_tail[-1] if err_tail else f"exit={proc.returncode}"
         return [], f"llama-cli exited {proc.returncode}: {tail_msg}", model_tag
 
+    if "exceeds the available context size" in proc.stdout + proc.stderr:
+        return [], "llama-cli prompt too long for its context", model_tag
     exprs = parse_llm_expressions(proc.stdout)
     if not exprs:
         return [], "llama-cli returned no parseable expressions", model_tag
