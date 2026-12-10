@@ -68,7 +68,7 @@ def load(path: str = DEFAULT_PATH) -> tuple[pd.Series, pd.Series] | None:
 def refresh(path: str = DEFAULT_PATH) -> str:
     """Nightly: fetch both series in full and replace the file. Never raises: a failed fetch keeps yesterday's file."""
     try:
-        frame = pd.concat({sid: fetch_fred(sid) for sid in SERIES}, axis=1)
+        frame = pd.concat({sid: fetch_fred(sid) for sid in SERIES}, axis=1, sort=True)
     except Exception as exc:  # the nightly service stops at a failed step; stale Fed data must not stop it
         return f"kept old file ({type(exc).__name__}: {exc})"
     tmp = path + ".tmp"

@@ -305,6 +305,7 @@ def test_refresh_multimodal_live_prices_1m_and_historical_immutability(tmp_path)
         "prices_1m": 1,
         "deribit_dvol": "skipped",
         "defillama_stable": "skipped",
+        "slow_inputs": "skipped",
     }
 
     out = MF.load_multimodal_csv(mm_csv)
@@ -435,6 +436,8 @@ def test_refresh_multimodal_deribit_dvol_and_defillama_mocked(tmp_path, monkeypa
         raise AssertionError(f"unexpected URL: {req.full_url}")
 
     monkeypatch.setattr(RDC.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(RDC, "_fetch_slow_inputs", lambda days, _t: (pd.DataFrame(
+        float("nan"), index=pd.DatetimeIndex(days), columns=list(RDC.SLOW_COLS)), "stubbed"))
 
     res = RDC.refresh_multimodal_csv(
         mm_csv,
@@ -503,6 +506,7 @@ def test_refresh_multimodal_offline_rest_fallback(tmp_path, monkeypatch):
         raise RDC.urllib.error.URLError("offline")
 
     monkeypatch.setattr(RDC.urllib.request, "urlopen", _fail_urlopen)
+    monkeypatch.setattr(RDC.time, "sleep", lambda _s: None)
 
     res = RDC.refresh_multimodal_csv(
         mm_csv,
@@ -525,6 +529,8 @@ def test_refresh_multimodal_offline_rest_fallback(tmp_path, monkeypatch):
     assert row18["btc_vrp"] == pytest.approx(0.33)
     assert row18["dvol_z20"] == pytest.approx(0.33)
     assert row18["stable_flow_21d"] == pytest.approx(0.33)
+    assert res["live_feeds"]["slow_inputs"] == "etf error: URLError, funding error: URLError, alts 0/14 coins"
+    assert all(row18[c] == pytest.approx(0.33) for c in RDC.SLOW_COLS)
 
 
 def test_main_threads_prices_dir_and_fetch_public(tmp_path, monkeypatch, capsys):
@@ -588,3 +594,71 @@ def test_iter_price_rows_skips_stale_outage_rows(tmp_path):
     _write_gz_rows(p, rows)
     got = list(RDC._iter_price_rows_gz(str(p)))
     assert [r["t"] for r in got] == [t0, t0 + 2000]
+
+
+def _builder_breadth(alt_closes: pd.DataFrame, day: pd.Timestamp) -> float:
+    """multimodal_features.build_multimodal_daily_csv's alt_breadth_20d loop, for one day (the reference)."""
+    sma20 = alt_closes.rolling(20).mean()
+    valid = [c for c in alt_closes.columns if len(alt_closes.loc[:day, c].dropna()) >= 20]
+    sub, sub_sma = alt_closes.loc[day, valid], sma20.loc[day, valid]
+    ok = sub.notna() & sub_sma.notna()
+    return float((sub[ok] > sub_sma[ok]).mean() - 0.5) if ok.any() else 0.0
+
+
+def test_slow_inputs_match_the_builder_and_ignore_later_data(monkeypatch):
+    today = pd.Timestamp("2026-11-20", tz="UTC")
+    days = [pd.Timestamp("2026-11-18", tz="UTC"), pd.Timestamp("2026-11-19", tz="UTC")]
+    rng = np.random.default_rng(1)
+    cal = pd.date_range("2026-09-01", "2026-11-25", freq="D", tz="UTC")
+    biz = cal[cal.dayofweek < 5]
+    etf = {s: pd.Series(100 * np.exp(rng.normal(0, 0.01, len(biz)).cumsum()), index=biz) for s in ("QQQ", "UUP")}
+    settle = pd.date_range(pd.Timestamp("2026-08-01", tz="UTC"), today, freq="8h")[-100:]
+    fund = {i: pd.Series(rng.normal(1e-4, 5e-5, len(settle)), index=settle) for i in ("BTC-USDT-SWAP", "ETH-USDT-SWAP")}
+    alts = pd.DataFrame(100 * np.exp(rng.normal(0, 0.03, (len(cal), len(RDC.ALT_SYMBOLS))).cumsum(0)),
+                        index=cal, columns=list(RDC.ALT_SYMBOLS))
+    alts.loc[:"2026-10-24", "SOL"] = np.nan  # listed late: 25 closes by 11-18, counted
+    alts.loc[:"2026-11-04", "HBAR"] = np.nan  # 14 closes by 11-18, not counted
+    alts.loc["2026-11-18", "DOGE"] = np.nan  # a missing day
+
+    def fake_json(url, timeout_s=8.0):
+        if "yahoo" in url:
+            s = etf[url.split("/chart/")[1].split("?")[0]]
+            return {"chart": {"result": [{"meta": {"gmtoffset": -18000}, "timestamp": [
+                int((t + pd.Timedelta(hours=14, minutes=30)).timestamp()) for t in s.index],
+                "indicators": {"adjclose": [{"adjclose": list(s)}]}}]}}
+        s = fund[url.split("instId=")[1].split("&")[0]][::-1]  # OKX lists newest first
+        return {"data": [{"fundingTime": str(int(t.timestamp() * 1000)), "realizedRate": str(v)} for t, v in s.items()]}
+
+    monkeypatch.setattr(RDC, "_fetch_json", fake_json)
+    monkeypatch.setattr(RDC, "_fetch_coinbase_public_daily", lambda p, _s, _t: (alts[[p[:-4]]].rename(
+        columns={p[:-4]: "c"}), "ok"))
+    out, note = RDC._fetch_slow_inputs(days, today)
+    assert note == "etf ok, funding ok, alts 14/14 coins"
+
+    for s in ("QQQ", "UUP"):
+        ref = etf[s].reindex(cal).ffill().pct_change(21)
+        assert out[f"{s.lower()}_ret21"].to_numpy() == pytest.approx(ref.reindex(days).to_numpy())
+    daily = {i: f.groupby(f.index.floor("D")).sum() for i, f in fund.items()}
+    btc, eth = daily["BTC-USDT-SWAP"], daily["ETH-USDT-SWAP"]
+    ref_z = (btc - btc.rolling(20).sum() / 20.0) / (btc.rolling(20).std() + 1e-12)
+    ref_spread = ((btc - eth) * 10000.0).rolling(7).mean()
+    assert out["btc_fund_z20"].to_numpy() == pytest.approx(ref_z.reindex(days).to_numpy())
+    assert out["fund_spread_be"].to_numpy() == pytest.approx(ref_spread.reindex(days).to_numpy())
+    assert out["alt_breadth_20d"].to_numpy() == pytest.approx([_builder_breadth(alts, d) for d in days])
+
+    for s in etf.values():  # today's and later data must not move yesterday's values
+        s[s.index >= today] *= 10
+    for f in fund.values():
+        f[f.index >= today] *= 1000
+    alts.loc[today:] *= 10
+    again, _ = RDC._fetch_slow_inputs(days, today)
+    pd.testing.assert_frame_equal(again, out)
+
+
+def test_ret21_carries_a_close_over_a_weekend_but_not_a_dead_feed():
+    biz = pd.bdate_range("2026-10-01", "2026-11-13", tz="UTC")  # the feed stops on Friday 11-13
+    closes = pd.Series(np.arange(len(biz), dtype=float) + 100.0, index=biz)
+    sat, dead = pd.Timestamp("2026-11-14", tz="UTC"), pd.Timestamp("2026-11-18", tz="UTC")
+    r = RDC._ret21(closes, [sat, dead])
+    assert r[sat] == pytest.approx(closes.iloc[-1] / closes[pd.Timestamp("2026-10-23", tz="UTC")] - 1)
+    assert np.isnan(r[dead])  # 5 days without a close: no return against a frozen price

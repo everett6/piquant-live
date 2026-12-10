@@ -665,6 +665,80 @@ def _fetch_defillama_stable_flow(
         return empty, f"error: {exc}"
 
 
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1={p1}&period2={p2}&interval=1d"
+OKX_FUNDING_URL = "https://www.okx.com/api/v5/public/funding-rate-history?instId={inst}&limit=100"
+ALT_SYMBOLS = ("ADA", "AVAX", "BCH", "DOGE", "DOT", "ETC", "HBAR", "LINK", "LTC", "SHIB", "SOL", "UNI", "XLM", "XRP")
+# Columns the builder made from files the Pi never gets; until 2026-12-09 the refresh only carried them forward.
+SLOW_COLS = ("btc_fund_z20", "fund_spread_be", "alt_breadth_20d", "qqq_ret21", "uup_ret21")
+
+
+def _yahoo_closes(sym: str, start: pd.Timestamp, today_utc: pd.Timestamp) -> pd.Series:
+    """Adjusted daily closes before today_utc, indexed by the exchange's trading date as a UTC midnight."""
+    url = YAHOO_CHART_URL.format(sym=sym, p1=int(start.timestamp()), p2=int(today_utc.timestamp()))
+    j = _fetch_json(url)["chart"]["result"][0]
+    when = pd.to_datetime(j["timestamp"], unit="s", utc=True) + pd.Timedelta(seconds=j["meta"].get("gmtoffset", -18000))
+    return pd.Series(j["indicators"]["adjclose"][0]["adjclose"], index=when.floor("D"), dtype="float64").dropna()
+
+
+def _ret21(closes: pd.Series, days: list[pd.Timestamp]) -> pd.Series:
+    """The builder's 21-calendar-day return. A close is carried at most 4 days (weekend plus holiday), so a feed that
+    stops gives NaN (the refresh then carries the last value) instead of a return against a frozen price."""
+    cal = closes.reindex(pd.date_range(closes.index[0], max(days), freq="D")).ffill(limit=4)
+    return cal.pct_change(21, fill_method=None).reindex(days)
+
+
+def _okx_funding_daily(inst: str) -> pd.Series:
+    """Daily sum of settled funding rates by UTC settlement day. OKX stands in for the builder's Binance files (the
+    Binance API is geo-blocked here and its archive is monthly): same 8 h schedule, USDT-margined perpetuals. Nov 2026
+    daily sums: correlation 0.80 with Binance, about 0.5 bps a day lower; the z-score and the BTC-ETH gap mostly cancel it.
+    shortcut: one page (100 settlements, about 33 days at 8 h); if OKX shortens BTC's interval, page with `after`."""
+    rows = _fetch_json(OKX_FUNDING_URL.format(inst=inst))["data"]
+    t = pd.to_datetime([int(r["fundingTime"]) for r in rows], unit="ms", utc=True)
+    s = pd.Series([float(r["realizedRate"]) for r in rows], index=t).sort_index()
+    return s.groupby(s.index.floor("D")).sum().iloc[1:].asfreq("D")  # the oldest day may be cut by the page
+
+
+def _funding_cols(btc: pd.Series, eth: pd.Series) -> pd.DataFrame:
+    """The builder's btc_fund_z20 and fund_spread_be (multimodal_features.py) from daily funding sums."""
+    z = (btc - btc.rolling(20).sum() / 20.0) / (btc.rolling(20).std() + 1e-12)
+    return pd.DataFrame({"btc_fund_z20": z, "fund_spread_be": ((btc - eth) * 10000.0).rolling(7).mean()})
+
+
+def _alt_breadth(closes: pd.DataFrame) -> pd.Series:
+    """The builder's alt_breadth_20d: share of alts above their 20-day mean, minus 0.5 (NaN when no alt qualifies)."""
+    sma = closes.rolling(20).mean()
+    return (closes > sma).astype(float).where(closes.notna() & sma.notna()).mean(axis=1) - 0.5
+
+
+def _fetch_slow_inputs(new_days: list[pd.Timestamp], today_utc: pd.Timestamp) -> tuple[pd.DataFrame, str]:
+    """SLOW_COLS for `new_days` from free public feeds. Never raises: a failed source leaves NaN (carried forward)."""
+    out = pd.DataFrame(np.nan, index=pd.DatetimeIndex(new_days), columns=list(SLOW_COLS))
+    start = min(new_days) - pd.Timedelta(days=45)
+
+    def etf() -> str:
+        for sym in ("QQQ", "UUP"):
+            out[f"{sym.lower()}_ret21"] = _ret21(_yahoo_closes(sym, start, today_utc), new_days)
+        return "ok"
+
+    def funding() -> str:
+        f = _funding_cols(_okx_funding_daily("BTC-USDT-SWAP"), _okx_funding_daily("ETH-USDT-SWAP"))
+        out[list(f.columns)] = f.reindex(out.index)
+        return "ok"
+
+    def alts() -> str:
+        closes = pd.DataFrame({a: _fetch_coinbase_public_daily(f"{a}-USD", start, today_utc)[0]["c"] for a in ALT_SYMBOLS})
+        out["alt_breadth_20d"] = _alt_breadth(closes).reindex(out.index)
+        return f"{int(closes.notna().any().sum())}/{len(ALT_SYMBOLS)} coins"
+
+    notes = []
+    for name, fn in (("etf", etf), ("funding", funding), ("alts", alts)):
+        try:
+            notes.append(f"{name} {fn()}")
+        except Exception as exc:  # a bad reply from one feed must not stop the others or the nightly service
+            notes.append(f"{name} error: {type(exc).__name__}")
+    return out, ", ".join(notes)
+
+
 def refresh_multimodal_csv(
     mm_path: str,
     btc_csv_path: str,
@@ -700,6 +774,7 @@ def refresh_multimodal_csv(
         "prices_1m": 0,
         "deribit_dvol": "skipped",
         "defillama_stable": "skipped",
+        "slow_inputs": "skipped",
     }
 
     if btc_completed.empty and mm_existing.empty:
@@ -750,6 +825,11 @@ def refresh_multimodal_csv(
                 if day in new_days_set and math.isfinite(float(val)):
                     work_df.loc[day, "stable_flow_21d"] = float(val)
 
+            slow_df, live_feeds["slow_inputs"] = _fetch_slow_inputs(new_days, today_utc)
+            for col in SLOW_COLS:
+                vals = slow_df[col][np.isfinite(slow_df[col])]
+                work_df.loc[vals.index, col] = vals
+
     # Strictly causal forward fill only (never bfill / never lookahead)
     out_df = work_df[cols].ffill().fillna(0.0).astype("float64")
     if not mm_existing.empty:
@@ -795,7 +875,8 @@ def main() -> None:
         f"refresh_daily_csv | BTC +{btc_res['added_rows']} (total={btc_res['total_rows']}, last={btc_res['last_date']}, fetch={btc_res['fetch_note']}) | "
         f"ETH +{eth_res['added_rows']} (total={eth_res['total_rows']}, last={eth_res['last_date']}, fetch={eth_res['fetch_note']}) | "
         f"MM +{mm_res['added_rows']} (total={mm_res['total_rows']}, last={mm_res['last_date']}, "
-        f"prices_1m={lf.get('prices_1m', 0)}, dvol={lf.get('deribit_dvol', 'skipped')}, stable={lf.get('defillama_stable', 'skipped')}) | "
+        f"prices_1m={lf.get('prices_1m', 0)}, dvol={lf.get('deribit_dvol', 'skipped')}, stable={lf.get('defillama_stable', 'skipped')}, "
+        f"slow={lf.get('slow_inputs', 'skipped')}) | "
         f"FED {fed_note}"
     )
 
