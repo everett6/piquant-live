@@ -1599,6 +1599,7 @@ def run_discovery(
                 reject_reason=(
                     f"PURGED_CV_GATE: median_sharpe={cv_res['median_fold_sharpe']}, "
                     f"pos_folds={cv_res['positive_folds']}/5"
+                    + (f", shift_p={cv_res['shift_p']} > 0.05" if "shift_p" in cv_res else "")
                 ),
                 venue=venue,
                 cv_summary=cv_res,
