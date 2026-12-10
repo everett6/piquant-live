@@ -59,3 +59,23 @@ maturity (3-month, 10-year), window, lag, sign, band or coin. Either way two inp
 DFEDTARU target in effect on day t (it takes effect the day after the decision). The engine's ideas are charged as its
 own trials and must pass its own gates; this test's result decides nothing for them. `run_round85.py` writes
 `results/round85.json`.
+
+## Result (2026-12-09, one run)
+**FAIL, 0 of 10 rules. Closed.** Window 2020-01-01..2025-06-30, longest DGS2 gap 4 days, integrity check passed.
+- Sleeve: Sharpe -0.07 (rule 1 needs 0.50), -2.8% a year; by year 2020 -46%, 2021 -22%, 2022 +38%, 2023 +45%,
+  2024 -26%, 2025 (half) -12%. Blocks -14.8, +1.9, +22.2, +0.3, -9.0 bps. It earned only in the 2022-23 hiking cycle.
+- Book Sharpe 1.54 against LINE 1.65 and Q42 1.62; DSR 0.61 at N = 1330; bootstrap 29%; beat 72% of time-shifted copies.
+- Rank correlation of z with the next 1/5/20-day return: BTC 0.02/0.04/-0.00, ETH 0.00/-0.01/-0.05. Short 61% of days.
+
+Reported, not judged: BTC log return around the 27 Fed rate changes 2016..2025-06 (8 cuts, 19 hikes).
+
+| | announcement day | next 5 days | next 20 days |
+|---|---|---|---|
+| all days | +0.16% | +0.80% | +3.20% |
+| after cuts (mean / median) | +0.06% / +0.03% | +4.0% / +2.6% | -1.4% / -1.3% |
+| after hikes (mean / median) | -0.13% / +0.29% | -1.9% / -0.3% | -2.6% / +0.0% |
+
+Single cuts range from -8.6% to +15.8% over 5 days. With 8 events the 5-day gap is well inside noise. One date is a day
+early: FRED's DFEDTARU steps up on 2016-12-14, the announcement day, so the pre-registered "day before it takes effect"
+rule dates that hike 12-13; the other 26 match the Fed's calendar. The judged sleeve uses only DGS2, so it is not
+affected. The two engine inputs join discovery as the Decision says; the trial stays charged (953).

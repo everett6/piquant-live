@@ -19,6 +19,15 @@
   0.5 bps gross a trade; the 4-12 h effect is a few bps at usual imbalance, against 14 bps round trip).
 - Data kept: `~/piquant-data/positioning/` (BTCUSDT 2020-09.., ETHUSDT 2021-12.., to 2025-06-30, 39 MB).
 
+## PREREG85 (2026-12-09): the Fed's expected path from the 2-year yield: FAIL 0/10, closed
+- Owner asked how a Fed cut affects BTC. Long/short BTC+ETH on the month's fall in the 2-year Treasury yield: sleeve
+  Sharpe -0.07, DSR 0.61 at N = 1330, beat 72% of time-shifted copies. Trial charged (953). Details in `quant_lab/PREREG85.md`.
+- Reported only: after the 8 Fed cuts of 2019-2024, BTC rose 4.0% on average over the next 5 days (median 2.6%; all
+  days 0.8%) but fell 1.4% over the next 20 (all days +3.2%). Eight events, range -8.6% to +15.8%: noise-level.
+- Headline Fed parsing cannot be tested yet: the news (2026-11-11..) and GDELT (2026-08-19..) archives sit inside the
+  sealed holdout. Kept: `fed_data.py`, two engine inputs (`ust2y_chg_21d`, `fed_rate_chg_91d`) refreshed nightly.
+- Data kept: `~/piquant-data/macro/DGS2.csv`, `DFEDTARU.csv` (FRED, 2015-01..2025-06-30).
+
 ## 2026-12-09: order-flow test on recorded tick data
 - **Data:** tick and book recording started 2026-11-11 (commit ec03842). Files are in
   `~/piquant-collect/ticks/<product>/` and `~/piquant-collect/book/<product>/`. Status is in

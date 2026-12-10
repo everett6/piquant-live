@@ -67,7 +67,7 @@ DEFAULT_LLAMA_MODEL = _resolve_default_llama_model()
 DEFAULT_LLAMA_THREADS = 3
 DEFAULT_LLAMA_URL = ""
 
-INITIAL_TRIALS = 952  # registered trials (README rule 4); raise it with the README and _load_state adds the difference
+INITIAL_TRIALS = 953  # registered trials (README rule 4); raise it with the README and _load_state adds the difference
 MAX_EXPR_LEN = 300
 # A dropped connection (IncompleteRead), a non-UTF-8 or non-JSON body, or JSON of the wrong shape: that source
 # fails and the run goes on to the next one.
