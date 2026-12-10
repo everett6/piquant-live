@@ -549,6 +549,20 @@ def test_trend_twin_gate_drops_a_copy_of_the_books_trend_without_a_trial(tmp_pat
     assert s["n_trials_total"] == AD.INITIAL_TRIALS + 1  # only the second idea was charged
 
 
+def test_flat_gate_drops_a_size_that_never_moves_without_a_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(AD, "_book_trend", lambda btc, eth: btc["c"] / btc["c"].rolling(50, min_periods=1).mean() - 1)
+    monkeypatch.setattr(AD, "generate_symbolic_candidates",
+                        lambda n_candidates, seed=42: ["0.875 + 0.2 * btc_ret1", "1.0 + 0.3 * tanh(btc_ret1 * 20.0)"])  # small input, tiny swing
+    monkeypatch.setattr(AD, "evaluate_purged_cv", lambda *a, **k: {
+        "fold_sharpes": [0.0] * 5, "median_fold_sharpe": 0.0, "positive_folds": 0, "passed": False})
+    s = AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"),
+                         log_path=str(tmp_path / "l.jsonl"))
+    reasons = [r["reject_reason"] for r in s["results"]]
+    assert reasons[0].startswith("FLAT_GATE") and reasons[1].startswith("PURGED_CV_GATE")
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS + 1  # only the second idea was charged
+
+
 def test_prompt_steers_away_from_trend():
     p = AD._build_alpha_prompt(4)
     assert "rejected untested" in p and "btc_sma50_dist, 10" not in p

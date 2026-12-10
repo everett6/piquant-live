@@ -981,6 +981,7 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
 # were 7 distinct ideas at this cut).
 NOVELTY_MAX_CORR = 0.90
+FLAT_MIN_STD = 0.01  # size std on the window; 7 of 83 ideas charged on the Pi moved less (all failed), a trial each
 CV_SHIFTS = 39  # shifted copies per passing overlay: p = (1 + copies at least as good) / 40, pass at p <= 0.05
 SHIFT_MIN_BARS = 60
 TREND_MAX_CORR = 0.70  # |corr| with the book's trend position; on the Pi's log 23% of tested ideas were above it
@@ -1543,6 +1544,17 @@ def run_discovery(
 
         # Gate 2b: novelty. Checked on the signal alone, before any return is seen, so a rejection charges no trial.
         sig = SafeAlphaEvaluator.evaluate(expr, features, role=role)
+        spread = float(sig.std())
+        if not spread >= FLAT_MIN_STD:  # a flat line has nothing to time, and its NaN correlations pass the gates below
+            res = CandidateResult(
+                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
+                reject_reason=f"FLAT_GATE: size std {spread:.4f} < {FLAT_MIN_STD}, nothing to time (check input scales)",
+                venue=venue, timestamp_utc=now_iso,
+            )
+            results.append(res)
+            _append_jsonl(log_path, asdict(res))
+            state["rejected"] += 1
+            continue
         twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
         if rho >= NOVELTY_MAX_CORR:
             res = CandidateResult(
