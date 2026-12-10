@@ -1,4 +1,4 @@
-"""Unit tests for micro_news_features.py, 32-feature feature_store, and Pi 5 constraints."""
+"""Unit tests for micro_news_features.py, 34-feature feature_store, and Pi 5 constraints."""
 from __future__ import annotations
 
 import os
@@ -19,7 +19,7 @@ def test_no_pyarrow_required_at_import_time():
     code = (
         "import sys; sys.modules['pyarrow'] = None; "
         "import micro_news_features, feature_store, auto_discover; "
-        "assert len(auto_discover.ALLOWED_FEATURES) == 27"
+        "assert len(auto_discover.ALLOWED_FEATURES) == 29"
     )
     ql_dir = os.path.dirname(os.path.abspath(__file__))
     proc = subprocess.run(
@@ -157,16 +157,16 @@ def test_train_micro_tox_strict_pre2025_cutoff(tmp_path, monkeypatch):
         assert np.allclose(w1[k], w2[k], atol=1e-7), f"2025+ data leaked into {k}!"
 
 
-def test_feature_store_32_features_and_graceful_default():
+def test_feature_store_34_features_and_graceful_default():
     btc, eth = AD._make_synthetic_ohlcv(n=90, seed=11)
     feats_no_mm = FS.build_unified_features(btc, eth, multimodal=None)
-    assert feats_no_mm.shape[1] == 32
+    assert feats_no_mm.shape[1] == 34
     for col in FS.EXTRA_MULTIMODAL_COLS:
         assert col in feats_no_mm.columns
         assert (feats_no_mm[col] == 0.0).all()
 
     mm = pd.DataFrame(0.42, index=btc.index, columns=list(FS.ALL_MULTIMODAL_COLS))
     feats_with_mm = FS.build_unified_features(btc, eth, multimodal=mm)
-    assert feats_with_mm.shape[1] == 32
+    assert feats_with_mm.shape[1] == 34
     for col in FS.EXTRA_MULTIMODAL_COLS:
         assert np.allclose(feats_with_mm[col].to_numpy(), 0.42)

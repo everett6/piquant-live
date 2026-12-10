@@ -103,6 +103,8 @@ ALLOWED_FEATURES: tuple[str, ...] = (
     "alt_breadth_20d",
     "qqq_ret21",
     "uup_ret21",
+    "ust2y_chg_21d",
+    "fed_rate_chg_91d",
 )
 ALLOWED_FEATURE_SET = frozenset(ALLOWED_FEATURES)
 # Never live on the Pi (its nightly CSV refresh keeps only the 12 base columns), and the micro_* encoder is fitted on
@@ -384,7 +386,7 @@ def check_causality_sandbox(expr: str, role: str = "overlay", shock_bar: int = 1
 
     # Generate synthetic multimodal features alongside synthetic BTC/ETH and shock t >= shock_bar
     import multimodal_features as MF
-    mm_cols = list(MF.MULTIMODAL_COLS) + list(FS.EXTRA_MULTIMODAL_COLS)
+    mm_cols = list(MF.MULTIMODAL_COLS) + list(FS.EXTRA_MULTIMODAL_COLS) + list(FS.FED_COLS)
     mm1 = pd.DataFrame(0.0, index=btc1.index, columns=mm_cols)
     # Add some random variation so multimodal features are non-constant and testable
     rng_mm = np.random.default_rng(42)
@@ -666,7 +668,9 @@ def _build_alpha_prompt(
         f"cross-asset moves, microstructure. Keep expressions concise (<160 chars).\n"
         f"At least half of the returned expressions should incorporate orthogonal multi-modal features "
         f"(btc_vrp, dvol_z20, btc_fund_z20, fund_spread_be, stable_flow_21d, alt_breadth_20d, "
-        f"btc_rv_1m_ann, btc_jump_ratio, btc_vpin_1m, qqq_ret21, uup_ret21) alongside trend/spread features."
+        f"btc_rv_1m_ann, btc_jump_ratio, btc_vpin_1m, qqq_ret21, uup_ret21) alongside trend/spread features. "
+        f"Fed inputs: ust2y_chg_21d (the 2-year Treasury yield's change over ~a month, in points: negative when "
+        f"markets price more Fed cuts) and fed_rate_chg_91d (the Fed target's change over 91 days: negative after cuts)."
         f"{lat_block}{fb_block}\n"
         + (f"This round, build each expression mainly from these inputs: {', '.join(focus)}.\n" if focus else "")
         + f"Return ONLY a JSON array of {n_candidates} expression strings, nothing else."

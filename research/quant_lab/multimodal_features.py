@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
+import fed_data
+
 MULTIMODAL_COLS: tuple[str, ...] = (
     "btc_rv_1m_ann",
     "btc_jump_ratio",
@@ -212,6 +214,9 @@ def load_multimodal_csv(path: str = "/home/everett/piquant-collect/daily_csv/mul
         df.index = pd.to_datetime(df.index, utc=True)
     else:
         df.index = pd.to_datetime(df.index, utc=True)
+    fed = fed_data.load(os.path.join(os.path.dirname(path), "fed_1D.csv"))  # the Fed inputs live in their own file
+    if fed is not None and not df.empty:
+        df = df.join(fed_data.fed_features(*fed, df.index))
     return df
 
 

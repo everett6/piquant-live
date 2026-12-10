@@ -23,7 +23,9 @@ EXTRA_MULTIMODAL_COLS: tuple[str, ...] = (
     "news_shock_1d",
     "news_vol_7d",
 )
-ALL_MULTIMODAL_COLS: tuple[str, ...] = MULTIMODAL_COLS + EXTRA_MULTIMODAL_COLS
+# PREREG85: the 2-year yield's change over ~a month and the Fed target's change over 91 days (fed_data.py).
+FED_COLS: tuple[str, ...] = ("ust2y_chg_21d", "fed_rate_chg_91d")
+ALL_MULTIMODAL_COLS: tuple[str, ...] = MULTIMODAL_COLS + EXTRA_MULTIMODAL_COLS + FED_COLS
 
 def pick_col(df: pd.DataFrame, short: str, long: str) -> pd.Series:
     return df[short] if short in df.columns else df[long]

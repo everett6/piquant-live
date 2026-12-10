@@ -28,6 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import fed_data  # noqa: E402  (needs HERE on sys.path)
+
 try:
     from multimodal_features import MULTIMODAL_COLS
 except ImportError:
@@ -787,12 +789,14 @@ def main() -> None:
     eth_res = refresh_ohlcv_csv("ETH-USD", eth_csv, prices_dir=prices_dir, fetch_public=args.fetch_public)
     mm_res = refresh_multimodal_csv(mm_csv, btc_csv, eth_csv, prices_dir=prices_dir, fetch_public=args.fetch_public)
     lf = mm_res.get("live_feeds", {})
+    fed_note = fed_data.refresh(os.path.join(daily_dir, "fed_1D.csv")) if args.fetch_public else "skipped"
 
     print(
         f"refresh_daily_csv | BTC +{btc_res['added_rows']} (total={btc_res['total_rows']}, last={btc_res['last_date']}, fetch={btc_res['fetch_note']}) | "
         f"ETH +{eth_res['added_rows']} (total={eth_res['total_rows']}, last={eth_res['last_date']}, fetch={eth_res['fetch_note']}) | "
         f"MM +{mm_res['added_rows']} (total={mm_res['total_rows']}, last={mm_res['last_date']}, "
-        f"prices_1m={lf.get('prices_1m', 0)}, dvol={lf.get('deribit_dvol', 'skipped')}, stable={lf.get('defillama_stable', 'skipped')})"
+        f"prices_1m={lf.get('prices_1m', 0)}, dvol={lf.get('deribit_dvol', 'skipped')}, stable={lf.get('defillama_stable', 'skipped')}) | "
+        f"FED {fed_note}"
     )
 
 

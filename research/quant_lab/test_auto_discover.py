@@ -409,7 +409,7 @@ def test_latency_profile_prompt_and_turnover_gate():
 
 def test_retired_features_are_closed_to_new_ideas_and_read_as_zero_in_old_ones():
     # micro_* is fitted on 2020-2024 next-day outcomes; none of the five exists in the Pi's nightly CSV.
-    assert len(AD.ALLOWED_FEATURES) == 27 and set(AD.RETIRED_FEATURES) == set(FS.EXTRA_MULTIMODAL_COLS)
+    assert len(AD.ALLOWED_FEATURES) == 29 and set(AD.RETIRED_FEATURES) == set(FS.EXTRA_MULTIMODAL_COLS)
     p = AD._build_alpha_prompt(4)
     for col in AD.RETIRED_FEATURES:
         assert col not in p
