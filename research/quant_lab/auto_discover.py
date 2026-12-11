@@ -29,6 +29,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
@@ -489,25 +490,30 @@ def evaluate_purged_cv(
     return out
 
 
-UNTRADED = ("LTC", "LINK")  # coins the owner does not trade
+UNTRADED = (("LTC", "LINK"), ("BCH", "ETC"))  # coin pairs the owner does not trade (BTC slot, ETH slot)
 UNTRADED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
 
 def untraded_check(ctx: dict[str, Any], expr: str, role: str, costs: Any) -> dict[str, Any]:
-    """Gate 5: recompute the formula on LTC and LINK (pre-holdout only) and score it with the same purged CV. It
-    passes when the edge keeps its sign there: median fold Sharpe > 0 and at least 3 of 5 folds positive. A
-    formula that only fits BTC/ETH noise should fail. The result is never shown to the idea generator."""
+    """Gate 5: recompute the formula on each untraded pair (pre-holdout only) and score it with the same purged
+    CV. It passes when the edge keeps its sign on every pair: median fold Sharpe > 0 and at least 3 of 5 folds
+    positive. A formula that only fits BTC/ETH noise should fail. The result is never shown to the generator."""
     ux = ctx.get("untraded")
     if ux is None:
         return {"passed": False, "note": "untraded-coin data missing"}
-    try:
-        sig = SafeAlphaEvaluator.evaluate(expr, ux["features"], role=role)
-    except Exception as exc:  # noqa: BLE001 - a formula that cannot run there fails the check
-        return {"passed": False, "note": f"cannot evaluate on untraded coins: {exc}"[:160]}
-    res = evaluate_purged_cv(ux["btc"], ux["eth"], sig, *ux["base"], role=role, taker_bps=costs.taker_bps,
-                             slip_bps=costs.slip_bps, funding_bps_h=costs.funding_bps_h)
-    res["passed"] = res["median_fold_sharpe"] > 0.0 and res["positive_folds"] >= 3
-    return res
+    out: dict[str, Any] = {"passed": True, "pairs": {}}
+    for name, pr in ux.items():
+        try:
+            sig = SafeAlphaEvaluator.evaluate(expr, pr["features"], role=role)
+        except Exception as exc:  # noqa: BLE001 - a formula that cannot run there fails the check
+            return {"passed": False, "note": f"cannot evaluate on {name}: {exc}"[:160]}
+        res = evaluate_purged_cv(pr["btc"], pr["eth"], sig, *pr["base"], role=role, taker_bps=costs.taker_bps,
+                                 slip_bps=costs.slip_bps, funding_bps_h=costs.funding_bps_h)
+        ok = res["median_fold_sharpe"] > 0.0 and res["positive_folds"] >= 3
+        out["pairs"][name] = {"median_fold_sharpe": res["median_fold_sharpe"],
+                              "positive_folds": res["positive_folds"], "passed": ok}
+        out["passed"] = out["passed"] and ok
+    return out
 
 
 def prune_shadow_queue(shadow_path: str, ctx: dict[str, Any]) -> tuple[int, int]:
@@ -532,6 +538,92 @@ def prune_shadow_queue(shadow_path: str, ctx: dict[str, Any]) -> tuple[int, int]
         _save_json(removed_path, old + gone)  # first: a crash before the next write loses nothing
         _save_json(shadow_path, keep)
     return len(keep), len(gone)
+
+
+LOOP_TARGET = 5  # distinct paper-queued ideas the nightly loop works toward
+LOOP_MAX_TRIALS = 48  # per night: each CV test is still a charged trial, so the bar for the next idea rises
+LOOP_MAX_MINUTES = 150  # inside the unit's 3 h start timeout, leaving time for shadow eval
+
+
+def distinct_paper_ideas(shadow_path: str, features: pd.DataFrame | None, venue: str = "spot",
+                         role: str = "overlay") -> int:
+    """Paper-queued ideas, twins (|corr| >= QUEUE_TWIN_MAX_CORR) counted once. Ideas the paper test KILLED do
+    not count. Without features (synthetic runs) every entry counts."""
+    try:
+        with open(shadow_path, "r", encoding="utf-8") as fh:
+            queue = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return 0
+    killed: set[str] = set()
+    paper_state = os.path.join(os.path.dirname(os.path.abspath(shadow_path)), "shadow_paper_state.json")
+    if os.path.exists(paper_state):
+        with open(paper_state, "r", encoding="utf-8") as fh:
+            killed = {c.get("expr") for c in json.load(fh).get("candidates", []) if c.get("health") == "KILLED"}
+    exprs = [str(e["expr"]) for e in queue if isinstance(e, dict) and e.get("status") == "SHADOW_PAPER_ONLY"
+             and e.get("venue", "futures") == venue and e.get("role", "overlay") == role and e["expr"] not in killed]
+    if features is None:
+        return len(exprs)
+    groups: dict[str, np.ndarray] = {}
+    for e in exprs:
+        try:
+            sig = SafeAlphaEvaluator.evaluate(e, features, role=role).to_numpy()
+        except UnsafeExpressionError:
+            continue
+        if closest_twin(sig, groups)[1] < QUEUE_TWIN_MAX_CORR:
+            groups[e] = sig
+    return len(groups)
+
+
+def _or_used(path: str) -> int:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            b = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return 0
+    return int(b.get("used", 0)) if b.get("day") == dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d") else 0
+
+
+def run_loop(target: int = LOOP_TARGET, n_candidates: int = 6, seed: int = 42, venue: str = "spot",
+             state_path: str = DEFAULT_STATE_PATH, shadow_path: str = DEFAULT_SHADOW_PATH,
+             dry_run_synth: bool = False, **kw: Any) -> dict[str, Any]:
+    """OpenEvolve-style nightly loop: generate, test and validate, round after round, until the paper queue
+    holds `target` distinct ideas or a nightly cap is hit. Rounds walk the islands and alternate models like
+    OpenEvolve's ensemble: the local model (no request limit) every round, OpenRouter every other round while
+    today's budget lasts. Each CV test is a charged trial, as in a single run."""
+    t0, start = time.time(), _load_state(state_path)["n_trials"]
+    features = None if dry_run_synth else _load_real_market_context(kw.get("daily_csv_dir"))["features"]
+    budget = os.path.join(os.path.dirname(os.path.abspath(state_path)), "openrouter_budget.json")
+    rounds: list[dict[str, Any]] = []
+    stop, idle = "round cap", 0
+    for rnd in range(4 * LOOP_MAX_TRIALS // max(1, n_candidates)):
+        have = distinct_paper_ideas(shadow_path, features, venue, kw.get("role", "overlay"))
+        used = _load_state(state_path)["n_trials"] - start
+        if have >= target:
+            stop = f"target reached: {have} distinct ideas in the paper queue"
+            break
+        if used >= LOOP_MAX_TRIALS:
+            stop = f"nightly trial cap ({LOOP_MAX_TRIALS})"
+            break
+        if time.time() - t0 > 60 * LOOP_MAX_MINUTES:
+            stop = f"time cap ({LOOP_MAX_MINUTES} min)"
+            break
+        if idle >= 2:
+            stop = "two rounds in a row found nothing new to test"
+            break
+        mode = "openrouter" if rnd % 2 and _or_used(budget) < OR_DAILY_CAP else "llamacpp"
+        s = run_discovery(n_candidates=min(n_candidates, LOOP_MAX_TRIALS - used), mode=mode, seed=seed + rnd,
+                          venue=venue, state_path=state_path, shadow_path=shadow_path, dry_run_synth=dry_run_synth,
+                          island=rnd % ISLANDS, **kw)
+        charged = s["n_trials_total"] - start - used
+        idle = idle + 1 if charged == 0 else 0
+        rounds.append({"round": rnd, "mode": mode, "island": rnd % ISLANDS, "evaluated": s["evaluated"],
+                       "charged": charged, "accepted": s["accepted"], "llamacpp_note": s["llamacpp_note"],
+                       "openrouter_note": s["openrouter_note"]})
+        print(f"loop round {rnd} | {mode} island={rnd % ISLANDS} evaluated={s['evaluated']} charged={charged} "
+              f"accepted={s['accepted']} trials={s['n_trials_total']}", flush=True)
+    return {"stop": stop, "rounds": rounds, "trials_used": _load_state(state_path)["n_trials"] - start,
+            "distinct_paper_ideas": distinct_paper_ideas(shadow_path, features, venue, kw.get("role", "overlay")),
+            "openrouter_requests_today": _or_used(budget), "minutes": round((time.time() - t0) / 60, 1)}
 
 
 def probe_venue_latency_ms(url: str = "https://api.exchange.coinbase.com/time", timeout_s: float = 3.0) -> float | None:
@@ -702,8 +794,19 @@ def elite_cell(expr: str) -> tuple[str, int]:
     return fam, min(len(expr) // 60, 2)
 
 
-def load_elites(log_path: str) -> tuple[dict[tuple[str, int], tuple[float, str]], list[tuple[float, str]]]:
-    """Best (score, expr) per MAP-Elites cell, and every scored idea, from the locked-window log."""
+ISLANDS = 3  # as OpenEvolve: separate populations keep one family from taking over (the queue had 9 copies)
+
+
+def _island(rec: dict[str, Any], expr: str) -> int:
+    """A row's island: the one its round worked on, or (older rows) a stable hash of the formula."""
+    isl = rec.get("island")
+    return isl if isinstance(isl, int) else zlib.crc32(expr.encode()) % ISLANDS
+
+
+def load_elites(log_path: str, island: int | None = None
+                ) -> tuple[dict[tuple[str, int], tuple[float, str]], list[tuple[float, str]]]:
+    """Best (score, expr) per MAP-Elites cell, and every scored idea, from the locked-window log (one island's
+    rows when island is given)."""
     elites: dict[tuple[str, int], tuple[float, str]] = {}
     scored: list[tuple[float, str]] = []
     if not os.path.exists(log_path):
@@ -717,7 +820,8 @@ def load_elites(log_path: str) -> tuple[dict[tuple[str, int], tuple[float, str]]
             s = (rec.get("cv_summary") or {}).get("median_fold_sharpe")
             expr = _sanitize_expr(str(rec.get("expr", "")))
             if (not rec.get("holdout_locked") or str(rec.get("timestamp_utc", "")) < EVOLVE_SINCE
-                    or not isinstance(s, (int, float)) or not np.isfinite(s) or not expr):
+                    or not isinstance(s, (int, float)) or not np.isfinite(s) or not expr
+                    or (island is not None and _island(rec, expr) != island)):
                 continue
             scored.append((float(s), expr))
             cell = elite_cell(expr)
@@ -737,9 +841,17 @@ def _pick_parent(ranked: list[tuple[float, str]], scored: list[tuple[float, str]
     return scored[int(rng.integers(len(scored)))]
 
 
-def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: int = 3) -> str:
-    """Prompt text with one parent to mutate and a few elites (top scores plus one from another family)."""
-    elites, scored = load_elites(log_path)
+def _island_elites(log_path: str, island: int | None
+                   ) -> tuple[dict[tuple[str, int], tuple[float, str]], list[tuple[float, str]]]:
+    elites, scored = load_elites(log_path, island)
+    return (elites, scored) if len(elites) >= 2 or island is None else load_elites(log_path)  # young island
+
+
+def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: int = 3,
+                 island: int | None = None) -> str:
+    """Prompt text with one parent to mutate and a few elites (top scores plus one from another family). With an
+    island, the parent comes from it and the best of the next island joins the inspirations (ring migration)."""
+    elites, scored = _island_elites(log_path, island)
     if not elites:
         return ""
     rng = np.random.default_rng([seed, int(time.time() if now is None else now) // 3600, 7])
@@ -748,6 +860,9 @@ def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: 
     others = [e for e in ranked if e[1] != parent[1]]
     family = elite_cell(parent[1])[0]
     inspire = others[:n_inspire - 1] + [e for e in others[n_inspire - 1:] if elite_cell(e[1])[0] != family][:1]
+    if island is not None:
+        migrant = sorted(load_elites(log_path, (island + 1) % ISLANDS)[0].values(), reverse=True)[:1]
+        inspire += [m for m in migrant if m not in inspire and m[1] != parent[1]]
     lines = "".join(f"\n- {e} (CV median Sharpe {s:+.2f})" for s, e in inspire)
     return (
         f"\nEvolve: make about half of your expressions mutations of this parent (swap one input, or change a "
@@ -776,9 +891,9 @@ def mutate(expr: str, rng: np.random.Generator) -> str | None:
     return child if child != expr else None
 
 
-def mutate_elites(log_path: str, seed: int, n: int, now: float | None = None) -> list[str]:
+def mutate_elites(log_path: str, seed: int, n: int, now: float | None = None, island: int | None = None) -> list[str]:
     """Up to n distinct code mutations of elites, parents drawn as in evolve_block."""
-    elites, scored = load_elites(log_path)
+    elites, scored = _island_elites(log_path, island)
     if not elites:
         return []
     rng = np.random.default_rng([seed, int(time.time() if now is None else now) // 3600, 11])
@@ -999,6 +1114,29 @@ DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"  # owner choice 2026-12-10, run at high reasoning effort
 DEFAULT_OPENROUTER_REASONING = "high"
 # When Muse Ember is out (free quota spent, no longer free, gone), the next best free model, then any free one.
+OR_DAILY_CAP = 40  # free tier: 50 free-model requests a UTC day (1000 after a $10 top-up); 10 kept for hand tests
+OR_MIN_GAP_S = 4.0  # free tier: 20 requests a minute
+
+
+def _or_spend(path: str | None, all_left: bool = False) -> bool:
+    """Take one request from today's OpenRouter budget (or, after a 429, all of it). False when none is left.
+    Spaces requests OR_MIN_GAP_S apart. No path, no budget (tests, hand runs)."""
+    if not path:
+        return True
+    day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            b = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        b = {}
+    used = int(b.get("used", 0)) if b.get("day") == day else 0
+    if used >= OR_DAILY_CAP:
+        return False
+    time.sleep(max(0.0, OR_MIN_GAP_S - (time.time() - float(b.get("last", 0.0)))))
+    _save_json(path, {"day": day, "used": OR_DAILY_CAP if all_left else used + 1, "last": time.time()})
+    return True
+
+
 OPENROUTER_FALLBACKS = ("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")  # picked 2026-12-10
 DEFAULT_OPENROUTER_ENV_PATH = os.path.expanduser("~/.config/piquant/openrouter.env")
 
@@ -1036,6 +1174,7 @@ def generate_openrouter_candidates(
     prompt_fn: PromptFn | None = None,
     timeout_s: float = 240.0,  # high reasoning effort can think for a few minutes
     reasoning: str = DEFAULT_OPENROUTER_REASONING,
+    budget_path: str | None = None,
 ) -> tuple[list[str], str | None]:
     """Query OpenRouter chat-completions (supports `:free` models) for MFT/LFT alpha expressions."""
     if not (model.endswith(":free") or model == "openrouter/free"):  # paper project: never a paid model
@@ -1065,6 +1204,8 @@ def generate_openrouter_candidates(
     req = urllib.request.Request(openrouter_url, data=payload, headers=headers, method="POST")
     note = ""
     for _ in range(2):  # free endpoints drop calls under load, so one retry often helps
+        if not _or_spend(budget_path):
+            return [], f"daily OpenRouter budget ({OR_DAILY_CAP} requests) spent"
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
@@ -1072,8 +1213,15 @@ def generate_openrouter_candidates(
             choice = choices[0] if choices and isinstance(choices[0], dict) else {}
             raw_text = str((choice.get("message") or {}).get("content") or "")
         except urllib.error.HTTPError as exc:
-            if exc.code == 429:  # the account's free quota is used up; a retry only burns another request
-                return [], f"openrouter rate limited (429): {exc.reason}"
+            if exc.code == 429:  # a retry only burns another request
+                try:
+                    body_txt = exc.read().decode("utf-8", "replace")[:300]
+                except Exception:  # noqa: BLE001
+                    body_txt = ""
+                if "per-day" in body_txt or "per day" in body_txt:  # the account's daily free quota, all models
+                    _or_spend(budget_path, all_left=True)
+                    return [], f"openrouter daily quota used up (429): {exc.reason}"
+                return [], f"openrouter rate limited (429): {exc.reason}"  # this model's provider is busy
             note = f"openrouter unavailable ({exc})".replace(key, "***")
             continue
         except REPLY_ERRORS as exc:  # a key with a stray newline lands in http.client's error text
@@ -1443,14 +1591,10 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
         btc_sub.index
     ).fillna(0.0)
 
-    # Untraded-coin test: the same formula with LTC in BTC's place and LINK in ETH's. The committed files end
-    # 2025-06-30, so they cannot hold holdout days.
-    ux_raw = {c: _load_daily_candles(f"{c}-USD", lab, daily_csv_dir=UNTRADED_DIR) for c in UNTRADED
-              if os.path.exists(os.path.join(UNTRADED_DIR, f"{c}-USD_1D.csv"))}
-    untraded = None
-    if len(ux_raw) == len(UNTRADED):
-        a, b = (ux_raw[c] for c in UNTRADED)
-        untraded = {
+    # Untraded-coin test: the same formula with each pair's first coin in BTC's place and its second in ETH's.
+    # The committed files end 2025-06-30, so they cannot hold holdout days.
+    def _pair(a: pd.DataFrame, b: pd.DataFrame) -> dict[str, Any]:
+        return {
             "btc": a.reindex(btc_sub.index).ffill(),
             "eth": b.reindex(btc_sub.index).ffill(),
             "features": FS.build_unified_features(a, b.reindex(a.index).ffill(), multimodal=mm_df).reindex(btc_sub.index),
@@ -1458,6 +1602,11 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
                              + pd.Series(S40.r3_fastexit_qd_positions(df, lev=1.0), index=df.index))
                       ).reindex(btc_sub.index).fillna(0.0) for df in (a, b)],
         }
+
+    untraded = None
+    if all(os.path.exists(os.path.join(UNTRADED_DIR, f"{c}-USD_1D.csv")) for pr in UNTRADED for c in pr):
+        untraded = {"/".join(pr): _pair(*(_load_daily_candles(f"{c}-USD", lab, daily_csv_dir=UNTRADED_DIR) for c in pr))
+                    for pr in UNTRADED}
 
     return {
         "untraded": untraded,
@@ -1539,6 +1688,7 @@ def generate_candidates(
     latency_profile: dict[str, Any] | None = None,
     prompt_fn: PromptFn | None = None,
     symbolic_fn: Callable[[int, int], list[str]] | None = None,
+    or_budget_path: str | None = None,
 ) -> tuple[list[tuple[str, str]], dict[str, str | None]]:
     """Candidate cascade: llama.cpp -> OpenRouter -> Ollama -> deterministic symbolic.
 
@@ -1578,9 +1728,10 @@ def generate_candidates(
                 recent_feedback=recent_feedback,
                 prompt_fn=prompt_fn,
                 latency_profile=latency_profile,
+                budget_path=or_budget_path,
             )
-            if or_exprs:
-                break
+            if or_exprs or "budget" in str(openrouter_note) or "daily quota" in str(openrouter_note):
+                break  # nothing left today: another model would hit the same account limit
             misses.append(f"{or_model}: {openrouter_note}")
         openrouter_note = "; ".join(misses) or None  # names the models that failed, so a switch shows in the run log
         seen = {e for e, _ in expr_pairs}
@@ -1638,8 +1789,9 @@ def run_discovery(
     venue: str = "futures",
     latency_ms: float | None = None,
     probe_latency: bool = True,
+    island: int | None = None,
 ) -> dict[str, Any]:
-    """Execute one bounded autonomous alpha-discovery round."""
+    """Execute one bounded autonomous alpha-discovery round (on one island when given)."""
     if venue not in ("futures", "spot"):
         raise ValueError(f"unknown venue: {venue}")
     state = _load_state(state_path)
@@ -1674,7 +1826,8 @@ def run_discovery(
         llama_bin=llama_bin, llama_model=llama_model, llama_threads=llama_threads, llama_url=llama_url,
         ollama_url=ollama_url, openrouter_model=openrouter_model, openrouter_url=openrouter_url, model=model,
         seed=seed, recent_feedback=recent_fb, latency_profile=latency_profile,
-        prompt_fn=functools.partial(_build_alpha_prompt, focus=pick_focus(seed), evolve=evolve_block(log_path, seed)),
+        prompt_fn=functools.partial(_build_alpha_prompt, focus=pick_focus(seed), evolve=evolve_block(log_path, seed, island=island)),
+        or_budget_path=os.path.join(os.path.dirname(os.path.abspath(state_path)), "openrouter_budget.json"),
     )
     llamacpp_note, openrouter_note, ollama_note = notes["llamacpp"], notes["openrouter"], notes["ollama"]
 
@@ -1716,7 +1869,7 @@ def run_discovery(
     # AlphaEvolve-style cascade: code mutations of the elites join the model's ideas, the most novel signals go
     # first (judged on signals alone, so the order costs no trial), and CV stops after n_candidates charges.
     seen = {_sanitize_expr(e) or e for e, _ in expr_pairs}
-    expr_pairs = expr_pairs + [(m, "mutation") for m in mutate_elites(log_path, seed, n_candidates)
+    expr_pairs = expr_pairs + [(m, "mutation") for m in mutate_elites(log_path, seed, n_candidates, island=island)
                                if m not in seen and (m, venue, role) not in tested]
     expr_pairs.sort(key=lambda p: _novelty_rank(_sanitize_expr(p[0]) or p[0], features, role, queued_sigs))
     charged = 0
@@ -1733,7 +1886,7 @@ def run_discovery(
                 reject_reason="REPEAT_GATE: tested before on this window", venue=venue, timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
         tested[(expr, venue, role)] = False
@@ -1746,7 +1899,7 @@ def run_discovery(
                 accepted=False, reject_reason=f"AST_GATE: {exc}", venue=venue, timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
 
@@ -1758,7 +1911,7 @@ def run_discovery(
                 accepted=False, reject_reason=f"CAUSALITY_GATE: {causal_msg}", venue=venue, timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
 
@@ -1772,7 +1925,7 @@ def run_discovery(
                 venue=venue, timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
         twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
@@ -1786,7 +1939,7 @@ def run_discovery(
                 timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
 
@@ -1799,7 +1952,7 @@ def run_discovery(
                 timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
 
@@ -1848,7 +2001,7 @@ def run_discovery(
                 timestamp_utc=now_iso,
             )
             results.append(res)
-            _append_jsonl(log_path, asdict(res))
+            _append_jsonl(log_path, {**asdict(res), "island": island})
             state["rejected"] += 1
             continue
 
@@ -1870,9 +2023,9 @@ def run_discovery(
             ux_res = untraded_check(ctx, expr, role, cv_costs)
             if not ux_res["passed"]:
                 ok_full = False
-                reason = (f"UNTRADED_GATE: {ux_res['note']}" if "note" in ux_res else
-                          f"UNTRADED_GATE: {'/'.join(UNTRADED)} median_sharpe={ux_res['median_fold_sharpe']}, "
-                          f"pos_folds={ux_res['positive_folds']}/5")
+                reason = "UNTRADED_GATE: " + (ux_res["note"] if "note" in ux_res else ", ".join(
+                    f"{k} median_sharpe={v['median_fold_sharpe']} pos_folds={v['positive_folds']}/5"
+                    for k, v in ux_res["pairs"].items()))
         res = CandidateResult(
             expr=expr, source=src, role=role, n_trials_at_eval=cur_trials,
             accepted=ok_full,
@@ -1886,7 +2039,7 @@ def run_discovery(
             timestamp_utc=now_iso,
         )
         results.append(res)
-        _append_jsonl(log_path, asdict(res))
+        _append_jsonl(log_path, {**asdict(res), "island": island})
 
         if ok_full:
             state["accepted"] += 1
@@ -1949,6 +2102,9 @@ def main() -> None:
                    help="etf: score candidates on a US ETF (see etf_discover.py) instead of BTC/ETH")
     p.add_argument("--etf-target", default="QQQ", help="ETF the signal trades when --asset-class etf")
     p.add_argument("--etf-refresh", action="store_true", help="Re-download the ETF price cache")
+    p.add_argument("--loop", action="store_true",
+                   help="Run rounds until the paper queue holds --target distinct ideas or a nightly cap is hit")
+    p.add_argument("--target", type=int, default=LOOP_TARGET, help="distinct paper-queued ideas the loop stops at")
     p.add_argument("--prune-shadow", action="store_true",
                    help="Drop queued ideas that fail the untraded-coin gate (moved to shadow_removed.json), then exit")
     args = p.parse_args()
@@ -1985,6 +2141,20 @@ def main() -> None:
             print(f"  [{r['source']}] {status}{extra}\n    expr: {r['expr']}")
         return
 
+    if args.loop:
+        res = run_loop(
+            target=args.target, n_candidates=args.n_candidates, seed=args.seed, venue=args.venue,
+            state_path=args.state_path, shadow_path=args.shadow_path, dry_run_synth=args.dry_run_synth,
+            log_path=args.log_path, llama_bin=args.llama_bin, llama_model=args.llama_model,
+            llama_threads=args.llama_threads, llama_url=args.llama_url, openrouter_model=args.openrouter_model,
+            role=args.role, daily_csv_dir=args.daily_csv_dir, latency_ms=args.latency_ms,
+            probe_latency=not args.no_latency_probe,
+        )
+        print(f"loop done | {res['stop']} | trials_used={res['trials_used']} "
+              f"distinct_paper_ideas={res['distinct_paper_ideas']} openrouter_requests_today="
+              f"{res['openrouter_requests_today']} minutes={res['minutes']}")
+        return
+
     summary = run_discovery(
         n_candidates=args.n_candidates,
         mode=args.mode,
@@ -2019,8 +2189,10 @@ def main() -> None:
         print(f"  openrouter note: {summary['openrouter_note']}")
     if summary["ollama_note"]:
         print(f"  ollama note: {summary['ollama_note']} (fell back to symbolic generator)")
-    if args.mode == "openrouter" and "rate limited (429)" in (summary.get("openrouter_note") or ""):
-        raise SystemExit(OPENROUTER_RATE_LIMITED)  # the factory skips OpenRouter until the next UTC day
+    or_note = summary.get("openrouter_note") or ""
+    got_or = any(str(r.get("source", "")).startswith("openrouter:") for r in summary["results"])
+    if args.mode == "openrouter" and ("(429)" in or_note or "budget" in or_note) and not got_or:
+        raise SystemExit(OPENROUTER_RATE_LIMITED)  # limited and no model answered: skip until the next UTC day
     if args.mode == "openrouter" and not summary["evaluated"]:
         raise SystemExit("openrouter gave no candidates")  # the unit must show the failure
     for r in summary["results"]:

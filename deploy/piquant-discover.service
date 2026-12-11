@@ -16,15 +16,16 @@ CPUAffinity=0 1
 Nice=15
 IOSchedulingClass=idle
 MemoryMax=1800M
-TimeoutStartSec=2400
+TimeoutStartSec=10800
 
 # One step per line: the journal names the step that failed, and a failed step stops the ones after it.
 # OpenRouter is last because it is the one that fails from outside; its ideas reach the shadow run the next night.
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/refresh_daily_csv.py --fetch-public'
-ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --mode llamacpp --venue spot --n-candidates 6 --llama-threads 2'
+# One loop replaces the llamacpp and OpenRouter runs: rounds until 5 distinct paper-queued ideas, 48 trials,
+# 150 min, or two idle rounds; OpenRouter only within its daily request budget.
+ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --loop --venue spot --n-candidates 6 --llama-threads 2'
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/shadow_paper_eval.py'
 ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/resting_paper.py'
-ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --mode openrouter --venue spot --n-candidates 6'
 
 [Install]
 WantedBy=multi-user.target

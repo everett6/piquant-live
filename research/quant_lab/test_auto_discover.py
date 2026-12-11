@@ -786,7 +786,7 @@ def test_openrouter_falls_back_to_the_next_free_model_and_names_the_miss(monkeyp
 
 
 def test_untraded_coin_data_ends_before_the_holdout_and_the_gate_fails_closed():
-    for c in AD.UNTRADED:
+    for c in (c for pr in AD.UNTRADED for c in pr):
         df = pd.read_csv(os.path.join(AD.UNTRADED_DIR, f"{c}-USD_1D.csv"), index_col=0, parse_dates=True)
         assert df.index.max() < AD.lab.DISCOVERY_END and len(df) > 1500
     costs = type("C", (), {"taker_bps": 2.0, "slip_bps": 1.0, "funding_bps_h": 0.0})
@@ -836,3 +836,66 @@ def test_a_variant_of_a_paper_queued_idea_is_rejected_free(tmp_path, monkeypatch
                          state_path=str(tmp_path / "s.json"), shadow_path=str(q), log_path=str(tmp_path / "l.jsonl"))
     assert s["results"][0]["reject_reason"].startswith("QUEUE_TWIN_GATE")
     assert s["n_trials_total"] == AD.INITIAL_TRIALS  # free: no trial charged
+
+
+def test_openrouter_budget_caps_requests_per_utc_day_and_a_quota_429_spends_it(tmp_path, monkeypatch):
+    b = str(tmp_path / "budget.json")
+    monkeypatch.setattr(AD, "OR_MIN_GAP_S", 0.0)
+    monkeypatch.setattr(AD, "OR_DAILY_CAP", 3)
+    assert [AD._or_spend(b) for _ in range(4)] == [True, True, True, False]
+    assert AD._or_used(b) == 3
+    calls = []
+    monkeypatch.setattr(AD.urllib.request, "urlopen", lambda req, timeout=None: calls.append(1))
+    exprs, note = AD.generate_openrouter_candidates(3, api_key="k", budget_path=b)
+    assert exprs == [] and "budget" in note and not calls  # nothing sent once the day's budget is spent
+
+    import io
+    b2 = str(tmp_path / "b2.json")
+
+    def quota(req, timeout=None):
+        raise AD.urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {},
+                                        io.BytesIO(b'{"error":"Rate limit exceeded: free-models-per-day"}'))
+
+    monkeypatch.setattr(AD.urllib.request, "urlopen", quota)
+    assert "daily quota" in AD.generate_openrouter_candidates(3, api_key="k", budget_path=b2)[1]
+    assert AD._or_used(b2) == AD.OR_DAILY_CAP
+
+
+def test_loop_stops_at_the_target_count_and_on_idle_rounds(tmp_path, monkeypatch):
+    rounds = []
+
+    def fake_run(**kw):
+        rounds.append((kw["mode"], kw["island"]))
+        st = AD._load_state(kw["state_path"])
+        st["n_trials"] += 0 if len(rounds) > 2 else 3  # rounds 3+ find nothing new
+        AD._save_json(kw["state_path"], st)
+        return {"n_trials_total": st["n_trials"], "evaluated": 3, "accepted": 0, "llamacpp_note": None,
+                "openrouter_note": None}
+
+    monkeypatch.setattr(AD, "run_discovery", fake_run)
+    monkeypatch.setattr(AD, "distinct_paper_ideas", lambda *a: 1)
+    sp = str(tmp_path / "s.json")
+    res = AD.run_loop(target=5, state_path=sp, shadow_path=str(tmp_path / "q.json"), dry_run_synth=True)
+    assert res["stop"].startswith("two rounds in a row") and res["trials_used"] == 6
+    assert [m for m, _ in rounds] == ["llamacpp", "openrouter", "llamacpp", "openrouter"]
+    assert [i for _, i in rounds] == [0, 1, 2, 0]  # islands in turn
+    monkeypatch.setattr(AD, "distinct_paper_ideas", lambda *a: 5)
+    assert AD.run_loop(target=5, state_path=sp, shadow_path=str(tmp_path / "q.json"),
+                       dry_run_synth=True)["stop"].startswith("target reached")
+
+
+def test_distinct_count_merges_twins_and_skips_killed_ideas(tmp_path):
+    f = pd.DataFrame({"btc_vol_z20": np.sin(np.arange(300) / 7.0), "btc_ret5": np.cos(np.arange(300) / 3.0)})
+    q = tmp_path / "shadow_candidates.json"
+    q.write_text(json.dumps([{"expr": e, "venue": "spot", "role": "overlay", "status": "SHADOW_PAPER_ONLY"} for e in (
+        "0.875 + 0.5 * tanh(btc_vol_z20)", "0.875 + 0.6 * tanh(btc_vol_z20)", "0.875 + 0.5 * tanh(btc_ret5)")]))
+    assert AD.distinct_paper_ideas(str(q), f) == 2
+    (tmp_path / "shadow_paper_state.json").write_text(json.dumps(
+        {"candidates": [{"expr": "0.875 + 0.5 * tanh(btc_ret5)", "health": "KILLED"}]}))
+    assert AD.distinct_paper_ideas(str(q), f) == 1
+
+
+def test_islands_keep_their_own_elites_and_old_rows_hash_to_one():
+    rec = {"expr": "0.875 + tanh(btc_vrp)"}
+    assert AD._island(rec, rec["expr"]) == AD._island(dict(rec), rec["expr"]) in range(AD.ISLANDS)
+    assert AD._island({"island": 2}, "x") == 2

@@ -152,7 +152,11 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    its sign (median fold Sharpe > 0, 3 of 5 folds). The idea generator never sees that test's results. If Muse
    Ember is out, the OpenRouter step falls back to Nemotron 3 Ultra (free), then `openrouter/free`.
    An idea 0.70+ correlated with one already in the paper queue is rejected free (QUEUE_TWIN_GATE): on
-   2026-12-10 the queue's 9 ideas were all versions of one formula. The OpenRouter step uses Meta Muse
+   2026-12-10 the queue's 9 ideas were all versions of one formula.
+   The nightly job is one loop (`auto_discover.py --loop`, OpenEvolve-style): rounds walk 3 islands and alternate
+   the local model with OpenRouter (40 requests a UTC day, 4 s apart) until the paper queue holds 5 distinct
+   ideas, 48 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
+   The untraded-coin gate uses two pairs (LTC/LINK, BCH/ETC); an idea must keep its edge on both. The OpenRouter step uses Meta Muse
    Ember 1.1 (free, high reasoning effort) with a $0 price cap.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.
 
