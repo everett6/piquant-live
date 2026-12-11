@@ -686,3 +686,42 @@ def test_sanitize_gives_up_on_a_huge_line_instead_of_stalling():
     t = time.time()
     assert AD._sanitize_expr("a" + " " * 200_000 + "b") == ""
     assert time.time() - t < 0.5
+
+
+def test_openrouter_sends_muse_ember_at_high_effort_with_a_zero_price_cap_and_refuses_paid_models(monkeypatch):
+    sent = []
+
+    def urlopen(req, timeout=None):
+        sent.append(json.loads(req.data))
+        return _Resp(json.dumps({"choices": [{"message": {"content": '["tanh(dvol_z20)"]'}}]}).encode())
+
+    monkeypatch.setattr(AD.urllib.request, "urlopen", urlopen)
+    assert AD.generate_openrouter_candidates(1, api_key="sk-or-test") == (["tanh(dvol_z20)"], None)
+    body = sent[0]
+    assert body["model"] == "meta/muse-ember-1.1:free" and body["reasoning"] == {"effort": "high"}
+    assert body["provider"]["max_price"] == {"prompt": 0, "completion": 0}
+    exprs, note = AD.generate_openrouter_candidates(1, api_key="sk-or-test", model="meta/muse-ember")
+    assert exprs == [] and "non-free" in note and len(sent) == 1
+
+
+def test_elite_grid_keeps_the_best_scored_idea_per_cell_and_ignores_old_or_unscored_rows(tmp_path):
+    def row(expr, score=None, ts="2026-12-09T00:41:00+00:00", locked=True):
+        cv = None if score is None else {"median_fold_sharpe": score}
+        return json.dumps({"expr": expr, "cv_summary": cv, "timestamp_utc": ts, "holdout_locked": locked})
+
+    a, b, c = "0.875 + tanh(btc_fund_z20)", "0.875 + 0.5 * tanh(btc_fund_z20)", "0.875 - clip(dvol_z20, 0.0, 2.0)"
+    log = tmp_path / "log.jsonl"
+    log.write_text("\n".join([
+        row(a, 0.5), row(b, 0.9), row(c, 0.2),
+        row("0.875 + tanh(stable_flow_21d)", 3.0, ts="2026-12-01T00:41:00+00:00"),  # before the trend-twin gate
+        row("0.875 + tanh(fund_spread_be)"),  # rejected before CV: no score
+        row("0.875 + tanh(alt_breadth_20d)", 2.0, locked=False),  # scored on the old unlocked window
+        "not json",
+    ]) + "\n")
+    elites, scored = AD.load_elites(str(log))
+    assert elites == {("positioning", 0): (0.9, b), ("vol", 0): (0.2, c)} and len(scored) == 3
+    text = AD.evolve_block(str(log), seed=1, now=0)
+    assert "- parent: " in text and b in text and c in text
+    assert AD.evolve_block(str(tmp_path / "missing.jsonl"), seed=1) == ""
+    assert "Evolve: X" in AD._build_alpha_prompt(6, evolve="\nEvolve: X")
+    assert AD.elite_cell("where(btc_vrp > 0, tanh(btc_ret5), 0.5)") == ("vol", 0)  # a tie goes to the non-trend family

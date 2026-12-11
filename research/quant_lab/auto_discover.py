@@ -29,6 +29,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
@@ -626,11 +627,89 @@ def pick_focus(seed: int, k: int = 6, now: float | None = None) -> list[str]:
     return [str(f) for f in rng.choice(ALLOWED_FEATURES, size=k, replace=False)]
 
 
+# OpenEvolve-style search (github.com/codelion/openevolve, Apache-2.0, openevolve/database.py): a MAP-Elites grid
+# keeps the best-scoring idea per cell (input family x size); each round draws a parent 70% from the best cells,
+# 20% from any cell and 10% from any scored idea (its default exploitation/exploration ratios) and shows it with
+# other elites, so the model mutates scored ideas instead of starting blind. Score: median purged-CV fold Sharpe
+# on the locked discovery window (never the holdout). Skipped from OpenEvolve: islands, migration and diff edits
+# (one-line formulas, six per run).
+FAMILY_ORDER = ("positioning", "macro", "micro", "vol", "trend")  # ties go to the earlier, less trend-like family
+FEATURE_FAMILY = {f: fam for fam, feats in (
+    ("positioning", ("btc_fund_z20", "fund_spread_be", "stable_flow_21d", "alt_breadth_20d")),
+    ("macro", ("qqq_ret21", "uup_ret21", "ust2y_chg_21d", "fed_rate_chg_91d")),
+    ("micro", ("btc_signed_flow5", "btc_vpin_1m", "eth_vpin_1m", "pair_spread_z20", "btc_minus_eth_1d",
+               "btc_minus_eth_5d")),
+    ("vol", ("btc_vol20_ann", "eth_vol20_ann", "vol_ratio_5_20", "btc_vol_z20", "btc_rv_1m_ann", "btc_jump_ratio",
+             "btc_vrp", "dvol_z20")),
+    ("trend", ("btc_ret1", "btc_ret5", "btc_ret21", "eth_ret5", "eth_ret21", "btc_sma50_dist", "eth_sma50_dist")),
+) for f in feats}
+EVOLVE_EXPLOIT, EVOLVE_EXPLORE = 0.7, 0.2
+EVOLVE_SINCE = "2026-12-08T04:42"  # UTC, trend-twin gate (a93c6a4): older scores include trend copies it now rejects
+
+
+def elite_cell(expr: str) -> tuple[str, int]:
+    """MAP-Elites coordinates: the input family the expression uses most, and a size bin (0-2)."""
+    counts = Counter(FEATURE_FAMILY[n] for n in re.findall(r"[a-z_][a-z0-9_]*", expr) if n in FEATURE_FAMILY)
+    fam = max(FAMILY_ORDER, key=lambda f: (counts[f], -FAMILY_ORDER.index(f))) if counts else "none"
+    return fam, min(len(expr) // 60, 2)
+
+
+def load_elites(log_path: str) -> tuple[dict[tuple[str, int], tuple[float, str]], list[tuple[float, str]]]:
+    """Best (score, expr) per MAP-Elites cell, and every scored idea, from the locked-window log."""
+    elites: dict[tuple[str, int], tuple[float, str]] = {}
+    scored: list[tuple[float, str]] = []
+    if not os.path.exists(log_path):
+        return elites, scored
+    with open(log_path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            s = (rec.get("cv_summary") or {}).get("median_fold_sharpe")
+            expr = _sanitize_expr(str(rec.get("expr", "")))
+            if (not rec.get("holdout_locked") or str(rec.get("timestamp_utc", "")) < EVOLVE_SINCE
+                    or not isinstance(s, (int, float)) or not np.isfinite(s) or not expr):
+                continue
+            scored.append((float(s), expr))
+            cell = elite_cell(expr)
+            if cell not in elites or s > elites[cell][0]:
+                elites[cell] = (float(s), expr)
+    return elites, scored
+
+
+def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: int = 3) -> str:
+    """Prompt text with one parent to mutate and a few elites (top scores plus one from another family)."""
+    elites, scored = load_elites(log_path)
+    if not elites:
+        return ""
+    rng = np.random.default_rng([seed, int(time.time() if now is None else now) // 3600, 7])
+    ranked = sorted(elites.values(), reverse=True)
+    r = rng.random()
+    if r < EVOLVE_EXPLOIT:
+        parent = ranked[int(rng.integers(min(3, len(ranked))))]
+    elif r < EVOLVE_EXPLOIT + EVOLVE_EXPLORE:
+        parent = ranked[int(rng.integers(len(ranked)))]
+    else:
+        parent = scored[int(rng.integers(len(scored)))]
+    others = [e for e in ranked if e[1] != parent[1]]
+    family = elite_cell(parent[1])[0]
+    inspire = others[:n_inspire - 1] + [e for e in others[n_inspire - 1:] if elite_cell(e[1])[0] != family][:1]
+    lines = "".join(f"\n- {e} (CV median Sharpe {s:+.2f})" for s, e in inspire)
+    return (
+        f"\nEvolve: make about half of your expressions mutations of this parent (swap one input, or change a "
+        f"window, threshold or weight), each changed enough to be a new signal (correlation with it below 0.9). "
+        f"A pass needs most cross-validation folds positive and must beat time-shifted copies of itself.\n"
+        f"- parent: {parent[1]} (CV median Sharpe {parent[0]:+.2f})\nOther scored ideas to borrow from:{lines}"
+    )
+
+
 def _build_alpha_prompt(
     n_candidates: int,
     recent_feedback: list[str] | None = None,
     latency_profile: dict[str, Any] | None = None,
     focus: list[str] | None = None,
+    evolve: str = "",
 ) -> str:
     fb_block = ""
     if recent_feedback:
@@ -671,7 +750,7 @@ def _build_alpha_prompt(
         f"btc_rv_1m_ann, btc_jump_ratio, btc_vpin_1m, qqq_ret21, uup_ret21) alongside trend/spread features. "
         f"Fed inputs: ust2y_chg_21d (the 2-year Treasury yield's change over ~a month, in points: negative when "
         f"markets price more Fed cuts) and fed_rate_chg_91d (the Fed target's change over 91 days: negative after cuts)."
-        f"{lat_block}{fb_block}\n"
+        f"{lat_block}{fb_block}{evolve}\n"
         + (f"This round, build each expression mainly from these inputs: {', '.join(focus)}.\n" if focus else "")
         + f"Return ONLY a JSON array of {n_candidates} expression strings, nothing else."
     )
@@ -819,7 +898,8 @@ def generate_ollama_candidates(
 
 
 DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_OPENROUTER_MODEL = "openrouter/free"
+DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"  # owner choice 2026-12-10, run at high reasoning effort
+DEFAULT_OPENROUTER_REASONING = "high"
 DEFAULT_OPENROUTER_ENV_PATH = os.path.expanduser("~/.config/piquant/openrouter.env")
 
 
@@ -854,9 +934,12 @@ def generate_openrouter_candidates(
     recent_feedback: list[str] | None = None,
     latency_profile: dict[str, Any] | None = None,
     prompt_fn: PromptFn | None = None,
-    timeout_s: float = 90.0,  # openrouter/free often routes to reasoning models that think for a minute
+    timeout_s: float = 240.0,  # high reasoning effort can think for a few minutes
+    reasoning: str = DEFAULT_OPENROUTER_REASONING,
 ) -> tuple[list[str], str | None]:
     """Query OpenRouter chat-completions (supports `:free` models) for MFT/LFT alpha expressions."""
+    if not (model.endswith(":free") or model == "openrouter/free"):  # paper project: never a paid model
+        return [], f"refused non-free OpenRouter model {model}"
     key = _load_openrouter_key(api_key=api_key)
     if not key:
         return [], "OPENROUTER_API_KEY not set"
@@ -869,6 +952,8 @@ def generate_openrouter_candidates(
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.4,
+        "reasoning": {"effort": reasoning},
+        "provider": {"max_price": {"prompt": 0, "completion": 0}},  # a $0 cap, as in scripts/alpha_loop.py
     }).encode("utf-8")
 
     headers = {
@@ -879,7 +964,7 @@ def generate_openrouter_candidates(
     }
     req = urllib.request.Request(openrouter_url, data=payload, headers=headers, method="POST")
     note = ""
-    for _ in range(2):  # the free router picks a different model each call, so one retry often helps
+    for _ in range(2):  # free endpoints drop calls under load, so one retry often helps
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
@@ -1464,7 +1549,7 @@ def run_discovery(
         llama_bin=llama_bin, llama_model=llama_model, llama_threads=llama_threads, llama_url=llama_url,
         ollama_url=ollama_url, openrouter_model=openrouter_model, openrouter_url=openrouter_url, model=model,
         seed=seed, recent_feedback=recent_fb, latency_profile=latency_profile,
-        prompt_fn=functools.partial(_build_alpha_prompt, focus=pick_focus(seed)),
+        prompt_fn=functools.partial(_build_alpha_prompt, focus=pick_focus(seed), evolve=evolve_block(log_path, seed)),
     )
     llamacpp_note, openrouter_note, ollama_note = notes["llamacpp"], notes["openrouter"], notes["ollama"]
 

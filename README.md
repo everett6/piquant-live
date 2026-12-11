@@ -143,6 +143,10 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
 4. **Count every trial.** A running trial counter (now **953**) is used for multiple-testing corrections.
    The nightly discovery job adds its own candidates on top (150 more by 2026-12-02, so 1,095 in all after PREREG76). It sees no data
    from 2025-07-01 on.
+   Since 2026-12-10 it searches OpenEvolve-style: the prompt shows a parent and a few elites, the best
+   discovery-window cross-validation score per input family. Close copies of anything tested (signal correlation
+   0.90+) are still rejected untested, and every tested idea counts as a trial. The OpenRouter step uses Meta Muse
+   Ember 1.1 (free, high reasoning effort) with a $0 price cap.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.
 
 **Standard daily-strategy setup** (PREREG7/11–16/23–25):
