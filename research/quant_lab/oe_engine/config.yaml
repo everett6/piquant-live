@@ -1,0 +1,51 @@
+# PREREG86: evolves Q42's trend rule on the local model, once. Run: python ../run_round86.py --cache, start
+# llama-server with Bonsai-27B on :8091, then: python -m openevolve.cli initial_program.py evaluator.py --config config.yaml
+# Settings are oe_mutate's except the seed (86), the evaluator timeout (21 runs of 60 s at most) and the task text.
+max_iterations: 40
+checkpoint_interval: 10
+random_seed: 86
+language: python
+diff_based_evolution: true
+max_code_length: 6000
+llm:
+  api_base: "http://127.0.0.1:8091/v1"
+  api_key: "local"
+  models:
+    - name: "bonsai-27b"
+      weight: 1.0
+  temperature: 0.7
+  max_tokens: 16384
+  timeout: 900
+  retries: 1
+  reasoning_effort: "medium"   # Bonsai's template rejects "high"
+prompt:
+  num_top_programs: 3
+  num_diverse_programs: 2
+  system_message: |
+    You improve one Python function, positions(px), inside the EVOLVE-BLOCK. px is a dict with keys "BTC" and "ETH";
+    each value is a pandas DataFrame of daily candles, columns o, h, l, c, v, oldest row first. Return a dict with
+    the same keys; each value is an array (or Series) with one number per row in [0, 1]: the share of that coin's
+    trend slot to hold over the next day, decided at that row's close. It is a long-only spot book of at most 1x.
+    The book puts 60% in these trend slots (30% per coin) and 40% in a fixed carry trade, and cuts the trend slots
+    as the book's drawdown grows from 6% to 20%. Trading costs 3 bps a side.
+    Score: the median over five time blocks of (the book's Sharpe with your rule minus its Sharpe with the
+    starting rule). Score 0 if: the rule uses any later row (a position must not change when later rows are
+    added), a position is outside [0, 1], it raises or runs over 60 s, it trades more than twice as much as the
+    starting rule, or it uses forbidden names: dates or the calendar (index, loc, iloc, at, iat, date, day, month,
+    year, Timestamp, datetime, dt, reset_index, axes and similar), any number above 400, imports, files, eval,
+    exec, open, getattr or dunder names. Work only with row order, prices and volume.
+    Available: np, pd, coherence_positions(df, lev=1.0) and r3_fastexit_qd_positions(df, lev=1.0) (the starting
+    rule's two parts, each an array in [0, 1]). Ideas: change the mix of the two parts, add a volatility or
+    drawdown filter, smooth or hold positions to cut trading, use the other coin's trend as confirmation, scale
+    by trend strength. For loops use numpy arrays such as df["c"].to_numpy(). Keep the signature.
+database:
+  num_islands: 2
+  population_size: 60
+  archive_size: 20
+  migration_interval: 10
+  exploitation_ratio: 0.7
+  exploration_ratio: 0.2
+evaluator:
+  timeout: 1500
+  cascade_evaluation: false
+  parallel_evaluations: 1
