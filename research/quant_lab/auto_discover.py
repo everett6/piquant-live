@@ -863,7 +863,7 @@ def generate_llamacpp_candidates(
     recent_feedback: list[str] | None = None,
     latency_profile: dict[str, Any] | None = None,
     prompt_fn: PromptFn | None = None,
-    timeout_s: float = 180.0,
+    timeout_s: float = 420.0,  # 141 s measured on the Pi with the evolve prompt; 180 s timed out on 2026-12-10
     max_tokens: int = 512,
     temperature: float = 0.2,
 ) -> tuple[list[str], str | None, str]:
