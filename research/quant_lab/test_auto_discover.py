@@ -767,3 +767,37 @@ def test_mutants_join_the_pool_and_trials_stop_at_the_run_budget(tmp_path, monke
                          state_path=str(tmp_path / "s2.json"), shadow_path=str(tmp_path / "q2.json"),
                          log_path=str(tmp_path / "l2.jsonl"))
     assert s["n_trials_total"] == AD.INITIAL_TRIALS + 2 and len(s["results"]) == 2
+
+
+def test_openrouter_falls_back_to_the_next_free_model_and_names_the_miss(monkeypatch):
+    calls = []
+
+    def fake(n_candidates, model, **kw):
+        calls.append(model)
+        return ([], "openrouter rate limited (429): x") if model == AD.DEFAULT_OPENROUTER_MODEL else (
+            ["0.875 + 0.2 * tanh(btc_vrp)"], None)
+
+    monkeypatch.setattr(AD, "generate_openrouter_candidates", fake)
+    pairs, notes = AD.generate_candidates(n_candidates=1, mode="openrouter")
+    assert calls == [AD.DEFAULT_OPENROUTER_MODEL, AD.OPENROUTER_FALLBACKS[0]]
+    assert pairs == [("0.875 + 0.2 * tanh(btc_vrp)", f"openrouter:{AD.OPENROUTER_FALLBACKS[0]}")]
+    assert AD.DEFAULT_OPENROUTER_MODEL in notes["openrouter"]
+    assert all(m.endswith(":free") or m == "openrouter/free" for m in AD.OPENROUTER_FALLBACKS)
+
+
+def test_untraded_coin_data_ends_before_the_holdout_and_the_gate_fails_closed():
+    for c in AD.UNTRADED:
+        df = pd.read_csv(os.path.join(AD.UNTRADED_DIR, f"{c}-USD_1D.csv"), index_col=0, parse_dates=True)
+        assert df.index.max() < AD.lab.DISCOVERY_END and len(df) > 1500
+    costs = type("C", (), {"taker_bps": 2.0, "slip_bps": 1.0, "funding_bps_h": 0.0})
+    assert AD.untraded_check({"untraded": None}, "0.875", "overlay", costs) == {
+        "passed": False, "note": "untraded-coin data missing"}
+
+
+def test_untraded_rejects_count_as_trials_and_never_reach_the_prompt(tmp_path):
+    log = tmp_path / "l.jsonl"
+    log.write_text(json.dumps({"expr": "0.875 + tanh(btc_vrp)", "holdout_locked": True, "venue": "spot",
+                               "role": "overlay", "accepted": False,
+                               "reject_reason": "UNTRADED_GATE: LTC/LINK median_sharpe=-0.4, pos_folds=1/5"}) + "\n")
+    assert AD._tested_keys(str(log))[("0.875 + tanh(btc_vrp)", "spot", "overlay")] is True
+    assert AD._load_recent_feedback(str(log)) == []

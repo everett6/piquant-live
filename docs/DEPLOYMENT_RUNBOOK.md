@@ -8,7 +8,7 @@ Live workloads are strictly separated by CPU affinity and memory ceilings so res
 |---|---|---|---|---|
 | `piquant-collect.service` | Core `2` | Normal (`other`) | Continuous | Tick + top-10 book recorder (`11/11` feeds) |
 | `piquant.service` | Core `3` | Normal (`other`) | Continuous | Autonomous paper trading & dashboard server (`:8080`) |
-| `piquant-discover.service` | Cores `0 1` | `Nice=15`, `IOSchedulingClass=idle`, `MemoryMax=1800M` | Daily `00:35 UTC` (`piquant-discover.timer`) | `piquant-backfill.service` (starts first) → `refresh_daily_csv.py --fetch-public` → LFM3 v2 `auto_discover.py --venue spot --llama-threads 2` → `shadow_paper_eval.py` → OpenRouter ideas (Meta Muse Ember 1.1 free, high effort) |
+| `piquant-discover.service` | Cores `0 1` | `Nice=15`, `IOSchedulingClass=idle`, `MemoryMax=1800M` | Daily `00:35 UTC` (`piquant-discover.timer`) | `piquant-backfill.service` (starts first) → `refresh_daily_csv.py --fetch-public` → LFM3 v2 `auto_discover.py --venue spot --llama-threads 2` → `shadow_paper_eval.py` → OpenRouter ideas (Meta Muse Ember 1.1 free, high effort; falls back to Nemotron 3 Ultra free, then openrouter/free) |
 | `cloudflared-tunnel.service` | Any | System default | Continuous | Tunnel to Pi dashboard (`:8080`) |
 
 On the desktop (`everett` user), `piquant-backup.timer` runs daily at `01:15 UTC` to pull encrypted-permission (`0600`) `.tar.gz` + `.sha256` snapshots off the Pi to `~/piquant-backups`.

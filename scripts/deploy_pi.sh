@@ -131,7 +131,7 @@ exit 1
 REMOTE
 
 # Sync Python alpha-discovery scripts and .synced_commit only after the Go binary health check passes.
-$SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/results"
+$SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/results ~/PiQuant/piquant-live/research/quant_lab/data"
 # Entry points the Pi runs; every local module they import (transitively) is synced with them, so a new
 # import can never be left behind.
 # run_round17/18 are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone). Not dq_ticks:
@@ -159,6 +159,8 @@ for m in sorted(seen):
 PY
 )
 scp -q -o BatchMode=yes "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
+# Frozen pre-holdout candles of coins the owner does not trade (auto_discover Gate 5).
+scp -q -o BatchMode=yes "$WORK"/research/quant_lab/data/*_1D.csv "$PI:PiQuant/piquant-live/research/quant_lab/data/"
 [ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && scp -q -o BatchMode=yes "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
 # The nightly piquant-discover job runs these four: if they don't import, fail here, not at 16:35.
 PYBIN='~/prereg22-env/bin/python3'

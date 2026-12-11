@@ -489,6 +489,27 @@ def evaluate_purged_cv(
     return out
 
 
+UNTRADED = ("LTC", "LINK")  # coins the owner does not trade
+UNTRADED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+
+def untraded_check(ctx: dict[str, Any], expr: str, role: str, costs: Any) -> dict[str, Any]:
+    """Gate 5: recompute the formula on LTC and LINK (pre-holdout only) and score it with the same purged CV. It
+    passes when the edge keeps its sign there: median fold Sharpe > 0 and at least 3 of 5 folds positive. A
+    formula that only fits BTC/ETH noise should fail. The result is never shown to the idea generator."""
+    ux = ctx.get("untraded")
+    if ux is None:
+        return {"passed": False, "note": "untraded-coin data missing"}
+    try:
+        sig = SafeAlphaEvaluator.evaluate(expr, ux["features"], role=role)
+    except Exception as exc:  # noqa: BLE001 - a formula that cannot run there fails the check
+        return {"passed": False, "note": f"cannot evaluate on untraded coins: {exc}"[:160]}
+    res = evaluate_purged_cv(ux["btc"], ux["eth"], sig, *ux["base"], role=role, taker_bps=costs.taker_bps,
+                             slip_bps=costs.slip_bps, funding_bps_h=costs.funding_bps_h)
+    res["passed"] = res["median_fold_sharpe"] > 0.0 and res["positive_folds"] >= 3
+    return res
+
+
 def probe_venue_latency_ms(url: str = "https://api.exchange.coinbase.com/time", timeout_s: float = 3.0) -> float | None:
     """Measure median HTTP RTT (ms) to Coinbase Exchange so discovery knows its latency regime."""
     samples: list[float] = []
@@ -950,6 +971,8 @@ def generate_ollama_candidates(
 DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"  # owner choice 2026-12-10, run at high reasoning effort
 DEFAULT_OPENROUTER_REASONING = "high"
+# When Muse Ember is out (free quota spent, no longer free, gone), the next best free model, then any free one.
+OPENROUTER_FALLBACKS = ("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")  # picked 2026-12-10
 DEFAULT_OPENROUTER_ENV_PATH = os.path.expanduser("~/.config/piquant/openrouter.env")
 
 
@@ -1164,7 +1187,7 @@ def _tested_keys(log_path: str) -> dict[tuple[str, str, str], bool]:
                 key = (_sanitize_expr(str(rec["expr"])) or str(rec["expr"]), str(rec.get("venue", "futures")),
                        str(rec.get("role", "overlay")))
                 charged = bool(rec.get("accepted")) or str(rec.get("reject_reason", "")).startswith(
-                    ("PURGED_CV_GATE", "FULL_GATE"))
+                    ("PURGED_CV_GATE", "FULL_GATE", "UNTRADED_GATE"))
                 keys[key] = keys.get(key, False) or charged
     return keys
 
@@ -1183,7 +1206,7 @@ def _load_recent_feedback(log_path: str, limit: int = 5) -> list[str]:
                 if rec.get("accepted") or not rec.get("holdout_locked"):  # older reasons quote holdout results
                     continue
                 reason = str(rec.get("reject_reason") or "failed").strip()
-                if reason.startswith("AST_GATE"):
+                if reason.startswith(("AST_GATE", "UNTRADED_GATE")):  # the untraded test stays unseen, or it is fit
                     continue
                 expr_clean = _sanitize_expr(str(rec.get("expr", "")))
                 if not expr_clean:
@@ -1212,6 +1235,7 @@ class CandidateResult:
     spot_metrics: dict[str, Any] | None = None
     timestamp_utc: str = ""
     holdout_locked: bool = True
+    untraded_cv: dict[str, Any] | None = None
 
 
 def _evaluate_synthetic_full(
@@ -1391,7 +1415,24 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
         btc_sub.index
     ).fillna(0.0)
 
+    # Untraded-coin test: the same formula with LTC in BTC's place and LINK in ETH's. The committed files end
+    # 2025-06-30, so they cannot hold holdout days.
+    ux_raw = {c: _load_daily_candles(f"{c}-USD", lab, daily_csv_dir=UNTRADED_DIR) for c in UNTRADED
+              if os.path.exists(os.path.join(UNTRADED_DIR, f"{c}-USD_1D.csv"))}
+    untraded = None
+    if len(ux_raw) == len(UNTRADED):
+        a, b = (ux_raw[c] for c in UNTRADED)
+        untraded = {
+            "btc": a.reindex(btc_sub.index).ffill(),
+            "eth": b.reindex(btc_sub.index).ffill(),
+            "features": FS.build_unified_features(a, b.reindex(a.index).ffill(), multimodal=mm_df).reindex(btc_sub.index),
+            "base": [(0.5 * (pd.Series(S35.coherence_positions(df, lev=1.0), index=df.index)
+                             + pd.Series(S40.r3_fastexit_qd_positions(df, lev=1.0), index=df.index))
+                      ).reindex(btc_sub.index).fillna(0.0) for df in (a, b)],
+        }
+
     return {
+        "untraded": untraded,
         "btc": btc_sub,
         "eth": eth_aligned,
         "features": features_sub,
@@ -1500,18 +1541,24 @@ def generate_candidates(
 
     if mode == "openrouter" or (mode == "auto" and not dry_run_synth and len(expr_pairs) < n_candidates and _load_openrouter_key()):
         needed = n_candidates - len(expr_pairs)
-        or_exprs, openrouter_note = generate_openrouter_candidates(
-            n_candidates=needed,
-            model=openrouter_model,
-            openrouter_url=openrouter_url,
-            recent_feedback=recent_feedback,
-            prompt_fn=prompt_fn,
-            latency_profile=latency_profile,
-        )
+        misses: list[str] = []
+        for or_model in dict.fromkeys((openrouter_model, *OPENROUTER_FALLBACKS)):
+            or_exprs, openrouter_note = generate_openrouter_candidates(
+                n_candidates=needed,
+                model=or_model,
+                openrouter_url=openrouter_url,
+                recent_feedback=recent_feedback,
+                prompt_fn=prompt_fn,
+                latency_profile=latency_profile,
+            )
+            if or_exprs:
+                break
+            misses.append(f"{or_model}: {openrouter_note}")
+        openrouter_note = "; ".join(misses) or None  # names the models that failed, so a switch shows in the run log
         seen = {e for e, _ in expr_pairs}
         for e in or_exprs:
             if e not in seen:
-                expr_pairs.append((e, f"openrouter:{openrouter_model}"))
+                expr_pairs.append((e, f"openrouter:{or_model}"))
                 seen.add(e)
 
     if mode == "ollama" or (mode == "auto" and len(expr_pairs) < n_candidates):
@@ -1783,10 +1830,21 @@ def run_discovery(
         ok_full, full_reason = _check_full_gates(
             base_m, stress_m, spot=spot_m, venue=venue, cv_summary=cv_res, latency_profile=latency_profile
         )
+        reason = "" if ok_full else f"FULL_GATE: {full_reason}"
+        ux_res = None
+        if ok_full and not dry_run_synth:  # Gate 5: coins the owner does not trade
+            assert ctx is not None
+            ux_res = untraded_check(ctx, expr, role, cv_costs)
+            if not ux_res["passed"]:
+                ok_full = False
+                reason = (f"UNTRADED_GATE: {ux_res['note']}" if "note" in ux_res else
+                          f"UNTRADED_GATE: {'/'.join(UNTRADED)} median_sharpe={ux_res['median_fold_sharpe']}, "
+                          f"pos_folds={ux_res['positive_folds']}/5")
         res = CandidateResult(
             expr=expr, source=src, role=role, n_trials_at_eval=cur_trials,
             accepted=ok_full,
-            reject_reason="" if ok_full else f"FULL_GATE: {full_reason}",
+            reject_reason=reason,
+            untraded_cv=ux_res,
             venue=venue,
             cv_summary=cv_res,
             base_metrics=base_m,
