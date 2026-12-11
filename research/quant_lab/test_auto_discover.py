@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import time
 import os
 
@@ -297,6 +298,7 @@ def test_venue_spot_gate_and_shadow_dedup(tmp_path, monkeypatch):
 
     # End-to-end shadow dedup keyed by (expr, venue, role)
     monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: ["ema(btc_sma50_dist, 10) * 3.0"])
+    monkeypatch.setattr(AD, "mutate_elites", lambda *a, **k: [])  # this test is about dedup, not mutations
     monkeypatch.setattr(
         AD,
         "evaluate_purged_cv",
@@ -725,3 +727,43 @@ def test_elite_grid_keeps_the_best_scored_idea_per_cell_and_ignores_old_or_unsco
     assert AD.evolve_block(str(tmp_path / "missing.jsonl"), seed=1) == ""
     assert "Evolve: X" in AD._build_alpha_prompt(6, evolve="\nEvolve: X")
     assert AD.elite_cell("where(btc_vrp > 0, tanh(btc_ret5), 0.5)") == ("vol", 0)  # a tie goes to the non-trend family
+
+
+def test_mutation_swaps_exactly_one_input_for_a_non_trend_family_and_stays_valid():
+    parent = "0.875 + 0.9 * tanh(ema(btc_vrp, 10)) - 0.5 * clip(btc_fund_z20, 0.0, 2.0)"
+    names = lambda e: [n for n in re.findall(r"[a-z_][a-z0-9_]*", e) if n in AD.FEATURE_FAMILY]  # noqa: E731
+    for seed in range(20):
+        child = AD.mutate(parent, np.random.default_rng(seed))
+        AD.SafeAlphaEvaluator.validate(child)
+        diff = [(a, b) for a, b in zip(names(parent), names(child)) if a != b]
+        assert len(diff) == 1, child
+        old, new = diff[0]
+        assert AD.FEATURE_FAMILY[new] not in ("trend", AD.FEATURE_FAMILY[old])
+    assert AD.mutate("0.875 + 0.0", np.random.default_rng(0)) is None
+
+
+def test_mutants_join_the_pool_and_trials_stop_at_the_run_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(AD, "_book_trend", lambda btc, eth: btc["c"] / btc["c"].rolling(50, min_periods=1).mean() - 1)
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: ["0.875 + 0.2 * btc_ret1"])
+    monkeypatch.setattr(AD, "evaluate_purged_cv", lambda *a, **k: {
+        "fold_sharpes": [0.0] * 5, "median_fold_sharpe": 0.0, "positive_folds": 0, "passed": False})
+    log = tmp_path / "l.jsonl"
+    log.write_text("".join(json.dumps({
+        "expr": e, "cv_summary": {"median_fold_sharpe": sc}, "timestamp_utc": "2026-12-09T00:41:00+00:00",
+        "holdout_locked": True, "venue": "spot", "role": "overlay", "reject_reason": "PURGED_CV_GATE: x",
+    }) + "\n" for e, sc in (("0.875 + tanh(btc_vol_z20 * 2.0)", 0.4), ("0.875 - tanh(btc_signed_flow5)", 0.2))))
+    s = AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"), log_path=str(log))
+    sources = [r["source"] for r in s["results"]]
+    charged = sum(r["reject_reason"].startswith(("PURGED_CV_GATE", "FULL_GATE")) or r["accepted"] for r in s["results"])
+    assert "mutation" in sources and charged <= 2
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS + charged
+
+    # three ideas that pass the free gates, budget two: the third is not charged and not logged
+    monkeypatch.setattr(AD, "mutate_elites", lambda *a, **k: ["0.875 - 0.8 * clip(btc_vol_z20, 0.0, 2.0)"])
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: [
+        "1.0 + 0.3 * tanh(btc_ret1 * 20.0)", "0.875 + 0.6 * tanh(btc_signed_flow5 * 3.0)"])
+    s = AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s2.json"), shadow_path=str(tmp_path / "q2.json"),
+                         log_path=str(tmp_path / "l2.jsonl"))
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS + 2 and len(s["results"]) == 2

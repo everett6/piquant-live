@@ -678,6 +678,17 @@ def load_elites(log_path: str) -> tuple[dict[tuple[str, int], tuple[float, str]]
     return elites, scored
 
 
+def _pick_parent(ranked: list[tuple[float, str]], scored: list[tuple[float, str]],
+                 rng: np.random.Generator) -> tuple[float, str]:
+    """OpenEvolve's split: 70% one of the 3 best cells, 20% any cell, 10% any scored idea."""
+    r = rng.random()
+    if r < EVOLVE_EXPLOIT:
+        return ranked[int(rng.integers(min(3, len(ranked))))]
+    if r < EVOLVE_EXPLOIT + EVOLVE_EXPLORE:
+        return ranked[int(rng.integers(len(ranked)))]
+    return scored[int(rng.integers(len(scored)))]
+
+
 def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: int = 3) -> str:
     """Prompt text with one parent to mutate and a few elites (top scores plus one from another family)."""
     elites, scored = load_elites(log_path)
@@ -685,13 +696,7 @@ def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: 
         return ""
     rng = np.random.default_rng([seed, int(time.time() if now is None else now) // 3600, 7])
     ranked = sorted(elites.values(), reverse=True)
-    r = rng.random()
-    if r < EVOLVE_EXPLOIT:
-        parent = ranked[int(rng.integers(min(3, len(ranked))))]
-    elif r < EVOLVE_EXPLOIT + EVOLVE_EXPLORE:
-        parent = ranked[int(rng.integers(len(ranked)))]
-    else:
-        parent = scored[int(rng.integers(len(scored)))]
+    parent = _pick_parent(ranked, scored, rng)
     others = [e for e in ranked if e[1] != parent[1]]
     family = elite_cell(parent[1])[0]
     inspire = others[:n_inspire - 1] + [e for e in others[n_inspire - 1:] if elite_cell(e[1])[0] != family][:1]
@@ -702,6 +707,51 @@ def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: 
         f"A pass needs most cross-validation folds positive and must beat time-shifted copies of itself.\n"
         f"- parent: {parent[1]} (CV median Sharpe {parent[0]:+.2f})\nOther scored ideas to borrow from:{lines}"
     )
+
+
+def mutate(expr: str, rng: np.random.Generator) -> str | None:
+    """AlphaEvolve-style code edit of an elite: swap one input for one from another non-trend family. None when
+    there is nothing to swap or the result breaks the expression rules. Window halving/doubling and averaging
+    two elites were dropped: on the Pi's log all 14 such children were 0.90+ copies of tested ideas."""
+    tree = ast.parse(expr, mode="eval")
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in FEATURE_FAMILY]
+    if not names:
+        return None
+    node = names[int(rng.integers(len(names)))]
+    pool = [f for f, fam in FEATURE_FAMILY.items() if fam not in ("trend", FEATURE_FAMILY[node.id])]
+    node.id = pool[int(rng.integers(len(pool)))]
+    child = ast.unparse(tree)
+    try:
+        SafeAlphaEvaluator.validate(child)
+    except UnsafeExpressionError:
+        return None
+    return child if child != expr else None
+
+
+def mutate_elites(log_path: str, seed: int, n: int, now: float | None = None) -> list[str]:
+    """Up to n distinct code mutations of elites, parents drawn as in evolve_block."""
+    elites, scored = load_elites(log_path)
+    if not elites:
+        return []
+    rng = np.random.default_rng([seed, int(time.time() if now is None else now) // 3600, 11])
+    ranked = sorted(elites.values(), reverse=True)
+    out: dict[str, None] = {}
+    for _ in range(8 * n):  # some parents have nothing to swap or repeat a child; give up after a few rounds
+        if len(out) >= n:
+            break
+        m = mutate(_pick_parent(ranked, scored, rng)[1], rng)
+        if m:
+            out[m] = None
+    return list(out)
+
+
+def _novelty_rank(expr: str, features: pd.DataFrame, role: str, known: dict[str, np.ndarray]) -> float:
+    """|corr| with the closest known signal (lower = more novel); -1 if it cannot be evaluated, so the gates
+    reject it first, free."""
+    try:
+        return closest_twin(SafeAlphaEvaluator.evaluate(expr, features, role=role).to_numpy(), known)[1]
+    except Exception:  # noqa: BLE001 - only orders the pool; the gates below report the error
+        return -1.0
 
 
 def _build_alpha_prompt(
@@ -1586,6 +1636,14 @@ def run_discovery(
         if isinstance(item, dict) and item.get("expr")
     }
 
+    # AlphaEvolve-style cascade: code mutations of the elites join the model's ideas, the most novel signals go
+    # first (judged on signals alone, so the order costs no trial), and CV stops after n_candidates charges.
+    seen = {_sanitize_expr(e) or e for e, _ in expr_pairs}
+    expr_pairs = expr_pairs + [(m, "mutation") for m in mutate_elites(log_path, seed, n_candidates)
+                               if m not in seen and (m, venue, role) not in tested]
+    expr_pairs.sort(key=lambda p: _novelty_rank(_sanitize_expr(p[0]) or p[0], features, role, queued_sigs))
+    charged = 0
+
     results: list[CandidateResult] = []
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
 
@@ -1666,6 +1724,9 @@ def run_discovery(
             continue
 
         # Gate 3: Purged & Embargoed CV
+        if charged >= n_candidates:
+            continue  # this run's trial budget is spent: a less novel idea is not logged, so it can come back
+        charged += 1
         if dry_run_synth:
             assert btc_syn is not None and eth_syn is not None
             if venue == "spot":

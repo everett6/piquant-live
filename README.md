@@ -145,7 +145,9 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    from 2025-07-01 on.
    Since 2026-12-10 it searches OpenEvolve-style: the prompt shows a parent and a few elites, the best
    discovery-window cross-validation score per input family. Close copies of anything tested (signal correlation
-   0.90+) are still rejected untested, and every tested idea counts as a trial. The OpenRouter step uses Meta Muse
+   0.90+) are still rejected untested, and every tested idea counts as a trial. Code mutations of the elites (one
+   input swapped for a non-trend one) join the model's ideas; the most novel signals are tested first, and a run
+   still charges at most its candidate count (6). The OpenRouter step uses Meta Muse
    Ember 1.1 (free, high reasoning effort) with a $0 price cap.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.
 
