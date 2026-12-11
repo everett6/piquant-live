@@ -100,8 +100,9 @@ func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter
 			log.Printf("[FEED] market data is back after %s without it", now.Sub(quietSince).Round(time.Minute))
 			quietSince = time.Time{}
 		}
+		// One key: a crash brings many headlines, and the hourly cooldown turns them into one email.
 		if ns := eng.State().NewsSentiment; ns != nil && ns.SellOff != nil {
-			al.Send("selloff-"+ns.SellOff.ID, "News sell-off guard: positions sold, buys paused", fmt.Sprintf(
+			al.Send("selloff", "News sell-off guard: positions sold, buys paused", fmt.Sprintf(
 				"Headline: %s\nSource: %s at %s\n\nThe paper engine sold its positions and takes no new buys for %v.\n",
 				ns.SellOff.Title, ns.SellOff.Source, ns.SellOff.Timestamp.UTC().Format(time.RFC3339), macro.SellOffWindow))
 		}

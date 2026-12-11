@@ -169,7 +169,8 @@ func massiveSellOff(title string) bool {
 	if strings.Contains(lower, "?") || has("could", "may", "might", "would", "if", "fear", "fears", "risk", "risks",
 		"threat", "threatens", "warn", "warns", "warning", "why", "how", "what", "whether", "plan", "plans",
 		"returned", "returns", "recovered", "restores", "restart", "reopens", "judge", "court", "charged",
-		"sentenced", "lawsuit", "anniversary", "maintenance", "scheduled") {
+		"sentenced", "lawsuit", "anniversary", "maintenance", "scheduled", "denies", "denied", "rumor", "rumors",
+		"rumour", "rumours", "hoax", "fake", "false", "unconfirmed") {
 		return false
 	}
 	switch {
@@ -177,7 +178,7 @@ func massiveSellOff(title string) bool {
 		return true
 	case has("usdt", "tether", "usdc") && (strings.Contains(norm, " depeg") || has("peg") && has("loses", "lost", "breaks", "broke")):
 		return true
-	case has("binance", "coinbase", "kraken", "bybit", "okx", "bitfinex") &&
+	case has("binance", "coinbase", "kraken", "bybit", "okx", "bitfinex", "tether") &&
 		(has("insolvent", "insolvency", "bankrupt", "bankruptcy", "collapses", "collapsed") ||
 			has("withdrawals") && has("halts", "halted", "suspends", "suspended", "pauses", "paused", "freezes", "frozen")):
 		return true
@@ -726,6 +727,7 @@ func (p *NewsPipeline) Sync(ctx context.Context) {
 var DefaultNewsFeeds = []string{
 	"https://cointelegraph.com/rss",
 	"https://decrypt.co/feed",
+	"https://www.theblock.co/rss.xml",
 	"https://www.federalreserve.gov/feeds/press_all.xml",
 	"https://www.sec.gov/news/pressreleases.rss",
 }

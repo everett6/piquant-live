@@ -61,6 +61,7 @@ func TestMassiveSellOffOnlyForCrashEvents(t *testing.T) {
 		"Russia invades Ukraine, bitcoin tumbles",
 		"Researchers say Bitcoin's secp256k1 keys cracked by quantum computer",
 		"Ethereum suffers consensus bug, chain split on mainnet",
+		"Tether collapses as reserves run dry",
 	}
 	for _, h := range crash {
 		if !massiveSellOff(h) {
@@ -82,6 +83,9 @@ func TestMassiveSellOffOnlyForCrashEvents(t *testing.T) {
 		"Validators halt blockchain to patch security flaw",
 		"Bank bans crypto purchases on credit cards",
 		"Coinbase pauses withdrawals for scheduled maintenance",
+		"Binance denies rumors it halted withdrawals",
+		"Unconfirmed: Kraken insolvent, says anonymous account",
+		"Bitcoin long liquidations near $10 billion in Q4, second-highest on record",
 	}
 	for _, h := range noise {
 		if massiveSellOff(h) {
