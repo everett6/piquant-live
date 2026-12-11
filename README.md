@@ -150,7 +150,9 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    still charges at most its candidate count (6). A last gate re-runs each surviving formula on LTC and LINK,
    coins the owner does not trade (frozen pre-holdout candles in `research/quant_lab/data/`): the edge must keep
    its sign (median fold Sharpe > 0, 3 of 5 folds). The idea generator never sees that test's results. If Muse
-   Ember is out, the OpenRouter step falls back to Nemotron 3 Ultra (free), then `openrouter/free`. The OpenRouter step uses Meta Muse
+   Ember is out, the OpenRouter step falls back to Nemotron 3 Ultra (free), then `openrouter/free`.
+   An idea 0.70+ correlated with one already in the paper queue is rejected free (QUEUE_TWIN_GATE): on
+   2026-12-10 the queue's 9 ideas were all versions of one formula. The OpenRouter step uses Meta Muse
    Ember 1.1 (free, high reasoning effort) with a $0 price cap.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.
 

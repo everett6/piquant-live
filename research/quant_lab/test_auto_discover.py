@@ -817,3 +817,22 @@ def test_prune_moves_only_ideas_whose_check_ran_and_failed(tmp_path, monkeypatch
     assert [e["expr"] for e in json.loads(q.read_text())] == ["good", "odd"]
     gone = json.loads((tmp_path / "shadow_removed.json").read_text())
     assert [(e["expr"], e["status"]) for e in gone] == [("bad", "REMOVED_UNTRADED_GATE")]
+
+
+def test_sanitize_drops_only_surplus_closing_brackets():
+    assert AD._sanitize_expr("where((a > 1) & (b < 2), tanh(c), -1.46))") == "where((a > 1) & (b < 2), tanh(c), -1.46)"
+    assert AD._sanitize_expr("tanh(ema(x, 3))") == "tanh(ema(x, 3))"
+    assert AD._sanitize_expr("tanh((x)") == "tanh((x)"  # short of a bracket: left for the AST gate to reject
+
+
+def test_a_variant_of_a_paper_queued_idea_is_rejected_free(tmp_path, monkeypatch):
+    queued, variant = "0.875 + 0.5 * tanh(btc_vol_z20)", "0.875 + 0.5 * tanh(btc_vol_z20) + 0.3 * tanh(btc_ret5 * 20.0)"
+    monkeypatch.setattr(AD, "_book_trend", lambda btc, eth: btc["c"] * 0.0)
+    monkeypatch.setattr(AD, "mutate_elites", lambda *a, **k: [])
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: [variant])
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps([{"expr": queued, "venue": "spot", "role": "overlay", "status": "SHADOW_PAPER_ONLY"}]))
+    s = AD.run_discovery(n_candidates=1, mode="symbolic", venue="spot", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(q), log_path=str(tmp_path / "l.jsonl"))
+    assert s["results"][0]["reject_reason"].startswith("QUEUE_TWIN_GATE")
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS  # free: no trial charged

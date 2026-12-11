@@ -580,7 +580,10 @@ def _sanitize_expr(expr: str) -> str:
         s = s[len("expr="):].strip().strip("`\"'")
     s = re.sub(r"\s*->.*$", "", s)
     s = re.sub(r"\s*\(reason:.*$", "", s)
-    return s.strip().strip("`\"'").strip()
+    s = s.strip().strip("`\"'").strip()
+    while s.endswith(")") and s.count(")") > s.count("("):  # the local model often closes once too many
+        s = s[:-1].rstrip()
+    return s
 
 
 def parse_llm_expressions(text: str) -> list[str]:
@@ -1166,6 +1169,7 @@ NOVELTY_MAX_CORR = 0.90
 FLAT_MIN_STD = 0.01  # size std on the window; 7 of 83 ideas charged on the Pi moved less (all failed), a trial each
 CV_SHIFTS = 39  # shifted copies per passing overlay: p = (1 + copies at least as good) / 40, pass at p <= 0.05
 SHIFT_MIN_BARS = 60
+QUEUE_TWIN_MAX_CORR = 0.70  # vs ideas in the paper queue: its 9 ideas on 2026-12-10 were one (pairwise 0.80-0.99)
 TREND_MAX_CORR = 0.70  # |corr| with the book's trend position; on the Pi's log 23% of tested ideas were above it
 OPENROUTER_RATE_LIMITED = 75  # exit code (EX_TEMPFAIL) the factory reads as "OpenRouter quota used up"
 
@@ -1697,6 +1701,8 @@ def run_discovery(
         except UnsafeExpressionError:
             continue  # written under an older feature list; it cannot be compared
 
+    paper_sigs = {e: queued_sigs[e] for e in same_book if e in queued_sigs}
+
     existing_shadow_keys: set[tuple[str, str, str]] = {
         (
             _sanitize_expr(str(item.get("expr", ""))),
@@ -1770,10 +1776,13 @@ def run_discovery(
             state["rejected"] += 1
             continue
         twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
-        if rho >= NOVELTY_MAX_CORR:
+        twin_q, rho_q = closest_twin(sig.to_numpy(), paper_sigs)  # a variant of a paper-tested idea adds nothing
+        if rho >= NOVELTY_MAX_CORR or rho_q >= QUEUE_TWIN_MAX_CORR:
             res = CandidateResult(
                 expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
-                reject_reason=f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}", venue=venue,
+                reject_reason=(f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}" if rho >= NOVELTY_MAX_CORR
+                               else f"QUEUE_TWIN_GATE: signal corr {rho_q:.3f} with paper-queued {twin_q[:80]}"),
+                venue=venue,
                 timestamp_utc=now_iso,
             )
             results.append(res)
@@ -1887,6 +1896,7 @@ def run_discovery(
                 entry = asdict(res)
                 entry["status"] = "SHADOW_PAPER_ONLY"
                 shadow_queue.append(entry)
+                paper_sigs[expr] = sig.to_numpy()
                 _save_json(shadow_path, shadow_queue)  # logged as accepted now, so REPEAT would never re-queue it
         else:
             state["rejected"] += 1
