@@ -538,7 +538,8 @@ func runDryRun(ctx context.Context, args []string) error {
 		dryRunEngine.SetCoinbaseOracle(cbOracle)
 	}
 
-	al := alert.New(*f.alertEnv, "pi")
+	host, _ := os.Hostname() // like collect and alerts: a second engine elsewhere must not pose as the Pi
+	al := alert.New(*f.alertEnv, host)
 	if g := startClockGuard(ctx, f.clock, filepath.Join(dDir, "paper", "clock_offsets.jsonl"), al); g != nil {
 		dryRunEngine.SetClockGuard(g)
 	}

@@ -40,7 +40,7 @@ PiQuant is a personal crypto trading system with two parts:
 | **Raspberry Pi 5** (wired Ethernet) | `piquant.service` | Paper engine on Binance.US spot since 2026-12-02 (`--region us`: its own Binance.US order book, 0/2 bps, 340 ms order latency). Paper market-making entries are on since 2026-11-30 (quarantine lifted by the owner, drop-in `mft-on.conf`; remove it, `daemon-reload` and restart to turn them off). The in-process 2x/1x trend ledger writes to `~/piquant-data/trend`. |
 | Pi | `piquant-collect.service` | Records Coinbase/Kraken/Binance.US trades and 1 s top-10 order books into `~/piquant-collect`. Unit copy: `deploy/piquant-collect.service`. |
 | **Desktop** | `piquant-collect` (user unit) | Collects news, candles and the carry ledger, backs up the Pi every night, mirrors the Pi's tick data to `~/piquant-backups/pi-collect`, and since 2026-11-13 records ticks and books itself as a second copy (`~/piquant-collect`). The Pi's copy is the main one. |
-| Desktop | `piquant trend` | The daily trend paper ledger (PREREG6 + P1), `~/.local/bin/piquant-trend`. |
+| Desktop | `piquant-dryrun-30d` (user unit, not in git) | Leftover 30-day paper engine ($1000, entries and news off). Its trend core is what advances the desktop trend paper ledger (PREREG6 + P1) in `~/piquant-data/trend`, so stopping it stops that ledger. |
 
 Email alerts (venue down, mirror failed, …) need `~/.config/piquant/alert.env` on each machine. The owner fills this
 in; it is never committed.
