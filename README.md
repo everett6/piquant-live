@@ -156,7 +156,9 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    The nightly job is one loop (`auto_discover.py --loop`, OpenEvolve-style): rounds walk 3 islands and alternate
    the local model with OpenRouter (40 requests a UTC day, 4 s apart) until the paper queue holds 5 distinct
    ideas, 48 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
-   The untraded-coin gate uses two pairs (LTC/LINK, BCH/ETC); an idea must keep its edge on both. The OpenRouter step uses Meta Muse
+   The untraded-coin gate uses two pairs (LTC/LINK, BCH/ETC); an idea must keep its edge on both.
+   `mutate()` itself was evolved by OpenEvolve on the local Bonsai-27B (`research/quant_lab/oe_mutate/`); its
+   fitness uses only the free gates, never returns, and it may not touch the gates or any data file. The OpenRouter step uses Meta Muse
    Ember 1.1 (free, high reasoning effort) with a $0 price cap.
 5. **Never hand-edit results.** `results/roundNN.json` files are written only by the run scripts.
 

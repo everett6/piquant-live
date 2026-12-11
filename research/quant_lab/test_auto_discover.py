@@ -729,16 +729,16 @@ def test_elite_grid_keeps_the_best_scored_idea_per_cell_and_ignores_old_or_unsco
     assert AD.elite_cell("where(btc_vrp > 0, tanh(btc_ret5), 0.5)") == ("vol", 0)  # a tie goes to the non-trend family
 
 
-def test_mutation_swaps_exactly_one_input_for_a_non_trend_family_and_stays_valid():
-    parent = "0.875 + 0.9 * tanh(ema(btc_vrp, 10)) - 0.5 * clip(btc_fund_z20, 0.0, 2.0)"
+def test_mutation_keeps_a_parent_input_swaps_only_to_non_trend_families_and_stays_valid():
+    parent = "0.875 + 0.9 * tanh(ema(btc_vrp, 10)) - 0.5 * clip(btc_fund_z20, 0.0, 2.0) + 0.1 * btc_ret5"
     names = lambda e: [n for n in re.findall(r"[a-z_][a-z0-9_]*", e) if n in AD.FEATURE_FAMILY]  # noqa: E731
-    for seed in range(20):
-        child = AD.mutate(parent, np.random.default_rng(seed))
+    kids = {AD.mutate(parent, np.random.default_rng(seed)) for seed in range(40)} - {None}
+    assert len(kids) >= 30  # distinct children, not copies of one edit
+    for child in kids:
         AD.SafeAlphaEvaluator.validate(child)
         diff = [(a, b) for a, b in zip(names(parent), names(child)) if a != b]
-        assert len(diff) == 1, child
-        old, new = diff[0]
-        assert AD.FEATURE_FAMILY[new] not in ("trend", AD.FEATURE_FAMILY[old])
+        assert 0 <= len(diff) <= 2 and len(names(child)) == 3, child  # at least one parent input stays
+        assert all(AD.FEATURE_FAMILY[b] not in ("trend", AD.FEATURE_FAMILY[a]) for a, b in diff)
     assert AD.mutate("0.875 + 0.0", np.random.default_rng(0)) is None
 
 

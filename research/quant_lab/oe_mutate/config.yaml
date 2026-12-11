@@ -1,0 +1,45 @@
+# Evolves auto_discover.mutate on the local model. Run: python build_cache.py <log> <shadow>, start llama-server
+# with Bonsai-27B on :8091, then: python -m openevolve.cli initial_program.py evaluator.py --config config.yaml
+# 2026-12-11 run: best 0.70 (old 0.38); on 20 unseen seeds 0.66 vs 0.31. Ported into auto_discover.mutate.
+max_iterations: 40
+checkpoint_interval: 10
+random_seed: 42
+language: python
+diff_based_evolution: true
+max_code_length: 6000
+llm:
+  api_base: "http://127.0.0.1:8091/v1"
+  api_key: "local"
+  models:
+    - name: "bonsai-27b"
+      weight: 1.0
+  temperature: 0.7
+  max_tokens: 16384
+  timeout: 900
+  retries: 1
+  reasoning_effort: "medium"   # Bonsai's template rejects "high"
+prompt:
+  num_top_programs: 3
+  num_diverse_programs: 2
+  system_message: |
+    You improve one Python function, mutate(expr, rng), inside the EVOLVE-BLOCK. It turns an elite trading
+    formula (a Python expression over named daily features such as btc_vol_z20, btc_fund_z20, qqq_ret21, with
+    functions like tanh, ema, clip, where, abs, max) into a NEARBY new formula. Children are scored only on free
+    checks: valid under SafeAlphaEvaluator, sharing at least one feature with the parent, not flat, signal
+    correlation below 0.90 with every tested idea, below 0.70 with paper-queued ideas, and below 0.70 with the
+    trend book. Most failures today are near-copies of tested ideas (corr >= 0.90).
+    Ideas: swap inputs across families, change windows (ema/roll_mean args 2..63), flip a sign, add or remove a
+    small term, change a where() threshold, combine two edits. Use only ast, numpy (rng), FEATURE_FAMILY,
+    SafeAlphaEvaluator, UnsafeExpressionError. Never read files, import modules, or touch data: such code scores 0.
+    Return None when the edit is impossible. Keep the signature.
+database:
+  num_islands: 2
+  population_size: 60
+  archive_size: 20
+  migration_interval: 10
+  exploitation_ratio: 0.7
+  exploration_ratio: 0.2
+evaluator:
+  timeout: 120
+  cascade_evaluation: false
+  parallel_evaluations: 1

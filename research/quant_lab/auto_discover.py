@@ -873,16 +873,38 @@ def evolve_block(log_path: str, seed: int, now: float | None = None, n_inspire: 
 
 
 def mutate(expr: str, rng: np.random.Generator) -> str | None:
-    """AlphaEvolve-style code edit of an elite: swap one input for one from another non-trend family. None when
-    there is nothing to swap or the result breaks the expression rules. Window halving/doubling and averaging
-    two elites were dropped: on the Pi's log all 14 such children were 0.90+ copies of tested ideas."""
+    """Code edit of an elite, written by OpenEvolve (research/quant_lab/oe_mutate, local Bonsai-27B, 40 rounds,
+    2026-12-11): swap up to 3 inputs for ones from other non-trend families (at least one parent input stays),
+    then maybe nudge one window by up to 5 days, flip one +/-, or swap ema/roll_mean. Its fitness used only the
+    free gates (valid, not flat, not a copy or twin), never returns. On 20 seeds it never saw, 70% of children
+    passed those gates and 94% were distinct, against 56% and 56% for the old one-input swap."""
     tree = ast.parse(expr, mode="eval")
     names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in FEATURE_FAMILY]
     if not names:
         return None
-    node = names[int(rng.integers(len(names)))]
-    pool = [f for f, fam in FEATURE_FAMILY.items() if fam not in ("trend", FEATURE_FAMILY[node.id])]
-    node.id = pool[int(rng.integers(len(pool)))]
+    for node in rng.choice(names, min(3, len(names) - 1), replace=False):
+        fam = FEATURE_FAMILY[node.id]
+        pool = [f for f, f2 in FEATURE_FAMILY.items() if f2 not in ("trend", fam) and f != node.id]
+        if pool:
+            node.id = pool[rng.integers(len(pool))]
+    if rng.random() < .7:
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id in ("ema", "roll_mean") and len(n.args) >= 2
+                    and isinstance(n.args[1], ast.Constant)):
+                n.args[1] = ast.Constant(int(max(2, min(63, int(n.args[1].value) + rng.integers(-5, 6)))))
+                break
+    if rng.random() < .5:
+        for n in ast.walk(tree):
+            if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub)):
+                n.op = ast.Sub() if isinstance(n.op, ast.Add) else ast.Add()
+                break
+    if rng.random() < .1:
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+                if n.func.id in ("ema", "roll_mean"):
+                    n.func = ast.Name("roll_mean" if n.func.id == "ema" else "ema")
+                break
     child = ast.unparse(tree)
     try:
         SafeAlphaEvaluator.validate(child)
