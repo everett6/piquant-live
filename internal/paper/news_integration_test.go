@@ -3,6 +3,7 @@ package paper
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,10 +51,32 @@ func TestDryRunEngine_NewsExploitDefense(t *testing.T) {
 		UrgencyScore:     0.95,
 		ConfidenceScore:  0.95,
 		IsAdverseExploit: true,
+		MassiveSellOff:   true,
 	})
+	dryRun.mu.Lock()
+	dryRun.state.Positions["BTCUSDT"] = &Position{Symbol: "BTCUSDT", Size: 0.001, AvgEntryPrice: 66000, MarkPrice: 65000}
+	dryRun.mu.Unlock()
 
-	// Evaluate quotes for BTCUSDT
+	// Evaluate quotes for BTCUSDT twice: the flatten happens once
 	dryRun.evaluateQuotesAndGating("BTCUSDT", 65000.0, now)
+	dryRun.evaluateQuotesAndGating("BTCUSDT", 65000.0, now)
+	dryRun.mu.RLock()
+	if p := dryRun.state.Positions["BTCUSDT"]; p != nil && p.Size != 0 {
+		t.Errorf("massive sell-off must flatten the BTC position, size %.6f", p.Size)
+	}
+	flattens := 0
+	for _, f := range dryRun.recentFills {
+		if strings.HasSuffix(f.Strategy, "News_Massive_SellOff") {
+			flattens++
+		}
+	}
+	if flattens != 1 {
+		t.Errorf("want exactly one sell-off flatten fill, got %d", flattens)
+	}
+	if dryRun.sellOffDone != "exploit_btc_bridge_critical" {
+		t.Errorf("flatten must be recorded once per event, got %q", dryRun.sellOffDone)
+	}
+	dryRun.mu.RUnlock()
 
 	// Verify that resting BUY maker orders are blocked (Bid Kill active)
 	st := dryRun.State()

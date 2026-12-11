@@ -45,6 +45,7 @@ func runNews(ctx context.Context, args []string) error {
 		fmt.Printf("  Urgency Score:    %.2f\n", item.UrgencyScore)
 		fmt.Printf("  Confidence Score: %.2f\n", item.ConfidenceScore)
 		fmt.Printf("  Is Exploit/Hack:  %v\n", item.IsAdverseExploit)
+		fmt.Printf("  Massive Sell-Off: %v (the only kind of news that changes trading)\n", item.MassiveSellOff)
 		if len(item.AffectedSymbols) > 0 {
 			fmt.Printf("  Affected Symbols: %s\n", strings.Join(item.AffectedSymbols, ", "))
 		} else {
@@ -54,6 +55,9 @@ func runNews(ctx context.Context, args []string) error {
 		rep := pipeline.Evaluate(now)
 		fmt.Printf("\n[DEFENSE STATE AFTER INGESTION]\n")
 		fmt.Printf("  Macro Sentiment:  %+.2f\n", rep.MacroSentiment)
+		if rep.SellOff != nil {
+			fmt.Printf("  SELL-OFF GUARD ACTIVE: positions flattened, no new buys for %v\n", macro.SellOffWindow)
+		}
 		if len(rep.SymbolBidKills) > 0 {
 			var kills []string
 			for s, k := range rep.SymbolBidKills {

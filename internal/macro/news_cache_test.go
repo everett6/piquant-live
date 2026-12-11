@@ -111,8 +111,8 @@ func TestUnknownCoinHackAndFutureHeadlineDoNotBlock(t *testing.T) {
 	if len(rep.SymbolBidKills) != 0 {
 		t.Fatalf("no bid kill expected, got %v", rep.SymbolBidKills)
 	}
-	if rep.SpreadMultipliers["BTCUSDT"] != 2.5 {
-		t.Fatalf("spreads must still widen, got %v", rep.SpreadMultipliers["BTCUSDT"])
+	if m := rep.SpreadMultipliers["BTCUSDT"]; m > 1 {
+		t.Fatalf("routine news must not widen spreads, got %v", m)
 	}
 	if got := p.GetRecentNews(0); len(got) != 1 {
 		t.Fatalf("the future-dated headline must be dropped, have %d items", len(got))

@@ -498,6 +498,7 @@ type DryRunEngine struct {
 	leverageCtrl  *DynamicLeverageController
 	macroGuardian *macro.MacroGuardian
 	newsPipeline  *macro.NewsPipeline
+	sellOffDone   string // ID of the last massive sell-off headline already flattened for (guarded by mu)
 	trendGate     *TrendGate
 	clockGuard    ClockGuard
 	clockBlocked  atomic.Bool
@@ -2969,6 +2970,15 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if e.newsPipeline != nil {
 		newsRep = e.newsPipeline.Evaluate(now) // not stored per tick: State() and saveCheckpoint evaluate it fresh
 	}
+	if newsRep.SellOff != nil {
+		e.mu.Lock()
+		if e.sellOffDone != newsRep.SellOff.ID { // once per event; the bid kill keeps buys off for the window
+			e.sellOffDone = newsRep.SellOff.ID
+			log.Printf("[NEWS] massive sell-off headline, flattening; no new buys for %v: %q", macro.SellOffWindow, newsRep.SellOff.Title)
+			e.emergencyFlattenLocked("News_Massive_SellOff")
+		}
+		e.mu.Unlock()
+	}
 
 	// Populate full 16-feature microstructure vector and snapshot risk state under e.mu.RLock
 	e.mu.RLock()
@@ -3303,18 +3313,8 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	} else if zBlend < -2.5 {
 		zBlend = -2.5
 	}
-	zNews := 0.0
-	if val, ok := newsRep.SymbolSentiments[strings.ToUpper(symbol)]; ok {
-		zNews = val * 2.0
-	} else if newsRep.MacroSentiment != 0 {
-		zNews = newsRep.MacroSentiment * 1.5
-	}
-	if zNews > 2.5 {
-		zNews = 2.5
-	} else if zNews < -2.5 {
-		zNews = -2.5
-	}
-	zTotal := 0.18*zMom + 0.12*zLeadLag + 0.12*zMeta + 0.10*zOBI + 0.13*zMF + 0.20*zBlend + 0.15*zNews
+	// No news term: headline tone showed no short-horizon edge; news acts only through the sell-off guard.
+	zTotal := 0.18*zMom + 0.12*zLeadLag + 0.12*zMeta + 0.10*zOBI + 0.13*zMF + 0.20*zBlend
 	convictionUp := 1.0 / (1.0 + math.Exp(-1.8*zTotal))
 	if sm.ConvictionOverride > 0 {
 		convictionUp = sm.ConvictionOverride
@@ -3345,12 +3345,6 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if macroSt.SpreadMultiplier > 1.0 {
 		bidOffsetBps *= macroSt.SpreadMultiplier
 		askOffsetBps *= macroSt.SpreadMultiplier
-	}
-
-	// Apply Macro/Micro News Intelligence spread scaling (e.g. 2.5x exploit defense, 1.5x breaking alert)
-	if newsMult, ok := newsRep.SpreadMultipliers[strings.ToUpper(symbol)]; ok && newsMult > 1.0 {
-		bidOffsetBps *= newsMult
-		askOffsetBps *= newsMult
 	}
 
 	// Volatility-Adaptive Entry Spread (Optimal Microstructure Formula):
@@ -3829,7 +3823,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			allowBuy = false
 		}
 		if newsRep.SymbolBidKills[strings.ToUpper(symbol)] {
-			allowBuy = false // Exploit defense: kill bids immediately to avoid toxic falling knife fills!
+			allowBuy = false // Massive sell-off headline: no new buys for macro.SellOffWindow
 		}
 		if blendedSkewBps < -2.0 || sm.Ret5sBps < -3.0 || cbSig.IsAdverseBid || (!sm.BidCooldownUntil.IsZero() && now.Before(sm.BidCooldownUntil)) {
 			allowBuy = false // Toxic cascade defense: do not catch falling knife whether flat or long!

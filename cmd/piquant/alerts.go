@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"piquant-live/internal/alert"
+	"piquant-live/internal/macro"
 	"piquant-live/internal/paper"
 	"piquant-live/internal/trend"
 )
@@ -98,6 +99,11 @@ func watchEngine(ctx context.Context, eng *paper.DryRunEngine, al *alert.Alerter
 		} else if !quietSince.IsZero() {
 			log.Printf("[FEED] market data is back after %s without it", now.Sub(quietSince).Round(time.Minute))
 			quietSince = time.Time{}
+		}
+		if ns := eng.State().NewsSentiment; ns != nil && ns.SellOff != nil {
+			al.Send("selloff-"+ns.SellOff.ID, "News sell-off guard: positions sold, buys paused", fmt.Sprintf(
+				"Headline: %s\nSource: %s at %s\n\nThe paper engine sold its positions and takes no new buys for %v.\n",
+				ns.SellOff.Title, ns.SellOff.Source, ns.SellOff.Timestamp.UTC().Format(time.RFC3339), macro.SellOffWindow))
 		}
 		// 01:15 UTC: the hourly trend pass has recorded the 00:00 close by then, whenever the engine was started.
 		day := now.AddDate(0, 0, -1).Format("2006-01-02") // the day that just closed

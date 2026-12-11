@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,11 +70,12 @@ type NewsItem struct {
 	Summary          string       `json:"summary,omitempty"`
 	Source           string       `json:"source"`
 	URL              string       `json:"url,omitempty"`
-	AffectedSymbols  []string     `json:"affected_symbols"`   // Empty means market-wide
-	SentimentScore   float64      `json:"sentiment_score"`    // [-1.0, +1.0]: positive = bullish, negative = bearish
-	UrgencyScore     float64      `json:"urgency_score"`      // [0.0, 1.0]: how fast market prices in the news
-	ConfidenceScore  float64      `json:"confidence_score"`   // [0.0, 1.0]: NLP classification confidence
-	IsAdverseExploit bool         `json:"is_adverse_exploit"` // True if hack/exploit/critical vulnerability
+	AffectedSymbols  []string     `json:"affected_symbols"`           // Empty means market-wide
+	SentimentScore   float64      `json:"sentiment_score"`            // [-1.0, +1.0]: positive = bullish, negative = bearish
+	UrgencyScore     float64      `json:"urgency_score"`              // [0.0, 1.0]: how fast market prices in the news
+	ConfidenceScore  float64      `json:"confidence_score"`           // [0.0, 1.0]: NLP classification confidence
+	IsAdverseExploit bool         `json:"is_adverse_exploit"`         // True if hack/exploit/critical vulnerability
+	MassiveSellOff   bool         `json:"massive_sell_off,omitempty"` // rare market-wide crash event: the only news that changes trading
 }
 
 // NewsSentimentReport captures aggregated sentiment and risk controls for trading engines.
@@ -84,6 +87,7 @@ type NewsSentimentReport struct {
 	SymbolAskKills    map[string]bool    `json:"symbol_ask_kills"`   // If true, kill asks immediately (burn/short squeeze defense)
 	SpreadMultipliers map[string]float64 `json:"spread_multipliers"` // Dynamic spread expansion multiplier
 	ActiveAlerts      []NewsItem         `json:"active_alerts"`      // Breaking news in active decay window
+	SellOff           *NewsItem          `json:"sell_off,omitempty"` // newest massive sell-off headline within SellOffWindow
 	LastUpdated       time.Time          `json:"last_updated"`
 	FeedsOK           int                `json:"feeds_ok"`        // feeds fetched successfully in the last sync
 	FeedsFailed       int                `json:"feeds_failed"`    // feeds that failed in the last sync
@@ -122,7 +126,74 @@ const (
 	newsEvalCacheTTL = time.Second
 	maxNewsItems     = 500
 	maxNewsClockSkew = 5 * time.Minute
+	// SellOffWindow is how long a massive sell-off headline blocks new buys (crashes play out over hours).
+	SellOffWindow = 4 * time.Hour
 )
+
+// marketWide are the symbols a market-wide headline applies to.
+var marketWide = []string{"BTCUSDT", "BTCUSDC", "ETHUSDT", "SOLUSDT"}
+
+var usdAmount = regexp.MustCompile(`\$\s?(\d+(?:\.\d+)?)\s?(billion|bn|b|million|mn|m)\b`)
+
+// maxUSD returns the largest dollar amount written like "$1.5B" or "$600 million" in lower-case text.
+func maxUSD(lower string) float64 {
+	best := 0.0
+	for _, m := range usdAmount.FindAllStringSubmatch(lower, -1) {
+		v, _ := strconv.ParseFloat(m[1], 64)
+		if m[2][0] == 'b' {
+			v *= 1e9
+		} else {
+			v *= 1e6
+		}
+		best = math.Max(best, v)
+	}
+	return best
+}
+
+// massiveSellOff says whether a headline reports an event of the kind that started market-wide crypto
+// crashes (Mt. Gox 2014, China's ban 2021, UST 2022, FTX 2022, USDC 2023, Bybit 2025). It reads the title
+// only and skips speculation, questions and follow-ups: the guard is for events that just happened.
+// shortcut: keyword rules that cannot be tested on history (the news archive starts inside the holdout);
+// add a rule only for a new kind of crash, never to catch more headlines.
+func massiveSellOff(title string) bool {
+	lower := strings.ToLower(title)
+	norm := normalizeWords(lower)
+	has := func(terms ...string) bool {
+		for _, t := range terms {
+			if containsWord(norm, t) {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.Contains(lower, "?") || has("could", "may", "might", "would", "if", "fear", "fears", "risk", "risks",
+		"threat", "threatens", "warn", "warns", "warning", "why", "how", "what", "whether", "plan", "plans",
+		"returned", "returns", "recovered", "restores", "restart", "reopens", "judge", "court", "charged",
+		"sentenced", "lawsuit", "anniversary", "maintenance", "scheduled") {
+		return false
+	}
+	switch {
+	case has("hack", "hacked", "exploit", "exploited", "drained", "stolen", "theft", "heist") && maxUSD(lower) >= 500e6:
+		return true
+	case has("usdt", "tether", "usdc") && (strings.Contains(norm, " depeg") || has("peg") && has("loses", "lost", "breaks", "broke")):
+		return true
+	case has("binance", "coinbase", "kraken", "bybit", "okx", "bitfinex") &&
+		(has("insolvent", "insolvency", "bankrupt", "bankruptcy", "collapses", "collapsed") ||
+			has("withdrawals") && has("halts", "halted", "suspends", "suspended", "pauses", "paused", "freezes", "frozen")):
+		return true
+	case has("bitcoin", "btc", "crypto", "cryptocurrency", "ethereum", "eth") && has("bans", "banned", "outlaws") &&
+		has("china", "chinese", "u s", "united states", "india", "russia", "eu", "government", "congress"):
+		return true
+	case has("bitcoin", "btc", "ethereum", "eth") && has("51 attack", "double spend", "chain split", "consensus bug"):
+		return true
+	case has("secp256k1", "ecdsa", "elliptic curve", "private keys", "bitcoin encryption", "bitcoin cryptography") &&
+		has("broken", "cracked", "cracks", "breaks", "broke"):
+		return true
+	case has("declares war", "invades", "nuclear strike", "nuclear attack"):
+		return true
+	}
+	return false
+}
 
 // NewNewsPipeline initializes the autonomous macro/micro news intelligence pipeline.
 func NewNewsPipeline(dataDir, syncURL string) *NewsPipeline {
@@ -415,6 +486,7 @@ func (p *NewsPipeline) Analyze(title, summary, source, url string, eventTime tim
 		UrgencyScore:     urgency,
 		ConfidenceScore:  confidence,
 		IsAdverseExploit: isExploit,
+		MassiveSellOff:   massiveSellOff(title),
 	}
 }
 
@@ -472,6 +544,10 @@ func (p *NewsPipeline) evaluate(now time.Time) NewsSentimentReport {
 		if dtSec < 0 {
 			dtSec = 0
 		}
+		if item.MassiveSellOff && dtSec <= SellOffWindow.Seconds() && (rep.SellOff == nil || item.Timestamp.After(rep.SellOff.Timestamp)) {
+			it := item
+			rep.SellOff = &it
+		}
 
 		// Discard items older than 4 half-lives
 		maxAgeSec := 4.0 * 3600.0 // 4 hours
@@ -503,35 +579,20 @@ func (p *NewsPipeline) evaluate(now time.Time) NewsSentimentReport {
 		// 2. Process Micro / Symbol-Specific Scope
 		symbols := item.AffectedSymbols
 		if len(symbols) == 0 {
-			// Universal macro affects all active instruments
-			symbols = []string{"BTCUSDT", "BTCUSDC", "ETHUSDT", "SOLUSDT"}
+			symbols = marketWide // Universal macro affects all active instruments
 		}
-
-		// A coin-specific headline about a coin we do not track must not stop orders in the ones we do.
-		mayKill := item.Scope == ScopeMacro || len(item.AffectedSymbols) > 0
-
 		for _, sym := range symbols {
 			uSym := strings.ToUpper(sym)
 			symbolWeights[uSym] += weight
 			symbolSentSums[uSym] += weight * item.SentimentScore
+		}
+	}
 
-			// Critical Exploit Defense: if a critical hack/exploit occurred within the last 15 minutes,
-			// activate BID KILL immediately to prevent catching toxic falling knife fills!
-			if item.IsAdverseExploit && dtSec <= 900.0 {
-				if mayKill {
-					rep.SymbolBidKills[uSym] = true
-				}
-				rep.SpreadMultipliers[uSym] = math.Max(rep.SpreadMultipliers[uSym], 2.50)
-			} else if item.Impact == ImpactUrgentCritical && dtSec <= 600.0 {
-				rep.SpreadMultipliers[uSym] = math.Max(rep.SpreadMultipliers[uSym], 2.00)
-				if mayKill && item.SentimentScore < -0.50 {
-					rep.SymbolBidKills[uSym] = true
-				} else if mayKill && item.SentimentScore > 0.50 {
-					rep.SymbolAskKills[uSym] = true
-				}
-			} else if item.Impact == ImpactUrgentHigh && dtSec <= 900.0 {
-				rep.SpreadMultipliers[uSym] = math.Max(rep.SpreadMultipliers[uSym], 1.50)
-			}
+	// Sentiment above is display only: the only news that changes trading is a massive sell-off headline,
+	// which stops new buys market-wide (in a crash everything we trade falls together).
+	if rep.SellOff != nil {
+		for _, sym := range marketWide {
+			rep.SymbolBidKills[sym] = true
 		}
 	}
 
@@ -547,18 +608,6 @@ func (p *NewsPipeline) evaluate(now time.Time) NewsSentimentReport {
 		}
 		if rep.SpreadMultipliers[sym] <= 1.0 {
 			rep.SpreadMultipliers[sym] = 1.0
-		}
-	}
-
-	// Cross-Asset Liquidity Contagion:
-	// If any asset suffers a critical exploit (bid kill active), widen correlated asset spreads by 1.35x
-	// to prevent absorbing cascading panic selling spillover.
-	if len(rep.SymbolBidKills) > 0 {
-		commonSymbols := []string{"BTCUSDT", "BTCUSDC", "ETHUSDT", "SOLUSDT"}
-		for _, sym := range commonSymbols {
-			if !rep.SymbolBidKills[sym] {
-				rep.SpreadMultipliers[sym] = math.Max(rep.SpreadMultipliers[sym], 1.35)
-			}
 		}
 	}
 

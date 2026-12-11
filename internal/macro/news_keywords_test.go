@@ -49,3 +49,46 @@ func TestContainsWord(t *testing.T) {
 		}
 	}
 }
+
+func TestMassiveSellOffOnlyForCrashEvents(t *testing.T) {
+	crash := []string{ // the kinds of event behind past market-wide crashes
+		"Bybit hacked: $1.5 billion in ETH stolen from cold wallet",
+		"USDC loses its dollar peg after Silicon Valley Bank exposure",
+		"Tether depegs to $0.95 as redemptions surge",
+		"Binance halts all withdrawals amid insolvency",
+		"Kraken files for bankruptcy",
+		"China bans all crypto transactions and mining",
+		"Russia invades Ukraine, bitcoin tumbles",
+		"Researchers say Bitcoin's secp256k1 keys cracked by quantum computer",
+		"Ethereum suffers consensus bug, chain split on mainnet",
+	}
+	for _, h := range crash {
+		if !massiveSellOff(h) {
+			t.Errorf("crash headline missed: %q", h)
+		}
+	}
+	noise := []string{ // look-alikes that must not move the book
+		"Retailer probes breach as hackers demand $80 million in bitcoin",
+		"Small DeFi protocol drained of $9.9M in exploit",
+		"Bank's $133M hack tops monthly crypto thefts",
+		"How an exchange reopened trading after the $1.5B Bybit hack",
+		"Judge sets deadline to return crypto from exchange hack",
+		"Hacker returns $600M stolen from bridge",
+		"Can AI break Bitcoin's cryptography without quantum computers?",
+		"AI labs found flaw in weaker version of elliptic curve cryptography",
+		"Quantum fears rattle bitcoin as experts warn on encryption",
+		"Regulator to review USD1 stablecoin depeg",
+		"Fed cuts rates by 50 basis points",
+		"Validators halt blockchain to patch security flaw",
+		"Bank bans crypto purchases on credit cards",
+		"Coinbase pauses withdrawals for scheduled maintenance",
+	}
+	for _, h := range noise {
+		if massiveSellOff(h) {
+			t.Errorf("false alarm: %q", h)
+		}
+	}
+	if got := maxUSD("$1.5b and $600 million and $9.9m"); got != 1.5e9 {
+		t.Errorf("maxUSD = %v, want 1.5e9", got)
+	}
+}

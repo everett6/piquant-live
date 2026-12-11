@@ -114,7 +114,7 @@ func TestNewsEndpoints_PostIngest(t *testing.T) {
 	if !resp.Item.IsAdverseExploit {
 		t.Errorf("expected IsAdverseExploit == true for bridge exploit")
 	}
-	if !resp.Report.SymbolBidKills["SOLUSDT"] {
-		t.Errorf("expected SymbolBidKills['SOLUSDT'] == true after exploit ingestion")
+	if resp.Report.SymbolBidKills["SOLUSDT"] {
+		t.Errorf("an $80M exploit is not a massive sell-off and must not block trading")
 	}
 }

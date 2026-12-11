@@ -119,43 +119,31 @@ func TestNewsPipeline_Analyze_NLP(t *testing.T) {
 	}
 }
 
-func TestNewsPipeline_ExploitBidKill_And_SpreadMultiplier(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "news_eval_test_*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	pipeline := NewNewsPipeline(tmpDir, "")
+func TestNewsPipeline_OnlyMassiveSellOffBlocksBuys(t *testing.T) {
+	pipeline := NewNewsPipeline(t.TempDir(), "")
 	now := time.Now().UTC()
 
-	// Ingest a critical exploit on SOL 2 minutes ago
-	exploitTime := now.Add(-2 * time.Minute)
-	pipeline.IngestRawHeadline(
-		"Solana Lending Protocol Exploit: $50M Stolen in Reentrancy Attack",
-		"Security researchers confirm bridge drained and funds moved.",
-		"CertiK Alert",
-		"https://example.com/certik",
-		exploitTime,
-	)
-
+	// A small exploit is shown but changes nothing: no bid kill, no spread widening.
+	pipeline.IngestRawHeadline("Solana Lending Protocol Exploit: $50M Stolen in Reentrancy Attack",
+		"Security researchers confirm bridge drained.", "CertiK Alert", "", now.Add(-2*time.Minute))
 	report := pipeline.Evaluate(now)
-
-	if !report.SymbolBidKills["SOLUSDT"] {
-		t.Errorf("expected SymbolBidKills['SOLUSDT'] == true during active exploit")
+	if len(report.SymbolBidKills) != 0 || report.SellOff != nil {
+		t.Fatalf("small exploit must not block trading: kills=%v sellOff=%v", report.SymbolBidKills, report.SellOff)
 	}
-	if mult, ok := report.SpreadMultipliers["SOLUSDT"]; !ok || mult < 2.50 {
-		t.Errorf("expected SpreadMultiplier >= 2.50 for SOLUSDT, got %.2f", mult)
-	}
-	if report.SymbolBidKills["BTCUSDT"] {
-		t.Errorf("expected SymbolBidKills['BTCUSDT'] == false for Solana-specific exploit")
+	for sym, m := range report.SpreadMultipliers {
+		if m != 1.0 {
+			t.Errorf("no news spread widening expected, %s = %.2f", sym, m)
+		}
 	}
 
-	// Fast-forward 20 minutes (beyond 15m exploit kill window)
-	futureTime := now.Add(20 * time.Minute)
-	reportFuture := pipeline.Evaluate(futureTime)
-	if reportFuture.SymbolBidKills["SOLUSDT"] {
-		t.Errorf("expected SymbolBidKills['SOLUSDT'] == false after 20 minutes elapsed")
+	// A massive one blocks buys market-wide for the whole window, then stops.
+	pipeline.IngestRawHeadline("Binance halts all withdrawals amid insolvency", "", "Wire", "", now.Add(-time.Hour))
+	report = pipeline.Evaluate(now)
+	if report.SellOff == nil || !report.SymbolBidKills["BTCUSDT"] || !report.SymbolBidKills["ETHUSDT"] {
+		t.Fatalf("massive sell-off must block BTC and ETH buys: kills=%v", report.SymbolBidKills)
+	}
+	if later := pipeline.Evaluate(now.Add(SellOffWindow)); later.SellOff != nil || len(later.SymbolBidKills) != 0 {
+		t.Fatalf("guard must end after the window: kills=%v", later.SymbolBidKills)
 	}
 }
 
@@ -314,41 +302,5 @@ func TestNewsPipeline_StablecoinDepeg(t *testing.T) {
 	}
 	if len(item.AffectedSymbols) == 0 {
 		t.Errorf("expected all major symbols affected by stablecoin depeg")
-	}
-}
-
-func TestNewsPipeline_ContagionWidening(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "news_contagion_test_*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	pipeline := NewNewsPipeline(tmpDir, "")
-	now := time.Now().UTC()
-
-	// Exploit only on SOL
-	pipeline.Ingest(NewsItem{
-		ID:               "sol_hack_only",
-		Timestamp:        now.Add(-2 * time.Minute),
-		Scope:            ScopeMicro,
-		Category:         CatExploitHack,
-		Impact:           ImpactUrgentCritical,
-		Title:            "Solana Core Protocol Flash Loan Hack: $75M Drained",
-		AffectedSymbols:  []string{"SOLUSDT"},
-		SentimentScore:   -0.95,
-		UrgencyScore:     0.95,
-		ConfidenceScore:  0.95,
-		IsAdverseExploit: true,
-	})
-
-	rep := pipeline.Evaluate(now)
-	if !rep.SymbolBidKills["SOLUSDT"] {
-		t.Errorf("expected SymbolBidKills['SOLUSDT'] == true")
-	}
-	// BTCUSDT is not hacked, but should receive contagion spread widening (>= 1.35x)
-	btcMult, ok := rep.SpreadMultipliers["BTCUSDT"]
-	if !ok || btcMult < 1.35 {
-		t.Errorf("expected contagion spread multiplier >= 1.35 on BTCUSDT during exploit, got %.2f", btcMult)
 	}
 }

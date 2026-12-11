@@ -120,11 +120,14 @@ such.
 - **Not modelled:** basis swings and exchange failure (for example FTX, 2022).
 - **Command:** `piquant carry`.
 
-### Engine short-horizon core (live on the Pi, entries off)
+### Engine short-horizon core (live on the Pi, paper entries on since 2026-11-30)
 - The microstructure engine (order-book signals, VPIN, inventory skew) measured **zero gross edge**. Its trades lose
   about their cost, roughly 14 bps a round trip (rounds 1–4).
 - Its medium-frequency entries are switched off, and an expectancy breaker (on by default, 50 trades) stops new entries
   once the run's own trades show negative expectancy.
+- News does not steer trades (headline tone showed no edge). The news reader acts only on a rare massive sell-off
+  headline (exchange collapse or withdrawal halt, Tether/USDC depeg, a hack of $500M+, a government ban, war, a broken
+  elliptic curve): the engine sells its positions once, takes no new buys for 4 hours, and emails an urgent alert.
 
 ---
 
