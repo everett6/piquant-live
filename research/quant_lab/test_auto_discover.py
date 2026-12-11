@@ -801,3 +801,19 @@ def test_untraded_rejects_count_as_trials_and_never_reach_the_prompt(tmp_path):
                                "reject_reason": "UNTRADED_GATE: LTC/LINK median_sharpe=-0.4, pos_folds=1/5"}) + "\n")
     assert AD._tested_keys(str(log))[("0.875 + tanh(btc_vrp)", "spot", "overlay")] is True
     assert AD._load_recent_feedback(str(log)) == []
+
+
+def test_prune_moves_only_ideas_whose_check_ran_and_failed(tmp_path, monkeypatch):
+    q = tmp_path / "shadow_candidates.json"
+    q.write_text(json.dumps([{"expr": e, "venue": "spot", "status": "SHADOW_PAPER_ONLY"} for e in ("good", "bad", "odd")]))
+    verdicts = {"good": {"passed": True, "median_fold_sharpe": 0.3},
+                "bad": {"passed": False, "median_fold_sharpe": -0.4, "positive_folds": 1},
+                "odd": {"passed": False, "note": "cannot evaluate on untraded coins"}}
+    monkeypatch.setattr(AD, "untraded_check", lambda ctx, expr, role, costs: verdicts[expr])
+    lab = type("L", (), {"US_SPOT": None, "US_FUTURES": None})
+    with pytest.raises(RuntimeError):
+        AD.prune_shadow_queue(str(q), {"untraded": None, "lab": lab})
+    assert AD.prune_shadow_queue(str(q), {"untraded": {}, "lab": lab}) == (2, 1)
+    assert [e["expr"] for e in json.loads(q.read_text())] == ["good", "odd"]
+    gone = json.loads((tmp_path / "shadow_removed.json").read_text())
+    assert [(e["expr"], e["status"]) for e in gone] == [("bad", "REMOVED_UNTRADED_GATE")]

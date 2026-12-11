@@ -510,6 +510,30 @@ def untraded_check(ctx: dict[str, Any], expr: str, role: str, costs: Any) -> dic
     return res
 
 
+def prune_shadow_queue(shadow_path: str, ctx: dict[str, Any]) -> tuple[int, int]:
+    """Drop queued ideas that fail Gate 5 (added after they were queued). They move, with the check, to
+    shadow_removed.json next to the queue, so their paper record can be rebuilt. Returns (kept, removed)."""
+    if ctx.get("untraded") is None:
+        raise RuntimeError("untraded-coin data missing: refusing to prune the queue")
+    with open(shadow_path, "r", encoding="utf-8") as fh:
+        queue = json.load(fh)
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    keep, gone = [], []
+    for e in queue:
+        costs = ctx["lab"].US_SPOT if e.get("venue") == "spot" else ctx["lab"].US_FUTURES
+        r = untraded_check(ctx, str(e.get("expr", "")), str(e.get("role", "overlay")), costs)
+        if r["passed"] or "note" in r:  # only a check that ran can remove an idea
+            keep.append(e)
+        else:
+            gone.append({**e, "status": "REMOVED_UNTRADED_GATE", "untraded_cv": r, "removed_utc": now})
+    if gone:
+        removed_path = os.path.join(os.path.dirname(os.path.abspath(shadow_path)), "shadow_removed.json")
+        old = json.load(open(removed_path, encoding="utf-8")) if os.path.exists(removed_path) else []
+        _save_json(removed_path, old + gone)  # first: a crash before the next write loses nothing
+        _save_json(shadow_path, keep)
+    return len(keep), len(gone)
+
+
 def probe_venue_latency_ms(url: str = "https://api.exchange.coinbase.com/time", timeout_s: float = 3.0) -> float | None:
     """Measure median HTTP RTT (ms) to Coinbase Exchange so discovery knows its latency regime."""
     samples: list[float] = []
@@ -1915,7 +1939,14 @@ def main() -> None:
                    help="etf: score candidates on a US ETF (see etf_discover.py) instead of BTC/ETH")
     p.add_argument("--etf-target", default="QQQ", help="ETF the signal trades when --asset-class etf")
     p.add_argument("--etf-refresh", action="store_true", help="Re-download the ETF price cache")
+    p.add_argument("--prune-shadow", action="store_true",
+                   help="Drop queued ideas that fail the untraded-coin gate (moved to shadow_removed.json), then exit")
     args = p.parse_args()
+
+    if args.prune_shadow:
+        kept, removed = prune_shadow_queue(args.shadow_path, _load_real_market_context())
+        print(f"shadow queue pruned: kept={kept} removed={removed}")
+        return
 
     if args.asset_class == "etf":
         import etf_discover as ED
