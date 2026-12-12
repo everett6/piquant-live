@@ -22,6 +22,10 @@ cd "$(git rev-parse --show-toplevel)"
 . scripts/pi_host.sh
 PI=$(pi_host) || { echo "Pi not reachable (tried \$PI, raspberrypi.local, the cached and the old address); power-cycle it first" >&2; exit 1; }
 export PATH="$HOME/.local/go/bin:$PATH"
+# The nightly job runs five Python steps in a row; files swapped mid-job would mix two code versions in one night.
+case "$(ssh -o BatchMode=yes "$PI" systemctl show -p ActiveState --value piquant-discover)" in
+  active|activating|deactivating|reloading) echo "piquant-discover is running on the Pi; deploy after it ends" >&2; exit 1 ;;
+esac
 # Build from a clean export of HEAD, so the binary is exactly a pushed commit: uncommitted work (another session's
 # included) neither blocks the deploy nor slips into it.
 if ! git diff --quiet HEAD -- cmd internal go.mod go.sum; then

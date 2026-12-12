@@ -8,6 +8,7 @@ import os
 import pickle
 import re
 import sys
+from collections import Counter
 
 import numpy as np
 
@@ -52,7 +53,7 @@ def evaluate(program_path: str) -> dict:
     feats, known, paper, trend = c["features"], c["known"], c["paper"], c["trend"]
     tries = ok = 0
     kids: set[str] = set()
-    fails = {"none": 0, "invalid": 0, "unrelated": 0, "flat": 0, "copy": 0, "paper_twin": 0, "trend": 0, "error": 0}
+    fails = Counter()
     for parent in c["parents"]:
         pnames = set(re.findall(r"[a-z_][a-z0-9_]*", parent)) & set(AD.FEATURE_FAMILY)
         for seed in SEEDS:
@@ -67,28 +68,17 @@ def evaluate(program_path: str) -> dict:
                 if not child or not isinstance(child, str) or child == parent:
                     fails["none"] += 1
                     continue
-                try:
-                    AD.SafeAlphaEvaluator.validate(child)
-                    sig = AD.SafeAlphaEvaluator.evaluate(child, feats, role="overlay")
-                except Exception:  # noqa: BLE001
-                    fails["invalid"] += 1
-                    continue
                 cnames = set(re.findall(r"[a-z_][a-z0-9_]*", child)) & set(AD.FEATURE_FAMILY)
                 if not (pnames & cnames):  # a mutation keeps something of its parent
                     fails["unrelated"] += 1
                     continue
-                if float(sig.std()) < AD.FLAT_MIN_STD:
-                    fails["flat"] += 1
+                try:
+                    gate, _ = AD.free_gate(child, feats, known, paper, trend)
+                except Exception:  # noqa: BLE001
+                    fails["invalid"] += 1
                     continue
-                s = sig.to_numpy()
-                if AD.closest_twin(s, known)[1] >= AD.NOVELTY_MAX_CORR:
-                    fails["copy"] += 1
-                    continue
-                if AD.closest_twin(s, paper)[1] >= AD.QUEUE_TWIN_MAX_CORR:
-                    fails["paper_twin"] += 1
-                    continue
-                if AD.closest_twin(sig.fillna(1.0).to_numpy(), {"t": trend})[1] >= AD.TREND_MAX_CORR:
-                    fails["trend"] += 1
+                if gate:
+                    fails[gate.split("_GATE")[0].lower()] += 1
                     continue
                 ok += 1
                 kids.add(child)

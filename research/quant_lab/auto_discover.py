@@ -542,7 +542,7 @@ def prune_shadow_queue(shadow_path: str, ctx: dict[str, Any]) -> tuple[int, int]
 
 
 LOOP_TARGET = 5  # distinct paper-queued ideas the nightly loop works toward
-LOOP_MAX_TRIALS = 48  # per night: each CV test is still a charged trial, so the bar for the next idea rises
+LOOP_MAX_TRIALS = 16  # per night: each CV test is a charged trial; at 48 the DSR bar rose 6%/month (46 of 48 failed)
 LOOP_MAX_MINUTES = 150  # inside the unit's 3 h start timeout, leaving time for shadow eval
 
 
@@ -1366,6 +1366,36 @@ def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, f
     return best, rho
 
 
+def free_gate(expr: str, features: pd.DataFrame, queued_sigs: dict[str, np.ndarray],
+              paper_sigs: dict[str, np.ndarray], trend_arr: np.ndarray,
+              role: str = "overlay") -> tuple[str, pd.Series | None]:
+    """The gates that cost no trial, in the nightly loop's order: (reject reason or '', the signal if computed).
+    One copy, so the OpenEvolve harnesses score ideas by the loop's own rules."""
+    try:  # Gate 1: AST safety
+        SafeAlphaEvaluator.validate(expr)
+    except UnsafeExpressionError as exc:
+        return f"AST_GATE: {exc}", None
+    ok_causal, causal_msg = check_causality_sandbox(expr, role=role)  # Gate 2: synthetic future-shock test
+    if not ok_causal:
+        return f"CAUSALITY_GATE: {causal_msg}", None
+    # Gate 2b: novelty, on the signal alone, before any return is seen
+    sig = SafeAlphaEvaluator.evaluate(expr, features, role=role)
+    spread = float(sig.std())
+    if not spread >= FLAT_MIN_STD:  # a flat line has nothing to time, and its NaN correlations pass the gates below
+        return f"FLAT_GATE: size std {spread:.4f} < {FLAT_MIN_STD}, nothing to time (check input scales)", sig
+    twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
+    if rho >= NOVELTY_MAX_CORR:
+        return f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}", sig
+    twin_q, rho_q = closest_twin(sig.to_numpy(), paper_sigs)  # a variant of a paper-tested idea adds nothing
+    if rho_q >= QUEUE_TWIN_MAX_CORR:
+        return f"QUEUE_TWIN_GATE: signal corr {rho_q:.3f} with paper-queued {twin_q[:80]}", sig
+    # Gate 2c: the book already trades trend; an idea that mostly copies it would spend a trial on nothing new
+    _, rho_t = closest_twin(sig.fillna(1.0 if role == "overlay" else 0.0).to_numpy(), {"trend": trend_arr})
+    if rho_t >= TREND_MAX_CORR:
+        return f"TREND_TWIN_GATE: signal corr {rho_t:.3f} with the book's trend position", sig
+    return "", sig
+
+
 def _tested_keys(log_path: str) -> dict[tuple[str, str, str], bool]:
     """(expr, venue, role) of every idea already logged on the locked window -> whether it was charged a trial.
 
@@ -1912,66 +1942,11 @@ def run_discovery(
             state["rejected"] += 1
             continue
         tested[(expr, venue, role)] = False
-        # Gate 1: AST safety
-        try:
-            SafeAlphaEvaluator.validate(expr)
-        except UnsafeExpressionError as exc:
-            res = CandidateResult(
-                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"],
-                accepted=False, reject_reason=f"AST_GATE: {exc}", venue=venue, timestamp_utc=now_iso,
-            )
-            results.append(res)
-            _append_jsonl(log_path, {**asdict(res), "island": island})
-            state["rejected"] += 1
-            continue
-
-        # Gate 2: Synthetic causality future-shock test
-        ok_causal, causal_msg = check_causality_sandbox(expr, role=role)
-        if not ok_causal:
-            res = CandidateResult(
-                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"],
-                accepted=False, reject_reason=f"CAUSALITY_GATE: {causal_msg}", venue=venue, timestamp_utc=now_iso,
-            )
-            results.append(res)
-            _append_jsonl(log_path, {**asdict(res), "island": island})
-            state["rejected"] += 1
-            continue
-
-        # Gate 2b: novelty. Checked on the signal alone, before any return is seen, so a rejection charges no trial.
-        sig = SafeAlphaEvaluator.evaluate(expr, features, role=role)
-        spread = float(sig.std())
-        if not spread >= FLAT_MIN_STD:  # a flat line has nothing to time, and its NaN correlations pass the gates below
+        reason, sig = free_gate(expr, features, queued_sigs, paper_sigs, trend_arr, role=role)
+        if reason:
             res = CandidateResult(
                 expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
-                reject_reason=f"FLAT_GATE: size std {spread:.4f} < {FLAT_MIN_STD}, nothing to time (check input scales)",
-                venue=venue, timestamp_utc=now_iso,
-            )
-            results.append(res)
-            _append_jsonl(log_path, {**asdict(res), "island": island})
-            state["rejected"] += 1
-            continue
-        twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
-        twin_q, rho_q = closest_twin(sig.to_numpy(), paper_sigs)  # a variant of a paper-tested idea adds nothing
-        if rho >= NOVELTY_MAX_CORR or rho_q >= QUEUE_TWIN_MAX_CORR:
-            res = CandidateResult(
-                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
-                reject_reason=(f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}" if rho >= NOVELTY_MAX_CORR
-                               else f"QUEUE_TWIN_GATE: signal corr {rho_q:.3f} with paper-queued {twin_q[:80]}"),
-                venue=venue,
-                timestamp_utc=now_iso,
-            )
-            results.append(res)
-            _append_jsonl(log_path, {**asdict(res), "island": island})
-            state["rejected"] += 1
-            continue
-
-        # Gate 2c: the book already trades trend; an idea that mostly copies it would spend a trial on nothing new
-        _, rho_t = closest_twin(sig.fillna(1.0 if role == "overlay" else 0.0).to_numpy(), {"trend": trend_arr})
-        if rho_t >= TREND_MAX_CORR:
-            res = CandidateResult(
-                expr=expr, source=src, role=role, n_trials_at_eval=state["n_trials"], accepted=False,
-                reject_reason=f"TREND_TWIN_GATE: signal corr {rho_t:.3f} with the book's trend position", venue=venue,
-                timestamp_utc=now_iso,
+                reject_reason=reason, venue=venue, timestamp_utc=now_iso,
             )
             results.append(res)
             _append_jsonl(log_path, {**asdict(res), "island": island})

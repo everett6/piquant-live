@@ -79,23 +79,15 @@ def evaluate(program_path: str, rounds=TRAIN) -> dict:
                 continue
             tested.add(e)
             try:
-                AD.SafeAlphaEvaluator.validate(e)
-                causal = AD.check_causality_sandbox(e, role="overlay")[0]
-                sig = AD.SafeAlphaEvaluator.evaluate(e, c["features"], role="overlay")
+                gate, sig = AD.free_gate(e, c["features"], known, c["paper"], c["trend"])
             except Exception:  # noqa: BLE001
                 fails["invalid"] += 1
                 continue
-            s = sig.to_numpy()
-            gate = ("causal" if not causal else "flat" if not float(sig.std()) >= AD.FLAT_MIN_STD
-                    else "copy" if AD.closest_twin(s, known)[1] >= AD.NOVELTY_MAX_CORR
-                    else "paper_twin" if AD.closest_twin(s, c["paper"])[1] >= AD.QUEUE_TWIN_MAX_CORR
-                    else "trend" if AD.closest_twin(sig.fillna(1.0).to_numpy(), {"t": c["trend"]})[1]
-                    >= AD.TREND_MAX_CORR else "")
             if gate:
-                fails[gate] += 1
+                fails[gate.split("_GATE")[0].lower()] += 1
                 continue
             ok += 1
-            known[e] = s  # a later copy in the same run is not new, as within one night
+            known[e] = sig.to_numpy()  # a later copy in the same run is not new, as within one night
     asked = N * len(rounds)
     return {"combined_score": round(ok / asked, 4), "passed": ok, "asked": asked,
             **{f"fail_{k}": v for k, v in fails.items()}}
