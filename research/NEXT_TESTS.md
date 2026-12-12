@@ -193,3 +193,10 @@
 - Result: 38 programs scored (trials 953 -> 991). Best on 2019-22 (+0.60 fold gain) sat flat 87% of 2023-25 days:
   Sharpe 0.57 vs Q42 1.38, growth 0.28 vs 1.73 %/month; only the drawdown rule passed. Crashed on LTC/LINK. Closed.
 
+
+## PREREG87 (2026-12-11): OpenEvolve trend rule with its own features, forward paper only: SCHEDULED, not run
+- Owner override of "no variants of failed tests" for one rerun of PREREG86, judged only on future days. Evolved on
+  all pre-holdout rows with the 29 discovery features as inputs; fitness fixed (Sharpe of the daily difference, so
+  sitting flat is not rewarded). Trend sleeve alone. Every scored program is a trial.
+- Verdict at 90 active paper days: total return >= the seed's and drawdown no deeper. Pass lets the owner choose a
+  port; fail closes OpenEvolve on the engine for good. Details in `quant_lab/PREREG87.md`.
