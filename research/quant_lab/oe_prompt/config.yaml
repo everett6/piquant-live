@@ -5,6 +5,10 @@
 # Install rule, fixed before the run (2026-12-12): run once. On the 12 held-out rounds (100-111), twice each with an
 # unfixed sampling seed (144 asks a prompt), the best prompt replaces auto_discover._build_alpha_prompt only if it
 # passes at least 1.5x as many ideas as today's prompt. Otherwise today's prompt stays and the result is recorded.
+# 2026-12-12 run (24 iterations, Bonsai-27B Q1_0 on CPU as mutator): best 10/36 on the fixed-seed rounds (seed 3/36).
+# Held out: best 35/144 (16+19) vs today's 29/144 (12+17) = 1.21x < 1.5x. NOT INSTALLED; today's prompt stays.
+# The best only reworded the reject list and moved the focus line to the end; the fixed-seed gain was mostly
+# sampling luck (today's prompt alone scored 6 and 10 of 36 on two unfixed-seed runs of the same rounds).
 max_iterations: 24
 checkpoint_interval: 6
 random_seed: 88
