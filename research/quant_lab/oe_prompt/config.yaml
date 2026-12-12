@@ -9,7 +9,7 @@ max_iterations: 24
 checkpoint_interval: 6
 random_seed: 88
 language: python
-diff_based_evolution: true
+diff_based_evolution: false  # 2026-12-12: Bonsai Q1_0 broke all 4 diffs of the first try; nothing else had scored
 max_code_length: 12000
 llm:
   api_base: "http://127.0.0.1:8091/v1"
@@ -18,7 +18,7 @@ llm:
     - name: "bonsai-27b"
       weight: 1.0
   temperature: 0.7
-  max_tokens: 4096
+  max_tokens: 2500
   timeout: 1500
   retries: 1
 prompt:
