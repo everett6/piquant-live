@@ -9,6 +9,7 @@ import os
 import pickle
 import re
 import sys
+import tempfile
 import urllib.request
 from collections import Counter
 
@@ -42,12 +43,15 @@ def _tokens(text: str) -> int:
 
 
 def evaluate(program_path: str, rounds=TRAIN) -> dict:
-    src = open(program_path, encoding="utf-8").read()
-    frame = _FRAME.match(src)
-    if not frame or frame.groups() != SEED_FRAME:
-        return {"combined_score": 0.0, "error": "code outside the EVOLVE-BLOCK changed"}
+    block = re.search(r"# EVOLVE-BLOCK-START(.*)# EVOLVE-BLOCK-END", open(program_path, encoding="utf-8").read(), re.S)
+    if not block:
+        return {"combined_score": 0.0, "error": "no EVOLVE-BLOCK"}
+    src = SEED_FRAME[0] + block.group(1) + SEED_FRAME[1]  # only the block is kept: nothing else of a rewrite runs
     if err := SB.code_error(src):
         return {"combined_score": 0.0, "error": err}
+    program_path = os.path.join(tempfile.mkdtemp(), "cand.py")
+    with open(program_path, "w", encoding="utf-8") as fh:
+        fh.write(src)
     spec = importlib.util.spec_from_file_location("cand", program_path)
     mod = importlib.util.module_from_spec(spec)
     try:
