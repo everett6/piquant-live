@@ -11,6 +11,10 @@
 #      10 alternating runs of BenchmarkRealDepth20 is at least 10% faster than today's.
 #   3. On the Pi, the repo's BenchmarkFastParseTrade is not more than 2% slower than today's.
 # The delay this can remove is microseconds per frame; the Pi's network path is 10-280 ms (2026-11-18 tuning notes).
+# First try (2026-12-12 10:05) stopped at iteration 21 before anything beat today's code (best 0.99, 3 scored 0):
+# with 2 top programs and 1 diverse one the prompt was ~15.7k tokens of the 16k context, replies were cut at ~725
+# tokens and every diff from iteration 5 on was broken. Restarted once with 1 top program and no diverse one; the
+# install rule above is unchanged.
 max_iterations: 40
 checkpoint_interval: 10
 random_seed: 1212
@@ -25,12 +29,12 @@ llm:
     - name: "qwen3.6-35b-a3b"
       weight: 1.0
   temperature: 0.6
-  max_tokens: 6000
+  max_tokens: 5000
   timeout: 1500
   retries: 1
 prompt:
-  num_top_programs: 2
-  num_diverse_programs: 1
+  num_top_programs: 1
+  num_diverse_programs: 0
   system_message: |
     You make Go byte-parsing kernels faster. The EVOLVE-BLOCK holds parseFastFloat, parseFastUint, parseFastInt,
     unwrapCombinedStream and skipJSONValue from a zero-allocation JSON reader for Binance.US market frames. A
