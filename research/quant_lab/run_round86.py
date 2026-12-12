@@ -79,24 +79,24 @@ def turnover(pos: dict, px: dict, days: pd.DatetimeIndex) -> float:
     return float(sum(s.diff().abs().sum() for s in on_days(pos, px, days).values()) / (len(days) / 365.25))
 
 
-def causality_error(run: SB.Runner, px: dict, full: dict, cuts) -> str | None:
-    """Check 3: positions up to each cut must not change when later rows are added."""
+def causality_error(run: SB.Runner, px: dict, full: dict, cuts, f: pd.DataFrame | None = None) -> str | None:
+    """Check 3: positions up to each cut must not change when later rows are added (f, if given, is cut too)."""
     for cut in cuts:
         part = {c: df[df.index <= cut] for c, df in px.items()}
-        got = run.run(part)
+        got = run.run(part, *(() if f is None else (f[f.index <= cut],)))
         for c in px:
             if not np.allclose(got[c], full[c][:len(part[c])], rtol=0.0, atol=1e-9):
                 return f"check 3: {c} positions up to {cut.date()} change when later rows are added"
     return None
 
 
-def checked_positions(path: str, px: dict, cuts=()) -> dict:
-    """Checks 1-4; raises SB.CheckError on the first failure."""
+def checked_positions(path: str, px: dict, cuts=(), f: pd.DataFrame | None = None) -> dict:
+    """Checks 1-4; raises SB.CheckError on the first failure. PREREG87 passes features f to positions()."""
     if err := SB.code_error(open(path, encoding="utf-8").read()):
         raise SB.CheckError(err)
     with SB.Runner(path) as run:
-        pos = run.run(px)
-        if err := causality_error(run, px, pos, cuts):
+        pos = run.run(px, *(() if f is None else (f,)))
+        if err := causality_error(run, px, pos, cuts, f):
             raise SB.CheckError(err)
     return pos
 

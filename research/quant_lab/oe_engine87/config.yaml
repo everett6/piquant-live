@@ -1,0 +1,57 @@
+# PREREG87: evolves the trend rule with the 29 discovery features as inputs, on the local model, once. Run:
+# python ../run_round87.py --cache, start llama-server with Bonsai-27B on :8091, then:
+# python -m openevolve.cli initial_program.py evaluator.py --config config.yaml
+# Settings are oe_engine's (PREREG86) except the seed (87) and the task text.
+max_iterations: 40
+checkpoint_interval: 10
+random_seed: 87
+language: python
+diff_based_evolution: true
+max_code_length: 6000
+llm:
+  api_base: "http://127.0.0.1:8091/v1"
+  api_key: "local"
+  models:
+    - name: "bonsai-27b"
+      weight: 1.0
+  temperature: 0.7
+  max_tokens: 16384
+  timeout: 900
+  retries: 1
+  reasoning_effort: "medium"   # Bonsai's template rejects "high"
+prompt:
+  num_top_programs: 3
+  num_diverse_programs: 2
+  system_message: |
+    You improve one Python function, positions(px, f), inside the EVOLVE-BLOCK. px is a dict with keys "BTC" and
+    "ETH"; each value is a pandas DataFrame of daily candles, columns o, h, l, c, v, oldest row first (ETH is on BTC's
+    rows). f is a DataFrame of 29 daily features on the same rows (NaN where a feed has no data yet): btc_fund_z20,
+    fund_spread_be (funding), stable_flow_21d, alt_breadth_20d, qqq_ret21, uup_ret21, ust2y_chg_21d,
+    fed_rate_chg_91d (macro), btc_signed_flow5, btc_vpin_1m, eth_vpin_1m, pair_spread_z20, btc_minus_eth_1d,
+    btc_minus_eth_5d (flow), btc_vol20_ann, eth_vol20_ann, vol_ratio_5_20, btc_vol_z20, btc_rv_1m_ann, btc_jump_ratio,
+    btc_vrp, dvol_z20 (volatility), btc_ret1, btc_ret5, btc_ret21, eth_ret5, eth_ret21, btc_sma50_dist,
+    eth_sma50_dist (trend). Each is known at its row's close. Read one with f["name"].to_numpy().
+    Return a dict with keys "BTC" and "ETH"; each value is an array with one number per row in [0, 1]: the share of
+    that coin's trend slot to hold over the next day, decided at that row's close. Long-only spot, at most 1x.
+    The book is the two trend slots (half each); idle cash earns the T-bill rate; trading costs 3 bps a side.
+    Score: the median over five time blocks of the Sharpe ratio of the daily return difference (your book minus the
+    starting rule's book). Being out scores well only when being out beat being in. Score 0 if: the rule uses any
+    later row (a position must not change when later rows are added), a position is outside [0, 1], it raises or
+    runs over 60 s, it trades more than twice as much as the starting rule, or it uses forbidden names: dates or the
+    calendar (index, loc, iloc, at, iat, date, day, month, year, Timestamp, datetime, dt, reset_index, axes and
+    similar), any number above 400, imports, files, eval, exec, open, getattr or dunder names.
+    Available: np, pd, coherence_positions(df, lev=1.0) and r3_fastexit_qd_positions(df, lev=1.0) (the starting
+    rule's two parts, each an array in [0, 1]; pass lev by keyword). Ideas: build your own signals from the features
+    and prices, use them to scale, filter or confirm the starting rule's positions, combine features across
+    families, handle NaN features by falling back to the starting rule. Keep the signature.
+database:
+  num_islands: 2
+  population_size: 60
+  archive_size: 20
+  migration_interval: 10
+  exploitation_ratio: 0.7
+  exploration_ratio: 0.2
+evaluator:
+  timeout: 1500
+  cascade_evaluation: false
+  parallel_evaluations: 1

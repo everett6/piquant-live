@@ -60,13 +60,13 @@ def code_error(src: str) -> str | None:
 _MOD = {}
 
 
-def _call(path: str, px: dict) -> dict:
+def _call(path: str, px: dict, *extra) -> dict:
     if path not in _MOD:
         spec = importlib.util.spec_from_file_location("cand86", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _MOD[path] = mod
-    out = _MOD[path].positions(px)
+    out = _MOD[path].positions(px, *extra)
     return {c: np.array(out[c], dtype=float) for c in px}  # a copy: pandas views are read-only
 
 
@@ -84,10 +84,10 @@ class Runner:
         self.pool.terminate()
         self.pool.join()
 
-    def run(self, px: dict) -> dict[str, np.ndarray]:
-        """Check 4: positions per row, NaN -> 0, each in [0, 1]."""
+    def run(self, px: dict, *extra) -> dict[str, np.ndarray]:
+        """Check 4: positions per row, NaN -> 0, each in [0, 1]. `extra` goes to positions() after px."""
         try:
-            out = self.pool.apply_async(_call, (self.path, px)).get(CALL_LIMIT_S)
+            out = self.pool.apply_async(_call, (self.path, px, *extra)).get(CALL_LIMIT_S)
         except mp.TimeoutError:
             raise CheckError(f"check 4: ran over {CALL_LIMIT_S} s") from None
         except Exception as exc:  # noqa: BLE001 - anything the program raises scores 0
