@@ -1342,7 +1342,6 @@ CV_SHIFTS = 39  # shifted copies per passing overlay: p = (1 + copies at least a
 SHIFT_MIN_BARS = 60
 QUEUE_TWIN_MAX_CORR = 0.70  # vs ideas in the paper queue: its 9 ideas on 2026-12-10 were one (pairwise 0.80-0.99)
 TREND_MAX_CORR = 0.70  # |corr| with the book's trend position; on the Pi's log 23% of tested ideas were above it
-OPENROUTER_RATE_LIMITED = 75  # exit code (EX_TEMPFAIL) the factory reads as "OpenRouter quota used up"
 
 
 def _book_trend(btc: pd.DataFrame, eth: pd.DataFrame) -> pd.Series:
@@ -2221,10 +2220,6 @@ def _run(args: argparse.Namespace) -> None:
         print(f"  openrouter note: {summary['openrouter_note']}")
     if summary["ollama_note"]:
         print(f"  ollama note: {summary['ollama_note']} (fell back to symbolic generator)")
-    or_note = summary.get("openrouter_note") or ""
-    got_or = any(str(r.get("source", "")).startswith("openrouter:") for r in summary["results"])
-    if args.mode == "openrouter" and ("(429)" in or_note or "budget" in or_note) and not got_or:
-        raise SystemExit(OPENROUTER_RATE_LIMITED)  # limited and no model answered: skip until the next UTC day
     if args.mode == "openrouter" and not summary["evaluated"]:
         raise SystemExit("openrouter gave no candidates")  # the unit must show the failure
     for r in summary["results"]:

@@ -65,3 +65,12 @@ def test_paper_ledger_records_from_start_once_and_gives_one_verdict(tmp_path, mo
     first = led["verdict"]
     led = P.record(led, e["px"], e["f"], e["rate"], pd.Timestamp("2021-12-31", tz="UTC"))
     assert led["verdict"] == first
+
+
+def test_a_day_eth_has_not_arrived_for_is_left_for_the_next_night(tmp_path, monkeypatch):
+    px = synth(end="2020-06-30")["px"]
+    px["ETH"] = px["ETH"].iloc[:-1]  # ETH's download for the last day failed
+    monkeypatch.setattr(P.AD, "_load_daily_candles", lambda product, lab_mod, until=None, **k: px[product[:3]])
+    got, f = P.inputs(pd.Timestamp("2020-07-01", tz="UTC"), csv_dir=str(tmp_path))
+    assert got["BTC"].index[-1] == got["ETH"].index[-1] == px["ETH"].index[-1] == f.index[-1]
+    assert got["ETH"]["c"].iloc[-1] == px["ETH"]["c"].iloc[-1]  # a real close, not a copy of the day before

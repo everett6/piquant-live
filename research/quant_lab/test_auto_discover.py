@@ -470,7 +470,7 @@ def test_openrouter_without_candidates_fails_the_step(tmp_path, monkeypatch):
         AD.main()
 
 
-def test_rate_limited_openrouter_exits_75_so_the_factory_can_back_off(monkeypatch):
+def test_rate_limited_openrouter_is_not_retried(monkeypatch):
     def refuse(req, timeout=None):
         raise AD.urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
 
@@ -478,14 +478,6 @@ def test_rate_limited_openrouter_exits_75_so_the_factory_can_back_off(monkeypatc
     monkeypatch.setattr(AD.urllib.request, "urlopen", lambda req, timeout=None: calls.append(1) or refuse(req))
     exprs, note = AD.generate_openrouter_candidates(3, api_key="test-key")
     assert exprs == [] and "rate limited (429)" in note and len(calls) == 1  # no wasted retry
-    monkeypatch.setattr(AD, "run_discovery", lambda **k: {
-        "mode": "openrouter", "venue": "spot", "dry_run_synth": False, "evaluated": 0, "accepted": 0, "rejected": 0,
-        "n_trials_total": 1, "shadow_queue_len": 0, "llamacpp_note": None, "openrouter_note": note,
-        "ollama_note": None, "results": []})
-    monkeypatch.setattr("sys.argv", ["auto_discover.py", "--mode", "openrouter"])
-    with pytest.raises(SystemExit) as exc:
-        AD.main()
-    assert exc.value.code == AD.OPENROUTER_RATE_LIMITED == 75
 
 
 def test_each_hour_asks_for_ideas_from_a_different_group_of_inputs():

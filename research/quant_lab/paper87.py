@@ -33,7 +33,9 @@ ACTIVE_DAYS, MAX_WAIT_DAYS = 90, 365
 def inputs(until: pd.Timestamp, csv_dir: str = "~/piquant-collect/daily_csv") -> tuple[dict, pd.DataFrame]:
     """px (ETH on BTC's rows) and the 29 discovery features, rows from 2019-01-01 to before `until`."""
     btc = _normalize_daily_df(AD._load_daily_candles("BTC-USD", lab, until=until))
-    eth = _normalize_daily_df(AD._load_daily_candles("ETH-USD", lab, until=until)).reindex(btc.index).ffill()
+    eth = _normalize_daily_df(AD._load_daily_candles("ETH-USD", lab, until=until))
+    btc = btc[btc.index <= eth.index[-1]]  # a day ETH has not arrived for waits a night; ffill would freeze ETH on it
+    eth = eth.reindex(btc.index).ffill()
     mm = MF.load_multimodal_csv(os.path.join(os.path.expanduser(csv_dir), "multimodal_1D.csv"))
     f = FS.build_unified_features(btc, eth, multimodal=_normalize_daily_df(mm) if not mm.empty else mm)
     keep = btc.index >= PX_START
