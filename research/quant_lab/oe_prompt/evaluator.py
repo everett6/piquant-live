@@ -9,7 +9,6 @@ import os
 import pickle
 import re
 import sys
-import tempfile
 import urllib.request
 from collections import Counter
 
@@ -49,7 +48,7 @@ def evaluate(program_path: str, rounds=TRAIN) -> dict:
     src = SEED_FRAME[0] + block.group(1) + SEED_FRAME[1]  # only the block is kept: nothing else of a rewrite runs
     if err := SB.code_error(src):
         return {"combined_score": 0.0, "error": err}
-    program_path = os.path.join(tempfile.mkdtemp(), "cand.py")
+    program_path = os.path.join(HERE, "cand.py")  # rewritten each evaluation (gitignored)
     with open(program_path, "w", encoding="utf-8") as fh:
         fh.write(src)
     spec = importlib.util.spec_from_file_location("cand", program_path)
