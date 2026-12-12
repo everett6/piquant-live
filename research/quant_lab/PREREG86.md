@@ -98,3 +98,30 @@ rule make hard to win cheaply.
 - **Fail:** closed. No rerun with another seed, window, fitness, iteration count, model, prompt or coin. The harness
   (`oe_engine/`) stays in the repo for the record.
 - Either way: `run_round86.py` writes `results/round86.json`; this file gets the result once.
+
+## Result (2026-12-11, run once): FAIL, 1 of 10 rules
+Harness `oe_engine/` and `run_round86.py` committed (d6a38c2) before the run; `results/round86.json` is the record.
+OpenEvolve ran 40 iterations on local Bonsai-27B: **K = 38 programs scored** (some iterations gave no usable edit),
+3 stopped by check 4 (they raised), none by checks 1-3. Registered trials 953 -> **991**. DSR N = 1107 + 38 + 240
+(Pi discovery trials on the test day) = 1385. Best on E: program 37, fold-median Sharpe gain +0.60. It is the seed
+rule times a drawdown gate (flat once a 50/50 BTC/ETH index from the first row is 20% below its peak) times a
+3-day cross-coin confirmation.
+
+| On T (2023-01..2025-06) | Variant | Q42 (seed) |
+|---|---|---|
+| Sharpe | 0.57 | 1.38 |
+| Geo monthly | 0.28% | 1.73% |
+| Max drawdown | -7.7% | -14.5% |
+| Days invested | 13% | 59% |
+
+Rules: 1 Sharpe no, 2 growth no, 3 drawdown **yes**, 4 blocks no (2 of 5), 5 bootstrap no (0.10), 6 DSR no (0.008),
+7 shifts no (beat 6 of 39), 8 costs no (50 bps rt: 0.30 vs 1.22; 90: 0.09 vs 1.07), 9 delay no (0.35 vs 0.57 - 0.15),
+10 untraded no (LTC/LINK: the program raised, it assumes both coins have equal row counts; BCH/ETC passed, but see
+below). On E as a whole the variant was also behind Q42 (Sharpe 1.71 vs 1.80; growth 2.0 vs 3.6 %/month).
+
+**What went wrong, for the record (no rerun: closed).** The fitness, a median of per-fold Sharpe gains, rewards
+sitting flat: a flat trend leg leaves only the carry leg and T-bill cash, a near-riskless stream whose fold Sharpe is
+huge (T blocks +85 and +37; BCH/ETC folds up to +1989). Evolution found "stay out after the 2021 top"; ETH never
+regained it in T, so the rule sat out the 2023-25 rally. Lesson for any later test: score fold gains on excess
+return per unit of a common risk (or the Sharpe of the return difference), never a difference of per-fold Sharpes
+when one book can go flat. The prediction (FAIL) held. Q42 and the engine are unchanged.

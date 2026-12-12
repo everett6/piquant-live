@@ -1,0 +1,166 @@
+{
+  "prereg": "PREREG86",
+  "k_scored": 38,
+  "n_trials": 991,
+  "scores": [
+    0.0,
+    0.0126,
+    -0.0132,
+    0.1333,
+    -0.1685,
+    0.0,
+    -0.4777,
+    0.0,
+    -0.0222,
+    -0.0132,
+    0.3495,
+    -0.1918,
+    0.3495,
+    0.4575,
+    -0.0132,
+    0.4575,
+    0.0,
+    0.0,
+    -0.0182,
+    0.4575,
+    -0.0156,
+    0.4575,
+    0.476,
+    0.4575,
+    0.476,
+    0.5151,
+    0.477,
+    0.515,
+    0.5149,
+    0.5151,
+    0.5149,
+    0.5151,
+    0.5194,
+    0.3682,
+    0.477,
+    0.515,
+    0.5985,
+    0.5151
+  ],
+  "check_stops": {
+    "check 4": 3
+  },
+  "best": {
+    "n": 36,
+    "e_score": 0.598463,
+    "block": "\ndef positions(px):\n    \"\"\"Drawdown gate + cross-coin confirmation: cut as combined DD grows 6%->20%.\n    Softly reduce a coin's slot when the other coin trends against it.\"\"\"\n    cb = px[\"BTC\"][\"c\"].to_numpy()\n    ce = px[\"ETH\"][\"c\"].to_numpy()\n    rb = np.zeros_like(cb); rb[1:] = cb[1:]/cb[:-1]-1\n    re = np.zeros_like(ce); re[1:] = ce[1:]/ce[:-1]-1\n    r = 0.5*(rb+re)\n    cum = np.cumprod(1.0+r)\n    dd = (cum - np.maximum.accumulate(cum)) / np.maximum.accumulate(cum)\n    ds = np.clip((dd+0.20)/0.14, 0.0, 1.0)\n    sm = np.empty(len(ds)); sm[0] = ds[0]; sm[1:] = (ds[1:]+ds[:-1])/2\n    k3 = np.ones(3)/3\n    rb3 = np.zeros_like(rb); rb3[2:] = np.convolve(rb, k3, \"valid\")\n    re3 = np.zeros_like(re); re3[2:] = np.convolve(re, k3, \"valid\")\n    cf_btc = 0.5 + 0.5*np.sign(re3)\n    cf_eth = 0.5 + 0.5*np.sign(rb3)\n    co_btc = np.asarray(coherence_positions(px[\"BTC\"],1.0),float)\n    fe_btc = np.asarray(r3_fastexit_qd_positions(px[\"BTC\"],1.0),float)\n    co_eth = np.asarray(coherence_positions(px[\"ETH\"],1.0),float)\n    fe_eth = np.asarray(r3_fastexit_qd_positions(px[\"ETH\"],1.0),float)\n    return {\"BTC\": np.clip(0.5*(co_btc+fe_btc)*sm*cf_btc, 0.0, 1.0),\n            \"ETH\": np.clip(0.5*(co_eth+fe_eth)*sm*cf_eth, 0.0, 1.0)}\n"
+  },
+  "pi_discovery_trials": 240,
+  "n_dsr": 1385,
+  "test_window": [
+    "2023-01-01",
+    "2025-06-30"
+  ],
+  "checks": {
+    "1_sharpe": false,
+    "2_geo": false,
+    "3_dd": true,
+    "4_blocks_4of5": false,
+    "5_bootstrap_95": false,
+    "6_dsr_0.80": false,
+    "7_shifts_38of39": false,
+    "8_costs": false,
+    "9_delay": false,
+    "10_untraded": false,
+    "PASS": false
+  },
+  "T": {
+    "variant": {
+      "geo_monthly_pct": 0.2840137444760857,
+      "max_dd_pct": -7.702879461163581,
+      "sharpe": 0.5655089670693677,
+      "calmar": 0.44245336447186173,
+      "worst_month_pct": -3.906336375574952
+    },
+    "q42": {
+      "geo_monthly_pct": 1.7312581768699258,
+      "max_dd_pct": -14.52779992240636,
+      "sharpe": 1.3776914710183847,
+      "calmar": 1.4300236948058107,
+      "worst_month_pct": -4.253904719297318
+    }
+  },
+  "E": {
+    "variant": {
+      "geo_monthly_pct": 2.042903877307192,
+      "max_dd_pct": -11.440142328738911,
+      "sharpe": 1.7092540827287732,
+      "calmar": 2.1428795047507654,
+      "worst_month_pct": -1.6783020236331894
+    },
+    "q42": {
+      "geo_monthly_pct": 3.5883131245679074,
+      "max_dd_pct": -19.366993677189726,
+      "sharpe": 1.8001560821644338,
+      "calmar": 2.2233578537039693,
+      "worst_month_pct": -6.426487819017132
+    }
+  },
+  "blocks_sharpe_gain": [
+    85.50946868108562,
+    37.46714671152567,
+    -1.146436307238416,
+    -0.358129450241352,
+    -2.1834894527296673
+  ],
+  "bootstrap_share": 0.10025,
+  "dsr": 0.00752305964421518,
+  "shifts": {
+    "real_gain": -0.812182503949017,
+    "beaten_of_39": 6,
+    "max": 1.1526651021276981,
+    "mean": -0.211716951056258
+  },
+  "costs_sharpe": {
+    "50": {
+      "variant": 0.3008093584586058,
+      "q42": 1.2231264269195994
+    },
+    "90": {
+      "variant": 0.08673351938937503,
+      "q42": 1.0684439859710573
+    }
+  },
+  "delay_sharpe": 0.3484152304916381,
+  "untraded": {
+    "LTC/LINK": {
+      "passed": false,
+      "error": "check 4: raised ValueError: operands could not be broadcast together with shapes (2373,) (2196,) "
+    },
+    "BCH/ETC": {
+      "fold_gains": [
+        -0.49534397944717523,
+        1.0507408485100134,
+        47.912968614906035,
+        1989.465775538601,
+        251.08310490960935
+      ],
+      "median": 47.912968614906035,
+      "positive": 4,
+      "passed": true
+    }
+  },
+  "corr_with_seed": {
+    "E": 0.5140678430174972,
+    "T": 0.3237632568982796
+  },
+  "turnover_per_year": {
+    "E": {
+      "variant": 48.186227120590814,
+      "q42": 28.061896102666033
+    },
+    "T": {
+      "variant": 26.385671451813504,
+      "q42": 32.70487276459635
+    }
+  },
+  "share_invested_T": {
+    "variant": 0.1288377192982456,
+    "q42": 0.5921052631578947
+  }
+}

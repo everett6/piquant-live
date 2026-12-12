@@ -184,10 +184,12 @@
   `scripts/merge_desktop_ticks.py` fills Pi gaps from the desktop's files. The desktop was itself switched off from
   2026-11-13 07:00 to 22:57 UTC, so it would not have covered most of this gap.
 
-## PREREG86 (2026-12-11): OpenEvolve rewrites Q42's trend rule: SCHEDULED, not run
+## PREREG86 (2026-12-11): OpenEvolve rewrites Q42's trend rule: FAIL (1 of 10 rules)
 - Owner asked to run OpenEvolve on the main engine too. One Python position rule for BTC/ETH (spot, long only, <= 1x)
   replaces Q42's `dual_1x` trend legs; carry, taper and costs fixed. Evolved on 2019-2022 only (local Bonsai-27B,
   40 iterations, $0), judged once on 2023-01..2025-06 plus LTC/LINK and BCH/ETC with ten rules. Holdout stays sealed.
 - Every program scored on returns is a trial (at most 41). Pass earns a shadow paper ledger only; an engine change
   needs 90 held days ahead of Q42 and the owner's OK. Details in `quant_lab/PREREG86.md`.
+- Result: 38 programs scored (trials 953 -> 991). Best on 2019-22 (+0.60 fold gain) sat flat 87% of 2023-25 days:
+  Sharpe 0.57 vs Q42 1.38, growth 0.28 vs 1.73 %/month; only the drawdown rule passed. Crashed on LTC/LINK. Closed.
 
