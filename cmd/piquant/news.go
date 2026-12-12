@@ -80,6 +80,7 @@ func runNews(ctx context.Context, args []string) error {
 		return nil
 	}
 
+	pipeline.Sync(ctx) // fetch the live feeds once: the cache alone is empty where no engine runs
 	renderNewsDashboard(pipeline, *limit)
 
 	if !*watch {

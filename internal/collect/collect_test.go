@@ -208,3 +208,28 @@ func TestBackfillGDELT_AbortsAfterConsecFailures(t *testing.T) {
 		t.Fatalf("calls = %d, want 8", calls.Load())
 	}
 }
+
+func TestHTTPGetRetriesARefusedFeedWithTheOtherUserAgent(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if strings.Contains(r.UserAgent(), "Mozilla") { // what CoinDesk did on 2026-12-12
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte("<rss/>"))
+	}))
+	defer srv.Close()
+	body, code, err := httpGet(context.Background(), srv.Client(), srv.URL, 1<<10)
+	if err != nil || code != http.StatusOK || string(body) != "<rss/>" || hits.Load() != 2 {
+		t.Fatalf("got %q %d %v after %d requests", body, code, err, hits.Load())
+	}
+	hits.Store(0)
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNotFound) // not a refusal: no second request
+	})
+	if _, code, _ = httpGet(context.Background(), srv.Client(), srv.URL, 1<<10); code != http.StatusNotFound || hits.Load() != 1 {
+		t.Fatalf("404: code %d after %d requests", code, hits.Load())
+	}
+}

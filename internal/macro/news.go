@@ -333,10 +333,14 @@ func (p *NewsPipeline) Analyze(title, summary, source, url string, eventTime tim
 		kw("flash loan attack") || kw("private key compromise") ||
 		kw("oracle manipulation") || kw("sandwich attack")
 
-	isMicroUpgrade := kw("halving") || kw("upgrade") ||
-		kw("hard fork") || kw("pectra") ||
-		kw("dencun") || stem("eip-") ||
-		kw("mainnet launch")
+	// Title only: an upgrade named in passing in a summary does not make the news an upgrade (a "price may drop"
+	// headline whose summary mentioned an upgrade scored +0.70 on 2026-12-12).
+	normTitle := normalizeWords(strings.ToLower(title))
+	tkw := func(term string) bool { return containsWord(normTitle, term) }
+	isMicroUpgrade := tkw("halving") || tkw("upgrade") ||
+		tkw("hard fork") || tkw("pectra") ||
+		tkw("dencun") || strings.Contains(normTitle, " eip ") ||
+		tkw("mainnet launch")
 
 	isExchangeAction := kw("delist") || kw("delisting") ||
 		kw("trading halted") || kw("suspends withdrawal") ||
@@ -440,8 +444,10 @@ func (p *NewsPipeline) Analyze(title, summary, source, url string, eventTime tim
 		}
 	} else {
 		// Generic NLP Polarity Counting
-		posWords := []string{"rally", "surge", "bull", "gain", "high", "adoption", "partnership", "invest", "accumulate", "record"}
-		negWords := []string{"crash", "dump", "bear", "loss", "low", "fud", "fear", "liquidat", "bankrupt", "insolvent"}
+		posWords := []string{"rally", "surge", "bull", "gain", "high", "adoption", "partnership", "invest", "accumulate", "record",
+			"jump", "soar", "climb"}
+		negWords := []string{"crash", "dump", "bear", "loss", "low", "fud", "fear", "liquidat", "bankrupt", "insolvent",
+			"drop", "plunge", "slump", "tumble", "sink"}
 		posCount := 0
 		negCount := 0
 		for _, w := range posWords {

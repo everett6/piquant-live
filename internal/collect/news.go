@@ -120,13 +120,26 @@ func parseRSS(body []byte, feed string, now time.Time) ([]NewsRow, error) {
 	return rows, nil
 }
 
-func httpGet(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, int, error) {
+// userAgents are generic client names (no personal contact details). Some feeds refuse the browser-like one
+// (CoinDesk answered 429 to it on 2026-12-12) and others the bare one (CryptoSlate), so a refusal retries once.
+var userAgents = [...]string{"Mozilla/5.0 (compatible; PiQuant-Research/1.0)", "PiQuant-Research/1.0"}
+
+func httpGet(ctx context.Context, client *http.Client, url string, limit int64) (body []byte, code int, err error) {
+	for _, ua := range userAgents {
+		body, code, err = httpGetAs(ctx, client, url, limit, ua)
+		if err != nil || (code != http.StatusTooManyRequests && code != http.StatusForbidden) {
+			break
+		}
+	}
+	return body, code, err
+}
+
+func httpGetAs(ctx context.Context, client *http.Client, url string, limit int64, ua string) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	// Generic client name; no personal contact details are sent to third parties.
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; PiQuant-Research/1.0)")
+	req.Header.Set("User-Agent", ua)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err

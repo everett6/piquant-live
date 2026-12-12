@@ -21,6 +21,8 @@ func TestAnalyze_WholeWordMatching(t *testing.T) {
 		{"Bitcoin rally pushes price to record high", "", false, +1},
 		{"Crypto liquidations top $1B as market slides", "", false, -1},
 		{"EIP-7702 upgrade goes live on Ethereum mainnet", "", false, +1},
+		{"Scaramucci says Bitcoin's price may drop into the low-$30,000 range: Report", // 2026-12-12 Cointelegraph
+			"As Bitcoin faces a crisis, a post-quantum and post-AI upgrade is being explored.", false, -1},
 	}
 	for _, c := range cases {
 		it := p.Analyze(c.title, c.summary, "test", "", now)
