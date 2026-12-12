@@ -1160,7 +1160,7 @@ func (s *Server) handleClusterTopology(w http.ResponseWriter, r *http.Request) {
 
 	// rtt_micros 0 means "not measured"; host health is in the peer list, not here.
 	writeJSON(w, http.StatusOK, map[string]any{
-		"link_protocol":        "PQLK-Binary-64B",
+		"link_protocol":        "none", // no inter-Pi link runs; the PQLK prototype was never wired in and was deleted
 		"rtt_micros":           snap.LinkRTTMicros,
 		"pi5_tasks":            pi5Tasks,
 		"pi3b_delegated_tasks": pi3bTasks,

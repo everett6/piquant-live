@@ -155,7 +155,7 @@ The Go runtime garbage collector (GC) introduces stop-the-world (STW) pauses of 
 - `ringbuffer.SPSC`: Lock-free single-producer single-consumer queues using atomic cursors and `runtime.Gosched()` spinning.
 - **Fixed-Point Arithmetic:** Prices (`event.PriceScale = 1e9`) and quantities (`event.QtyScale = 1e8`) remain fixed-point `int64` throughout order book reconstruction, eliminating floating-point rounding.
 
-### 64-Byte Cache Line Isolation (`PQLK`)
+### 64-Byte Cache Line Isolation
 Cortex-A76 L1/L2 data cache lines are exactly 64 bytes. If Core 2 (ingestion) and Core 3 (quoting) modify variables on the same 64-byte line, CPU hardware cache coherency triggers **false sharing**, stalling execution pipelines for 80–120 clock cycles. PiQuant pads all inter-core queues and telemetry structs with explicit `[56]byte` and `[64]byte` buffers.
 
 ### ARM64 NEON SIMD Dot Product (`Dot16`)

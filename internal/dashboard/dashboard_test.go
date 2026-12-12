@@ -660,8 +660,8 @@ func TestClusterTopology(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &topo); err != nil {
 		t.Fatalf("failed to parse /api/cluster/topology: %v", err)
 	}
-	if proto, ok := topo["link_protocol"].(string); !ok || proto != "PQLK-Binary-64B" {
-		t.Fatalf("expected link_protocol 'PQLK-Binary-64B', got %v", topo["link_protocol"])
+	if proto, ok := topo["link_protocol"].(string); !ok || proto != "none" {
+		t.Fatalf("expected link_protocol 'none', got %v", topo["link_protocol"])
 	}
 	if mode, ok := topo["delegation_mode"].(string); !ok || mode != "STANDALONE_PI5_FAILOVER" {
 		t.Fatalf("expected initial mode 'STANDALONE_PI5_FAILOVER', got %v", mode)

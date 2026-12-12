@@ -1185,10 +1185,10 @@ const indexHTML = `<!doctype html>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <div>
             <h2 style="margin:0">Dual-Pi Cooperative Topology &amp; Asymmetric Task Delegation</h2>
-            <div class="meta" style="margin-top:2px">PQLK 64-Byte Cache-Line Aligned Binary Protocol &bull; Link RTT &bull; Work-Stealing ARM64 &harr; ARMv7 Scheduler</div>
+            <div class="meta" style="margin-top:2px">Task split between the Pis &bull; no direct Pi-to-Pi link runs</div>
           </div>
           <div class="pills">
-            <span class="pill ok" id="topProtoPill">Protocol: PQLK-Binary-64B</span>
+            <span class="pill info" id="topProtoPill">Link: none</span>
             <span class="pill info" id="topRttPill">RTT: -</span>
             <span class="pill ok" id="topModePill">Mode: -</span>
           </div>
