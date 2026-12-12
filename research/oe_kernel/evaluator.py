@@ -22,6 +22,7 @@ GO = os.path.expanduser("~/.local/go/bin/go")
 BENCH_CPUS = "20-23"  # llama-server runs under taskset -c 0-15
 RUNS = 5
 BENCH = "^BenchmarkRealDepth20$"
+PI_BENCH = "^(BenchmarkRealDepth20|BenchmarkFastParseTrade)$"  # pi_check.sh: install checks 2 and 3
 # Compile-time is the sandbox: these are the only ways a block could reach past its fixed imports or run on its own.
 BANNED = re.compile(r"\bimport\b|//\s*go:|\bunsafe\b|\bfunc\s+init\b|\bpackage\b|\bgo\s+(func\b|\w+\s*\()|\bC\.")
 START = "// parseFastFloat converts ASCII numeric bytes into a float64 with 0 allocations.\nfunc parseFastFloat"

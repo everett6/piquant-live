@@ -1,0 +1,52 @@
+# OpenEvolve on the execution path: AdaHedgeEnsemble.UpdateAndCombine, called twice per market event by the Pi's
+# paper engine (evaluator.py says how it is scored; today's code scores ~1.0, planted bugs score 0).
+# Install rule, fixed before the run (2026-12-12). Run once, 40 iterations. The best program replaces the block in
+# internal/models/common/meta_hedge.go only if ALL of these hold, else today's code stays and the result is recorded:
+#   1. exec_test.go passes, FuzzEvolvedHedgeMatchesToday finds no difference in 120 s of `go test -fuzz`, and the
+#      repo's full `go test ./...` passes with it installed.
+#   2. On the Pi (pi_check.sh: arm64 test binaries, cores 0-1, nice, best of 10 alternating runs),
+#      BenchmarkUpdateAndCombine is at least 10% faster than today's.
+#   3. On the Pi, internal/paper's BenchmarkProcessMarketEvent with it installed is not more than 2% slower.
+# max_tokens 8000: the kernel run lost 24 of 40 replies at 5000 (prompt here is ~5k of the 16k context).
+max_iterations: 40
+checkpoint_interval: 10
+random_seed: 1212
+language: go
+file_suffix: ".go"
+diff_based_evolution: true
+max_code_length: 20000
+llm:
+  api_base: "http://127.0.0.1:8093/v1"
+  api_key: "local"
+  models:
+    - name: "qwen3.6-35b-a3b"
+      weight: 1.0
+  temperature: 0.6
+  max_tokens: 8000
+  timeout: 1500
+  retries: 1
+prompt:
+  num_top_programs: 1
+  num_diverse_programs: 0
+  system_message: |
+    You make Go numeric code faster. The EVOLVE-BLOCK holds Combine and UpdateAndCombine of an AdaHedge ensemble
+    that blends 7 model forecasts; a trading engine calls UpdateAndCombine twice per market event. Time per call
+    is the score. Hard rules (a candidate that breaks any scores 0):
+    - Every result and every struct field must have the same float64 bits as today's code for EVERY input,
+      including NaN, +-Inf, signed zero, a zero-value struct and NumExperts or Decay out of range. So keep each
+      floating-point operation and its order; math.Exp, math.Log, math.Max and math.Min stay as they are.
+    - Keep both signatures. Zero heap allocations. Only the math package. No unsafe, init, goroutines or //go:.
+    - Reply with one or two small SEARCH/REPLACE blocks, not a rewrite of the whole block.
+    Ideas that are safe: merge loops that run over the same k; skip the weight-sum check when Steps > 0 only if
+    the result stays identical; avoid recomputing values that cannot change between uses.
+database:
+  num_islands: 2
+  population_size: 40
+  archive_size: 15
+  migration_interval: 10
+  exploitation_ratio: 0.7
+  exploration_ratio: 0.2
+evaluator:
+  timeout: 600
+  cascade_evaluation: false
+  parallel_evaluations: 1

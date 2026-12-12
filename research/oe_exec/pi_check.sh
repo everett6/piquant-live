@@ -1,0 +1,1 @@
+../oe_kernel/pi_check.sh
