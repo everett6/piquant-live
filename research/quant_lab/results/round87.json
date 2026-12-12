@@ -1,0 +1,53 @@
+{
+  "prereg": "PREREG87",
+  "k_scored": 36,
+  "n_trials": 1027,
+  "scores": [
+    0.0,
+    -0.2035,
+    -1.2732,
+    -0.9036,
+    0.0,
+    0.2044,
+    0.0,
+    -0.8922,
+    0.183,
+    0.0,
+    0.0,
+    0.0,
+    0.2044,
+    0.0,
+    0.0,
+    0.0,
+    -0.8014,
+    0.0,
+    0.0,
+    -0.3545,
+    0.2044,
+    0.1429,
+    1.0924,
+    1.2071,
+    0.0,
+    1.2071,
+    1.0924,
+    0.2694,
+    1.0924,
+    1.2071,
+    0.0,
+    1.2071,
+    1.0601,
+    0.0,
+    1.2071,
+    0.0
+  ],
+  "check_stops": {
+    "check 4": 5,
+    "cannot read the block": 1
+  },
+  "best": {
+    "n": 23,
+    "fitness": 1.207065,
+    "block": "\ndef positions(px, f):\n    \"\"\"Base book: de-risk in downtrends/high vol, add slight tilt in uptrends/low vol.\"\"\"\n    out = {}\n    for c, df in px.items():\n        p = \"btc\" if c == \"BTC\" else \"eth\"\n        b = 0.5*(np.asarray(coherence_positions(df,lev=1.0),dtype=float)+np.asarray(r3_fastexit_qd_positions(df,lev=1.0),dtype=float))\n        r = np.nan_to_num(f[p+\"_ret21\"].to_numpy(dtype=float),nan=0)\n        v = np.nan_to_num(f[p+\"_vol20_ann\"].to_numpy(dtype=float),nan=0)\n        cut = 0.1*np.clip(-r,0,1)*np.clip(v-0.7,0,1)\n        add = 0.02*np.clip(r,0,1)*np.clip(1-v,0,1)\n        out[c] = np.clip(b-cut+add,0,1)\n    return out\n"
+  },
+  "status": "to forward paper (paper87.py); verdict at 90 active days"
+}

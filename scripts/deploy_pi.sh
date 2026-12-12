@@ -136,7 +136,7 @@ $SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/results ~/PiQuant/piqua
 # import can never be left behind.
 # run_round17/18 are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone). Not dq_ticks:
 # it runs on import (no __main__ guard), so the import check below would execute it.
-ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18"
+ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18 paper87"
 mapfile -t SYNC < <(cd "$WORK/research/quant_lab" && python3 - $ENTRY <<'PY'
 import ast, os, sys
 local = {f[:-3] for f in os.listdir(".") if f.endswith(".py")}
@@ -159,13 +159,17 @@ for m in sorted(seen):
 PY
 )
 scp -q -o BatchMode=yes "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
+# PREREG87's paper step: the program sandbox and the two rules it records (subfolders the import walk cannot see).
+$SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/oe_engine ~/PiQuant/piquant-live/research/quant_lab/oe_engine87"
+scp -q -o BatchMode=yes "$WORK/research/quant_lab/oe_engine/sandbox.py" "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine/"
+scp -q -o BatchMode=yes "$WORK"/research/quant_lab/oe_engine87/*_program.py "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine87/"
 # Frozen pre-holdout candles of coins the owner does not trade (auto_discover Gate 5).
 scp -q -o BatchMode=yes "$WORK"/research/quant_lab/data/*_1D.csv "$PI:PiQuant/piquant-live/research/quant_lab/data/"
 [ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && scp -q -o BatchMode=yes "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
-# The nightly piquant-discover job runs these four: if they don't import, fail here, not at 16:35.
+# The nightly piquant-discover job runs these five: if they don't import, fail here, not at 16:35.
 PYBIN='~/prereg22-env/bin/python3'
 QL='~/PiQuant/piquant-live/research/quant_lab'
-if ! $SSH "cd $QL && $PYBIN -c 'import auto_discover, shadow_paper_eval, refresh_daily_csv, resting_paper'"; then
+if ! $SSH "cd $QL && $PYBIN -c 'import auto_discover, shadow_paper_eval, refresh_daily_csv, resting_paper, paper87'"; then
   echo "ERROR: the nightly research scripts do not import on the Pi" >&2
   exit 1
 fi

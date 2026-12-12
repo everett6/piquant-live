@@ -25,6 +25,8 @@ ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/qu
 # 150 min, or two idle rounds; OpenRouter only within its daily request budget.
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --loop --venue spot --n-candidates 6 --llama-threads 2'
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/shadow_paper_eval.py'
+# PREREG87 (owner override, paper only): records the evolved trend rule and the seed on each new daily close.
+ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/paper87.py'
 ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/resting_paper.py'
 
 [Install]

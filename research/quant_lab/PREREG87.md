@@ -60,3 +60,16 @@ If 365 calendar days pass with fewer than 90 active days: no verdict, closed. Re
 ## Prediction
 Fitness > 0 (very likely: 40 tries on known data). Forward: about a coin flip, slightly worse, since the seed already
 passed many tests and the candidate is fitted to the same years.
+
+## Evolution result (2026-12-11, run once): to forward paper; verdict pending
+Harness committed (77967a1) before the run; `results/round87.json` is the record. OpenEvolve ran 40 iterations on local
+Bonsai-27B: **K = 36 programs scored**, 6 stopped by checks (5 raised, 1 unreadable), 15 beat the seed. Registered
+trials 991 -> **1027**. Best: program 24, fitness **+1.21** (median fold Sharpe of the daily difference). It is the seed
+minus a small cut when a coin's 21-day return is negative and its 20-day volatility is above 70% a year, plus a smaller
+add in calm uptrends (`oe_engine87/best_program.py`). It goes to the nightly paper record (`paper87.py`).
+
+**Reported, not judged:** the change is tiny. On the evolution rows its positions differ from the seed's by 0.05% on
+average (at most 1.8%); its sleeve made +0.09% a year more (56.07% vs 55.98%), Sharpe 1.485 vs 1.484. The fitness
+rewards a consistent difference, however small, so evolution found a near-copy of the seed. The forward comparison will
+therefore be decided by hundredths of a percent; a pass would show no economic difference, and porting it would change
+nothing that matters. The rules stand as written.
