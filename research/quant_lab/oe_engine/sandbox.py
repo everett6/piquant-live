@@ -10,10 +10,12 @@ import re
 import numpy as np
 
 # Check 1: no files, network, eval, imports or lab/evaluator/cache names (oe_mutate's list without pandas, which the
-# rule may use, plus numpy/pandas file readers and dunder names, which reach the same places).
+# rule may use, plus numpy/pandas file readers and writers and dunder names, which reach the same places).
 BANNED = re.compile(
     r"\b(open|exec|eval|compile|__import__|import|globals|locals|vars|getattr|setattr|delattr|breakpoint|input|"
-    r"subprocess|os|sys|socket|urllib|requests|pickle|read_\w+|load\w*|fromfile|genfromtxt|memmap|DataSource|"
+    r"subprocess|os|sys|socket|urllib|requests|pickle|read_\w+|load\w*|fromfile|fromregex|genfromtxt|memmap|"
+    r"DataSource|tofile|save\w*|dump\w*|to_(?:csv|pickle|parquet|json|excel|hdf|sql|feather|xml|stata|orc|html|"
+    r"latex|markdown|string|clipboard)|"
     r"HDFStore|ExcelFile|io|lib|evaluate\w*|_evaluate\w*|_load\w*|lab|cache|run_round\w*|auto_discover|AD|"
     r"sandbox|strategies\w*|__\w+__)\b")
 # Check 2: no calendar. The registered names, then other ways to the dates (stricter, same intent).

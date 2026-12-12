@@ -35,7 +35,11 @@ def test_code_checks_block_files_calendar_big_numbers_and_imports():
                       ("def positions(px):\n    return {c: d.__class__ for c, d in px.items()}", "check 1"),
                       ('def positions(px):\n    return {c: d["c"].index for c, d in px.items()}', "check 2"),
                       ('def positions(px):\n    return {c: (d["c"] > 500) for c, d in px.items()}', "check 2"),
-                      ('def positions(px):\n    return {c: np.load("f") for c in px}', "check 1")):
+                      ('def positions(px):\n    return {c: np.load("f") for c in px}', "check 1"),
+                      ('def positions(px):\n    return {c: np.fromregex("f", "x", float) for c in px}', "check 1"),
+                      ('def positions(px):\n    px["BTC"].to_csv("f")\n    return {}', "check 1"),
+                      ('def positions(px):\n    np.save("f", 1)\n    return {}', "check 1"),
+                      ('def positions(px):\n    px["BTC"]["c"].to_numpy().tofile("f")\n    return {}', "check 1")):
         assert SB.code_error(HEAD + body + "\n# EVOLVE-BLOCK-END\n").startswith(why), body
     # names inside strings and comments do not count
     assert SB.code_error(HEAD + 'def positions(px):\n    """open the index"""  # year\n    return {}\n'

@@ -41,3 +41,4 @@ internal/dashboard/data/
 # Secrets
 .env
 *.env
+research/quant_lab/results/*.lock

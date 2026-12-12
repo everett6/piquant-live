@@ -73,3 +73,8 @@ average (at most 1.8%); its sleeve made +0.09% a year more (56.07% vs 55.98%), S
 rewards a consistent difference, however small, so evolution found a near-copy of the seed. The forward comparison will
 therefore be decided by hundredths of a percent; a pass would show no economic difference, and porting it would change
 nothing that matters. The rules stand as written.
+
+## Note (2026-12-11, audit; no rule changed)
+The feed-gap log in "Known weak points" could never fire: the feature builder fills gaps forward (then with 0), so a
+dead feed shows as a frozen value, not NaN. It was removed from `paper87.py`. It does not matter for this candidate:
+`best_program.py` reads only `BTC/ETH_ret21` and `BTC/ETH_vol20_ann`, which are built from the daily candles.

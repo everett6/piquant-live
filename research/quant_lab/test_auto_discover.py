@@ -899,3 +899,13 @@ def test_islands_keep_their_own_elites_and_old_rows_hash_to_one():
     rec = {"expr": "0.875 + tanh(btc_vrp)"}
     assert AD._island(rec, rec["expr"]) == AD._island(dict(rec), rec["expr"]) in range(AD.ISLANDS)
     assert AD._island({"island": 2}, "x") == 2
+
+
+def test_second_run_on_the_same_state_file_refuses_to_start(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(AD, "run_discovery", lambda **k: pytest.fail("ran while another run held the lock"))
+    monkeypatch.setattr("sys.argv", ["auto_discover.py", "--mode", "symbolic", "--state-path", str(state)])
+    with open(str(state) + ".lock", "w") as held:
+        AD.fcntl.flock(held, AD.fcntl.LOCK_EX | AD.fcntl.LOCK_NB)
+        with pytest.raises(SystemExit, match="another auto_discover run"):
+            AD.main()

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime as dt
+import fcntl
 import functools
 import http.client
 import json
@@ -2130,7 +2131,16 @@ def main() -> None:
     p.add_argument("--prune-shadow", action="store_true",
                    help="Drop queued ideas that fail the untraded-coin gate (moved to shadow_removed.json), then exit")
     args = p.parse_args()
+    # Two runs on one state file would each save their own trial count; the later save drops the other's charges.
+    with open(args.state_path + ".lock", "w", encoding="utf-8") as lock:  # closing it frees the lock, also on exit
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"another auto_discover run is using {args.state_path}; not starting") from None
+        _run(args)
 
+
+def _run(args: argparse.Namespace) -> None:
     if args.prune_shadow:
         kept, removed = prune_shadow_queue(args.shadow_path, _load_real_market_context())
         print(f"shadow queue pruned: kept={kept} removed={removed}")

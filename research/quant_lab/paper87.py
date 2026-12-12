@@ -73,8 +73,7 @@ def record(led: dict, px: dict, f: pd.DataFrame, cash: pd.Series, today: pd.Time
     for d in ret["seed"].index[(ret["seed"].index >= start) & (ret["seed"].index < today)]:
         led["days"].setdefault(str(d.date()), {"candidate": float(ret["candidate"][d]), "seed": float(ret["seed"][d]),
                                                "active": bool(held["candidate"][d] > 0 or held["seed"][d] > 0)})
-    last = f.iloc[-1]
-    led["feed_nan_last_row"] = sorted(c for c in f.columns if pd.isna(last[c]))
+    led.pop("feed_nan_last_row", None)  # dropped 2026-12-11: gaps are filled forward, so it never fired
     days = pd.DataFrame(led["days"]).T.sort_index()
     led["active_days"] = int(days["active"].sum()) if len(days) else 0
     if "verdict" not in led and len(days):
@@ -102,9 +101,8 @@ def main() -> None:
         led = {"prereg": "PREREG87", "start": str(today.date()), "days": {}}
     px, f = inputs(today)
     led = record(led, px, f, rate(), today)
-    with open(LEDGER, "w", encoding="utf-8") as fh:
-        json.dump(led, fh, indent=1)
-    print(f"paper87: {len(led['days'])} days, {led['active_days']} active, missing features {led['feed_nan_last_row']},"
+    AD._save_json(LEDGER, led)  # temp file, then rename: a power cut cannot leave half a ledger
+    print(f"paper87: {len(led['days'])} days, {led['active_days']} active,"
           f" verdict {led.get('verdict', {}).get('result', 'pending')}")
 
 
