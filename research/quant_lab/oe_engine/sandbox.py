@@ -51,6 +51,8 @@ def code_error(src: str) -> str | None:
         return f"check 1: forbidden name {bad.group(0)}"
     for n in ast.walk(tree):
         name = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else None
+        if name and BANNED.fullmatch(name):  # names inside f-string braces, which the text check strips
+            return f"check 1: forbidden name {name}"
         if name in CALENDAR:
             return f"check 2: calendar name {name}"
         if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool) \

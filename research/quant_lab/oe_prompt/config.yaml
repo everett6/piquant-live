@@ -1,0 +1,50 @@
+# Evolves the prompt the Pi's local model (LFM3 v2) gets each discovery round, scored on free gates only.
+# Run: python build_cache.py <Pi log> <Pi shadow queue>; LFM3 v2 on llama-server :8092 (--reasoning off --seed 1234,
+# so a score moves only when the prompt does); a mutator on :8091; then
+# python -m openevolve.cli initial_program.py evaluator.py --config config.yaml --output <dir>
+# Install rule, fixed before the run (2026-12-12): run once. On the 12 held-out rounds (100-111), twice each with an
+# unfixed sampling seed (144 asks a prompt), the best prompt replaces auto_discover._build_alpha_prompt only if it
+# passes at least 1.5x as many ideas as today's prompt. Otherwise today's prompt stays and the result is recorded.
+max_iterations: 24
+checkpoint_interval: 6
+random_seed: 88
+language: python
+diff_based_evolution: true
+max_code_length: 12000
+llm:
+  api_base: "http://127.0.0.1:8091/v1"
+  api_key: "local"
+  models:
+    - name: "bonsai-27b"
+      weight: 1.0
+  temperature: 0.7
+  max_tokens: 4096
+  timeout: 1500
+  retries: 1
+prompt:
+  num_top_programs: 2
+  num_diverse_programs: 1
+  system_message: |
+    You improve one Python function, build_prompt(), inside the EVOLVE-BLOCK. It writes the user prompt for a
+    small 1.7B model fine-tuned to write daily crypto trading formulas (Python expressions over named features
+    such as btc_vol_z20, btc_fund_z20, qqq_ret21, with tanh, ema, clip, where, abs, max, min, sigmoid, sign,
+    roll_mean). The model is asked for n_candidates formulas a round as a JSON array. Each formula is scored only
+    on free checks: parseable, valid functions with the right number of arguments, causal, not flat, not a repeat
+    of a tested formula, signal correlation below 0.90 with every tested idea, below 0.70 with paper-queued ideas,
+    and below 0.70 with the trend book. Today most failures are near-copies of tested ideas and exact repeats
+    (the model echoes the parent and the reject list), then unparseable replies and wrong argument counts.
+    Keep: the signature; every focus input name and the evolve text (it holds the parent formula) in the prompt;
+    the sizing rule (size = 0.40 + 0.85*sigmoid(x), center near 0.875); the advice to avoid trend-like signals;
+    the prompt under about 3000 tokens. Small models follow short, concrete instructions and examples best.
+    Use only plain Python string building. Never import modules, read files or touch data: such code scores 0.
+database:
+  num_islands: 2
+  population_size: 40
+  archive_size: 15
+  migration_interval: 8
+  exploitation_ratio: 0.7
+  exploration_ratio: 0.2
+evaluator:
+  timeout: 900
+  cascade_evaluation: false
+  parallel_evaluations: 1
