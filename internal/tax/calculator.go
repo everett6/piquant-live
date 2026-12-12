@@ -141,7 +141,7 @@ func (c *Calculator) CalculateFromTrades(trades []RawTrade, taxYear int) *TaxSum
 				netGainUSD := proceedsUSD - basisUSD - totalFeeUSD
 
 				holdingType := HoldingShortTerm
-				if tr.Timestamp.Sub(curLot.AcquiredAt) > 365*24*time.Hour {
+				if longTerm(curLot.AcquiredAt, tr.Timestamp) {
 					holdingType = HoldingLongTerm
 				}
 
@@ -443,6 +443,14 @@ func FormatDispositionsTable(s *TaxSummary) string {
 }
 
 // GetQuarter determines calendar quarter for estimated taxes.
+// longTerm applies the IRS rule by calendar date: held more than one year, so a sale on the anniversary date (or
+// 365 days later across a Feb 29) is still short term. Dates are UTC days.
+func longTerm(acquired, sold time.Time) bool {
+	a, s := acquired.UTC(), sold.UTC()
+	anniversary := time.Date(a.Year()+1, a.Month(), a.Day(), 0, 0, 0, 0, time.UTC)
+	return !time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, time.UTC).Before(anniversary.AddDate(0, 0, 1))
+}
+
 func GetQuarter(t time.Time) string {
 	m := t.Month()
 	switch {

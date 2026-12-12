@@ -144,12 +144,11 @@ func readTrades(paths ...string) ([]hybTrade, error) {
 func gapStarts(bookTs []int64, dayEnd int64) map[int64]bool {
 	out := map[int64]bool{}
 	for i, t := range bookTs {
-		if next := dayEnd; i+1 < len(bookTs) {
+		next := dayEnd
+		if i+1 < len(bookTs) {
 			next = bookTs[i+1]
-			if next-t > hybridMinGap {
-				out[t] = true
-			}
-		} else if next-t > hybridMinGap {
+		}
+		if next-t > hybridMinGap {
 			out[t] = true
 		}
 	}

@@ -89,12 +89,17 @@ func runNews(ctx context.Context, args []string) error {
 
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	lastSync := time.Now()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			if time.Since(lastSync) >= 3*time.Minute { // the engine's own sync interval
+				pipeline.Sync(ctx)
+				lastSync = time.Now()
+			}
 			// ANSI clear screen and re-render
 			fmt.Print("\033[H\033[2J")
 			renderNewsDashboard(pipeline, *limit)

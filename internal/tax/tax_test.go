@@ -341,3 +341,20 @@ func TestFIFOZeroFeeHandling(t *testing.T) {
 		t.Fatalf("expected zero total fees, got %f", summary.TotalFeesUSD)
 	}
 }
+
+func TestHoldingPeriodIsMoreThanOneCalendarYear(t *testing.T) {
+	d := func(y int, m time.Month, day, h int) time.Time { return time.Date(y, m, day, h, 0, 0, 0, time.UTC) }
+	for _, c := range []struct {
+		buy, sell time.Time
+		long      bool
+	}{
+		{d(2026, 1, 10, 9), d(2027, 1, 10, 10), false}, // anniversary day: 365 days + 1 h, still short term
+		{d(2027, 3, 1, 0), d(2028, 3, 1, 12), false},   // 366 days across Feb 29, still the anniversary
+		{d(2026, 1, 10, 23), d(2027, 1, 11, 0), true},  // the day after the anniversary
+		{d(2024, 1, 1, 0), d(2026, 1, 2, 0), true},
+	} {
+		if got := longTerm(c.buy, c.sell); got != c.long {
+			t.Errorf("bought %v sold %v: long term %v, want %v", c.buy, c.sell, got, c.long)
+		}
+	}
+}
