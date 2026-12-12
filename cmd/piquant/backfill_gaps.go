@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"piquant-live/internal/collect"
 )
 
 // runBackfillGaps fills trade-id gaps in the recorded tick files from free public REST history. Fetched trades go
-// to <dir>/ticks_backfill/<stream>/<day>.jsonl.gz (backfill=true); the live ticks/ files are never written.
+// to <dir>/ticks_backfill/<stream>/<day>.jsonl.gz (backfill=true); the live ticks/ files are never written. Then the
+// seconds without a recorded book get estimated books in <dir>/book_hybrid/ (collect.FillBookGaps).
 func runBackfillGaps(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("backfill-gaps", flag.ExitOnError)
 	home, _ := os.UserHomeDir()
@@ -24,6 +26,7 @@ func runBackfillGaps(ctx context.Context, args []string) error {
 	to := fs.String("to", "", "last day file to scan, YYYY-MM-DD (default: newest)")
 	maxGap := fs.Int64("max-gap", 3_000_000, "skip gaps with more missing trades than this")
 	dry := fs.Bool("dry-run", false, "only list the gaps")
+	hybridOnly := fs.Bool("hybrid-only", false, "skip the trade backfill; only write estimated books (book_hybrid/)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -36,7 +39,11 @@ func runBackfillGaps(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	rep, err := collect.BackfillTradeGaps(ctx, cfg)
+	var rep *collect.GapFillReport
+	var err error
+	if !*hybridOnly {
+		rep, err = collect.BackfillTradeGaps(ctx, cfg)
+	}
 	if rep != nil {
 		names := make([]string, 0, len(rep.Streams))
 		for k := range rep.Streams {
@@ -48,6 +55,15 @@ func runBackfillGaps(ctx context.Context, args []string) error {
 			s := rep.Streams[k]
 			fmt.Printf("%-20s %6d %9d %9d %9d %9d %s\n", k, s.Gaps, s.Missing, s.Filled, s.Skipped, s.Remaining, s.Error)
 		}
+	}
+	if *dry {
+		return err
+	}
+	// Hybrid L2: the seconds without a recorded book, estimated from the (now backfilled) trades.
+	est, herr := collect.FillBookGaps(*dir, *from, *to, time.Now())
+	fmt.Printf("hybrid L2: estimated book rows written to book_hybrid/: %v\n", est)
+	if err == nil {
+		err = herr
 	}
 	return err
 }
