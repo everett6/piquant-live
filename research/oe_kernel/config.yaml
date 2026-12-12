@@ -1,0 +1,63 @@
+# Evolves the byte kernels every Binance.US frame on the Pi's live feed goes through (initial_program.go), for speed,
+# with answers that must match today's code exactly (evaluator.py, kernel_test.go).
+# Run: Qwen3.6-35B-A3B Q4_K_M on llama-server :8093 (taskset -c 0-15, --n-cpu-moe 18, thinking off); then
+# ~/.venvs/openevolve/bin/python -m openevolve.cli initial_program.go evaluator.py --config config.yaml --output <dir>
+#
+# Install rule, fixed before the run (2026-12-12). Run once, 40 iterations. The best program replaces the block in
+# internal/marketdata/fast_json.go only if ALL of these hold, else today's code stays and the result is recorded here:
+#   1. kernel_test.go passes, and FuzzEvolvedKernelsMatchToday finds no difference in 120 s of `go test -fuzz` on
+#      inputs the run never saw; the repo's full `go test ./...` passes with it installed.
+#   2. On the Pi (arm64, the production CPU; test binaries cross-compiled, run on cores 0-1 under nice), the best of
+#      10 alternating runs of BenchmarkRealDepth20 is at least 10% faster than today's.
+#   3. On the Pi, the repo's BenchmarkFastParseTrade is not more than 2% slower than today's.
+# The delay this can remove is microseconds per frame; the Pi's network path is 10-280 ms (2026-11-18 tuning notes).
+max_iterations: 40
+checkpoint_interval: 10
+random_seed: 1212
+language: go
+file_suffix: ".go"
+diff_based_evolution: true
+max_code_length: 20000
+llm:
+  api_base: "http://127.0.0.1:8093/v1"
+  api_key: "local"
+  models:
+    - name: "qwen3.6-35b-a3b"
+      weight: 1.0
+  temperature: 0.6
+  max_tokens: 6000
+  timeout: 1500
+  retries: 1
+prompt:
+  num_top_programs: 2
+  num_diverse_programs: 1
+  system_message: |
+    You make Go byte-parsing kernels faster. The EVOLVE-BLOCK holds parseFastFloat, parseFastUint, parseFastInt,
+    unwrapCombinedStream and skipJSONValue from a zero-allocation JSON reader for Binance.US market frames. A
+    typical frame is {"stream":"btcusdt@depth20@100ms","data":{"lastUpdateId":3600504024,"bids":[["47896.19000000",
+    "0.00253000"], ... 20 levels],"asks":[... 20 levels]}}, so parseFastFloat runs 80 times per frame on 8-decimal
+    strings, and unwrapCombinedStream and skipJSONValue scan the whole frame. Time per frame is the score.
+    Hard rules (a candidate that breaks any scores 0):
+    - Every function must return exactly what today's version returns for EVERY input, valid or malformed: same
+      float64 bits and ok flag, same accepted syntax (optional surrounding quotes, surrounding spaces/tabs/CR/LF,
+      leading + or -, digits, optional '.', optional e/E exponent), same slices and indexes for truncated,
+      unbalanced or escaped JSON. Keep the exact rounding: Clinger's fast path (mantissa < 2^53, power of ten up to
+      10^22) and strconv.ParseFloat for everything else. Add fast paths in front of today's logic and fall back to
+      it when a fast path does not apply.
+    - Keep the five function signatures. Zero heap allocations.
+    - Only bytes, strconv, strings and sync are imported. No unsafe, no init functions, no goroutines, no //go:
+      directives.
+    Ideas that are safe: avoid the closure in the digit loop; a fast path for unquoted, unpadded input; reading
+    8 digits at a time; checking the fixed {"stream":"...","data": prefix directly before searching; tighter loops
+    in skipJSONValue.
+database:
+  num_islands: 2
+  population_size: 40
+  archive_size: 15
+  migration_interval: 10
+  exploitation_ratio: 0.7
+  exploration_ratio: 0.2
+evaluator:
+  timeout: 600
+  cascade_evaluation: false
+  parallel_evaluations: 1
