@@ -3626,7 +3626,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 				sm.BidCooldownUntil = now.Add(45 * time.Second)
 			} else {
 				// Normal market oscillation / swing holding: quote at or above minProfitAsk
-				if targetAsk < minProfitAsk {
+				if !(targetAsk >= minProfitAsk) { // also lifts a NaN target (NaN model input) to the profit floor
 					targetAsk = minProfitAsk
 				}
 				// Profit-locking ratchet: if market surged into confirmed net profit:
@@ -3684,7 +3684,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 				sm.AskCooldownUntil = now.Add(45 * time.Second)
 			} else {
 				// Normal market oscillation / swing holding: cover at or below maxProfitBid
-				if targetBid > maxProfitBid {
+				if !(targetBid <= maxProfitBid) {
 					targetBid = maxProfitBid
 				}
 				// Profit-locking ratchet: if market dumped into confirmed net profit:

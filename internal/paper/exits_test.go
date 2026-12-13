@@ -208,9 +208,10 @@ func TestStopLossStillFiresWhenQuoteOffsetIsNaN(t *testing.T) {
 	}
 }
 
-// With a NaN model input the long's maker exit (priced from the book) is still quoted, with finite telemetry.
+// With a NaN model input a position's maker exit is still quoted, with finite telemetry: long and short,
+// with the touch at a profit (mid 75600 vs entry 75000) and below the profit floor (mid 75100).
 func TestMakerExitStillQuotedWhenOffsetIsNaN(t *testing.T) {
-	sells := func(floor float64) []ActiveMakerOrder {
+	exits := func(side string, mid, floor float64) []ActiveMakerOrder {
 		cfg := testDryRunConfig(t.TempDir())
 		cfg.Symbols = []string{"BTCUSDC"}
 		cfg.EntryOffsetBps = 7.5
@@ -225,28 +226,33 @@ func TestMakerExitStillQuotedWhenOffsetIsNaN(t *testing.T) {
 		cb.UpdateTick("BTCUSDT", 75600, 75599, 75601, 1, true, now)
 		e.minHalfSpreadFloorBps = floor
 		e.mu.Lock()
-		e.executeMakerFillLocked("BTCUSDC", 75000, 0.01, "BUY", 0, "t")
+		e.executeMakerFillLocked("BTCUSDC", 75000, 0.01, side, 0, "t")
 		e.mu.Unlock()
-		e.evaluateQuotesAndGating("BTCUSDC", 75600, now)
+		e.evaluateQuotesAndGating("BTCUSDC", mid, now)
 		if _, err := json.Marshal(e.State()); err != nil {
-			t.Fatalf("floor %v: state no longer saves: %v", floor, err)
+			t.Fatalf("%s mid %v floor %v: state no longer saves: %v", side, mid, floor, err)
 		}
 		var out []ActiveMakerOrder
 		for _, o := range e.State().ActiveOrders["BTCUSDC"] {
-			if o.Side == "SELL" {
+			if o.Side != side {
 				out = append(out, o)
 			}
 		}
 		return out
 	}
-	if len(sells(0)) == 0 {
-		t.Fatal("control: no exit quote on a normal tick, so this test proves nothing")
-	}
-	got := sells(math.NaN())
-	if len(got) == 0 {
-		t.Fatal("NaN model input blocked the maker exit")
-	}
-	if math.IsNaN(got[0].Price) || math.IsNaN(got[0].EdgeBps) {
-		t.Fatalf("exit carries NaN: %+v", got[0])
+	for _, side := range []string{"BUY", "SELL"} {
+		for _, mid := range []float64{75600, 75100} {
+			if len(exits(side, mid, 0)) == 0 {
+				continue // no exit quote on a normal tick either, nothing to compare
+			}
+			got := exits(side, mid, math.NaN())
+			if len(got) == 0 {
+				t.Errorf("%s position, mid %v: NaN model input blocked the maker exit", side, mid)
+				continue
+			}
+			if o := got[0]; math.IsNaN(o.Price) || math.IsNaN(o.EdgeBps) || o.Size != 0.01 {
+				t.Errorf("%s position, mid %v: bad exit %+v", side, mid, o)
+			}
+		}
 	}
 }
