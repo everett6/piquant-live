@@ -621,7 +621,8 @@ def run_loop(target: int = LOOP_TARGET, n_candidates: int = 6, seed: int = 42, v
                        "charged": charged, "accepted": s["accepted"], "llamacpp_note": s["llamacpp_note"],
                        "openrouter_note": s["openrouter_note"]})
         print(f"loop round {rnd} | {mode} island={rnd % ISLANDS} evaluated={s['evaluated']} charged={charged} "
-              f"accepted={s['accepted']} trials={s['n_trials_total']}", flush=True)
+              f"accepted={s['accepted']} trials={s['n_trials_total']}"
+              f" {s['llamacpp_note'] or ''} {s['openrouter_note'] or ''}".rstrip(), flush=True)
     return {"stop": stop, "rounds": rounds, "trials_used": _load_state(state_path)["n_trials"] - start,
             "distinct_paper_ideas": distinct_paper_ideas(shadow_path, features, venue, kw.get("role", "overlay")),
             "openrouter_requests_today": _or_used(budget), "minutes": round((time.time() - t0) / 60, 1)}
@@ -1320,7 +1321,7 @@ def _load_state(state_path: str) -> dict[str, Any]:
 
 def _save_json(path: str, payload: Any) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
         fh.flush()

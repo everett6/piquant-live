@@ -107,11 +107,12 @@ def load_rows(path: str) -> list[dict]:
 
 def save_rows(path: str, rows: list[dict]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+    tmp = f"{path}.{os.getpid()}.tmp"  # two hand runs must not interleave in one temp file
+    with open(tmp, "w", encoding="utf-8") as fh:
         fh.writelines(json.dumps(r) + "\n" for r in rows)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(path + ".tmp", path)
+    os.replace(tmp, path)
 
 
 def main() -> None:

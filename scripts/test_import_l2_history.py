@@ -121,3 +121,10 @@ def test_download_does_not_retry_404(monkeypatch):
         L2.download_to_temp("https://example.test/404", retries=3, retry_delay=1.0, sleep_fn=sleeps.append)
     assert calls["n"] == 1
     assert sleeps == []
+
+
+def test_unknown_trade_side_fails_loudly(tmp_path):
+    import pytest
+    csv_text = "id,timestamp,price,volume,side\n10,1794441600381,74013.7,0.5,\n"
+    with pytest.raises(ValueError):
+        L2.convert_bybit_trade_rows(io.StringIO(csv_text), str(tmp_path / "t.jsonl.gz"))

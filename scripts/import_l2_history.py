@@ -174,7 +174,9 @@ def convert_bybit_trade_rows(csv_stream: TextIO, out_gz_path: str) -> int:
             if ts_val < 1_000_000_000_000:
                 ts_val *= 1000
             side_raw = (r.get("side") or "").strip().lower()
-            side = "b" if side_raw.startswith("b") else "s"
+            side = {"buy": "b", "b": "b", "sell": "s", "s": "s"}.get(side_raw)
+            if side is None:  # a renamed or empty column must not turn every trade into a sell
+                raise ValueError(f"unknown trade side {r.get('side')!r}")
             row = {
                 "t": ts_val,
                 "p": float(r["price"]),

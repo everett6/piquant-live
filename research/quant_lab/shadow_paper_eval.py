@@ -304,7 +304,7 @@ def evaluate_shadow_candidates(
     }
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    tmp_path = out_path + ".tmp"
+    tmp_path = f"{out_path}.{os.getpid()}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as fh:
         json.dump(state, fh, indent=2)
     os.replace(tmp_path, out_path)
@@ -340,6 +340,7 @@ def main() -> None:
             f"  [{c['venue']}/{c['role']}] {c['health']} | days={c['live_days']} flat={c.get('flat_days', 0)} "
             f"ret={c['live_return_pct']:+.2f}% maxDD={c['live_max_dd_pct']:.2f}% "
             f"sharpe={c['live_sharpe']:.3f} cusum={_cusum_text(c.get('cusum'))} | expr={c['expr']}"
+            + (f" | ERROR {c['error']}" if c.get("error") else "")
         )
 
 

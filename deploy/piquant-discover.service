@@ -21,13 +21,14 @@ TimeoutStartSec=10800
 # One step per line: the journal names the step that failed, and a failed step stops the ones after it.
 # OpenRouter is last because it is the one that fails from outside; its ideas reach the shadow run the next night.
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/refresh_daily_csv.py --fetch-public'
+# The forward paper ledgers run before discovery, so a discovery crash cannot starve the PREREG87 90-day clock.
+# PREREG87 (owner override, paper only): records the evolved trend rule and the seed on each new daily close.
+ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/paper87.py'
+ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/resting_paper.py'
 # One loop replaces the llamacpp and OpenRouter runs: rounds until 5 distinct paper-queued ideas, 48 trials,
 # 150 min, or two idle rounds; OpenRouter only within its daily request budget.
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --loop --venue spot --n-candidates 6 --llama-threads 2'
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/shadow_paper_eval.py'
-# PREREG87 (owner override, paper only): records the evolved trend rule and the seed on each new daily close.
-ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/paper87.py'
-ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/resting_paper.py'
 
 [Install]
 WantedBy=multi-user.target

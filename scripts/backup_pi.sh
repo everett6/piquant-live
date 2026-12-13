@@ -85,11 +85,14 @@ TARGETS=(
   "piquant-data/config"
   "piquant-trend"
   "piquant-collect/carry"
+  "piquant-collect/news"
+  "piquant-collect/funding"
   "PiQuant/piquant-live/research/quant_lab/results/auto_discover_state.json"
   "PiQuant/piquant-live/research/quant_lab/results/auto_discover_log.jsonl"
   "PiQuant/piquant-live/research/quant_lab/results/shadow_candidates.json"
   "PiQuant/piquant-live/research/quant_lab/results/shadow_paper_state.json"
   "PiQuant/piquant-live/research/quant_lab/results/resting_paper.jsonl"
+  "PiQuant/piquant-live/research/quant_lab/results/paper87.json"
 )
 
 SSH="ssh -o ConnectTimeout=10 $PI"

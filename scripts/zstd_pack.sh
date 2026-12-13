@@ -7,12 +7,17 @@ level=19
 if [[ "${1:-}" == "-l" ]]; then level=$2; shift 2; fi
 for f in "$@"; do
   [[ -f "$f" && "$f" != *.zst ]] || continue
-  before=$(stat -c%s "$f")
+  before=$(stat -c%s "$f"); mtime=$(stat -c%Y "$f")
   want=$(sha256sum "$f" | cut -d' ' -f1)
   zstd -q -f -T0 --long=27 "-$level" "$f" -o "$f.zst.part"
   got=$(zstd -q -dc --long=27 "$f.zst.part" | sha256sum | cut -d' ' -f1)
   if [[ "$want" != "$got" ]]; then
     echo "MISMATCH $f, original kept" >&2
+    rm -f "$f.zst.part"
+    exit 1
+  fi
+  if [[ "$(stat -c%s "$f") $(stat -c%Y "$f")" != "$before $mtime" ]]; then  # still being written: keep it
+    echo "CHANGED while packing $f, original kept" >&2
     rm -f "$f.zst.part"
     exit 1
   fi
