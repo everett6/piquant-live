@@ -285,3 +285,27 @@ func TestSaveSchwabCredentialsTightensOldFileAndBackup(t *testing.T) {
 		t.Fatalf("refresh token = %q", got)
 	}
 }
+
+// When holdings cannot be read, no orders are planned: an empty holdings map would re-buy shares already held.
+func TestSchwabPlanNoOrdersWhenHoldingsUnknown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "a", "refresh_token": "r", "token_type": "Bearer", "expires_in": 1800})
+		case "/marketdata/v1/quotes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"SGOV": map[string]any{"quote": map[string]any{"bidPrice": 100.40, "askPrice": 100.41, "lastPrice": 100.40}},
+			})
+		default: // /trader/v1/accounts fails
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	creds := SchwabCredentials{ClientID: "app", ClientSecret: "sec", RefreshToken: "r", RedirectURI: "https://127.0.0.1:8443/cb"}
+	plan := BuildSchwabMultiAssetPlan(context.Background(), srv.Client(), creds,
+		srv.URL+"/v1/oauth/token", srv.URL+"/marketdata/v1", srv.URL+"/trader/v1",
+		"Q57_full_multi_asset_fund_1x", []SchwabTargetSpec{{Symbol: "SGOV", Role: "T-Bills", TargetPct: 100}}, 0, 10000)
+	if plan.Error == "" || len(plan.Orders) != 0 {
+		t.Fatalf("want an error and no orders when holdings are unknown, got error=%q orders=%+v", plan.Error, plan.Orders)
+	}
+}

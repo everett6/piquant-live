@@ -99,6 +99,7 @@ type NewsSentimentReport struct {
 // time-decay analysis, and real-time execution defense gating.
 type NewsPipeline struct {
 	mu         sync.RWMutex
+	saveMu     sync.Mutex
 	items      []NewsItem
 	dataDir    string
 	cacheFile  string
@@ -226,7 +227,6 @@ func (p *NewsPipeline) Ingest(item NewsItem) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	defer p.ver.Add(1)
 
 	// Feeds repeat old headlines at every sync; one that would be cut off again must not cost a disk write.
 	if n := len(p.items); n >= maxNewsItems && !item.Timestamp.After(p.items[n-1].Timestamp) {
@@ -248,15 +248,24 @@ func (p *NewsPipeline) Ingest(item NewsItem) {
 		p.items = p.items[:maxNewsItems]
 	}
 
-	// Save cache without holding the lock during I/O
-	itemsCopy := make([]NewsItem, len(p.items))
-	copy(itemsCopy, p.items)
-	cacheFile := p.cacheFile
+	p.ver.Add(1) // before the write, so Evaluate never serves the pre-ingest report meanwhile
 	p.mu.Unlock()
-	if err := p.saveCacheUnlocked(itemsCopy, cacheFile); err != nil {
+	p.saveCache() // without holding mu during I/O
+	p.mu.Lock()
+}
+
+// saveCache writes the current items. saveMu orders concurrent writers (feed sync and a dashboard ingest),
+// and the snapshot is taken under it, so an older snapshot can never land last.
+func (p *NewsPipeline) saveCache() {
+	p.saveMu.Lock()
+	defer p.saveMu.Unlock()
+	p.mu.RLock()
+	items := append([]NewsItem(nil), p.items...)
+	cacheFile := p.cacheFile
+	p.mu.RUnlock()
+	if err := p.saveCacheUnlocked(items, cacheFile); err != nil {
 		log.Printf("macro/news: save cache %s: %v", cacheFile, err)
 	}
-	p.mu.Lock()
 }
 
 // IngestRawHeadline ingests an unclassified raw headline, automatically applying the high-speed NLP classifier.

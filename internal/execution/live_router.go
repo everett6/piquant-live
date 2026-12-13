@@ -486,7 +486,7 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 		return ExecutionResult{}, fmt.Errorf("%w: missing quote timestamp for %s", ErrStaleQuote, sym)
 	}
 	age := now.Sub(quote.Timestamp)
-	if age > r.cfg.MaxQuoteAge {
+	if age > r.cfg.MaxQuoteAge || age < -r.cfg.MaxQuoteAge { // a far-future stamp (clock skew, replay) is not fresh
 		return ExecutionResult{}, fmt.Errorf("%w: %s quote age %s > max %s", ErrStaleQuote, sym, age.Round(time.Millisecond), r.cfg.MaxQuoteAge)
 	}
 

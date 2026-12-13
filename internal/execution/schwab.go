@@ -614,7 +614,9 @@ func BuildSchwabMultiAssetPlan(
 			}
 			if qerr == nil {
 				plan.Quotes = quotes
-				plan.Orders = PlanSchwabMultiAssetRebalance(plan.NavUSD, targets, held, quotes)
+				if aerr == nil { // unknown holdings would plan a full re-buy of shares already held
+					plan.Orders = PlanSchwabMultiAssetRebalance(plan.NavUSD, targets, held, quotes)
+				}
 			} else if plan.Error == "" {
 				plan.Error = qerr.Error()
 			}

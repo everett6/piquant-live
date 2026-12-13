@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -302,5 +303,25 @@ func TestNewsPipeline_StablecoinDepeg(t *testing.T) {
 	}
 	if len(item.AffectedSymbols) == 0 {
 		t.Errorf("expected all major symbols affected by stablecoin depeg")
+	}
+}
+
+// Concurrent ingests (feed sync plus a dashboard POST) must leave every headline in the on-disk cache:
+// an older snapshot must never be written last.
+func TestNewsPipeline_ConcurrentIngestKeepsCache(t *testing.T) {
+	dir := t.TempDir()
+	p := NewNewsPipeline(dir, "")
+	base := time.Now().UTC().Add(-time.Hour)
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			p.Ingest(NewsItem{ID: fmt.Sprintf("n%d", i), Title: fmt.Sprintf("headline %d", i), Timestamp: base.Add(time.Duration(i) * time.Second)})
+		}(i)
+	}
+	wg.Wait()
+	if got := len(NewNewsPipeline(dir, "").GetRecentNews(100)); got != 40 {
+		t.Fatalf("cache reloaded %d headlines, want 40", got)
 	}
 }

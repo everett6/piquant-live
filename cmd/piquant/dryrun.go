@@ -197,7 +197,8 @@ func validateDryRunFlags(f *dryRunFlags) error {
 	if symbolCount == 0 {
 		return fmt.Errorf("--symbols must contain at least one symbol")
 	}
-	switch strings.ToLower(strings.TrimSpace(f.window)) {
+	f.window = strings.ToLower(strings.TrimSpace(f.window)) // "7D" must not fall to the 14-day default below
+	switch f.window {
 	case "1d", "3d", "7d", "14d", "30d", "1w", "2w", "1m", "month":
 	default:
 		return fmt.Errorf("unknown --window %q (want 1d, 3d, 7d, 14d, 30d, 1w, 2w, 1m, or month)", f.window)

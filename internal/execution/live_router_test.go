@@ -392,6 +392,12 @@ func TestLiveRouterStaleAndInvalidQuotes(t *testing.T) {
 		t.Fatalf("expected ErrStaleQuote, got %v", err)
 	}
 
+	// Future-stamped quote (clock skew or replay) is not fresh either
+	venue.quotes["BTC-USD"] = Quote{Symbol: "BTC-USD", Bid: 59990, Ask: 60010, Mid: 60000, Timestamp: now.Add(10 * time.Minute)}
+	if _, err := r.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false); !errors.Is(err, ErrStaleQuote) {
+		t.Fatalf("expected ErrStaleQuote on a future quote, got %v", err)
+	}
+
 	// Crossed quote
 	venue.quotes["BTC-USD"] = Quote{Symbol: "BTC-USD", Bid: 60020, Ask: 60010, Mid: 60015, Timestamp: now}
 	if _, err := r.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false); !errors.Is(err, ErrStaleQuote) {
