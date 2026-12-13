@@ -11,7 +11,7 @@ PiQuant is a personal crypto trading system with two parts:
 > backtests, and they come with large drawdowns.
 
 **Goal and where it stands (2026-11-13):** the owner's target is 7% a month, with drawdowns under 25%.
-- 87 pre-registrations and **1,315 charged trials** (2026-12-12; live count in the Pi's
+- 88 pre-registrations and **1,316 charged trials** (2026-12-12; live count in the Pi's
   `research/quant_lab/results/auto_discover_state.json`) have found one strategy that reaches 7% a month in backtests:
   P1, the BTC+ETH trend core at 2x. Its maximum drawdown is −84%.
 - One market-neutral strategy passed: C1, funding carry, at about +5–8% a year with a −1% drawdown.
