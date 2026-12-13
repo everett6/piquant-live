@@ -303,15 +303,16 @@ func (o *LatencyAdaptiveOrchestrator) Report(now time.Time) OrchestratorReport {
 	var desc string
 	var horizon string
 	switch o.currentMode {
+	// What each mode changes in the paper engine is internal/paper/latency.go profileForMode; keep these in step.
 	case ModeLowLatency:
-		desc = "Low-latency co-located environment. Passive queue-reactive market making active (GLFT + Cartea-Jaimungal) capturing exchange maker rebates."
-		horizon = "Sub-Second (100ms - 5s)"
+		desc = "Fast replies: quotes at the normal distance from the price, normal signal bar and profit target."
+		horizon = "Seconds"
 	case ModeMediumLatency:
-		desc = "Medium-latency cloud/retail fiber environment (e.g. California to exchange). Order flow imbalance momentum & Hawkes cascades active (30s - 15m holding horizon) avoiding sub-second fee drag."
-		horizon = "Multi-Minute (30s - 15m)"
+		desc = "Medium replies: quotes a little further from the price and needs a slightly stronger signal."
+		horizon = "Minutes"
 	case ModeHighLatency:
-		desc = "High-latency / High-yield environment. Delta-neutral Spot-Perp basis carry harvesting active (30-50%+ APR) with macro trend following; latency completely insulated."
-		horizon = "Multi-Hour / Multi-Day (8h funding cycles)"
+		desc = "Slow replies (or high funding): quotes much further from the price, takes only strong signals and aims for bigger moves, so it trades less often."
+		horizon = "Hours"
 	}
 
 	return OrchestratorReport{
