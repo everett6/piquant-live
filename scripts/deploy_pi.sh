@@ -163,6 +163,9 @@ for m in sorted(seen):
 PY
 )
 scp -q -o BatchMode=yes "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
+# The nightly cloud-recorder pull (piquant-backfill ExecStartPre) and the merge it uses.
+$SSH "mkdir -p ~/PiQuant/piquant-live/scripts"
+scp -q -o BatchMode=yes "$WORK/scripts/pull_vps_ticks.py" "$WORK/scripts/merge_desktop_ticks.py" "$PI:PiQuant/piquant-live/scripts/"
 # PREREG87's paper step: the program sandbox and the two rules it records (subfolders the import walk cannot see).
 $SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/oe_engine ~/PiQuant/piquant-live/research/quant_lab/oe_engine87"
 scp -q -o BatchMode=yes "$WORK/research/quant_lab/oe_engine/sandbox.py" "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine/"

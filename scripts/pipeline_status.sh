@@ -26,6 +26,12 @@ try:
     print(f"  {'trade-ID gaps (session)':28s} {gaps or 'none'}")
 except Exception as e:
     print(f"  {'recorder status':28s} UNREADABLE {e!r}")
+vp = os.path.join(c, "vps_pull.json")
+if os.path.exists(vp):  # the nightly pull from the cloud recorder (scripts/pull_vps_ticks.py)
+    v = json.load(open(vp))
+    last = v.get("last", {})
+    print(f"  {'cloud pull':28s} last {last.get('day', '-')} ({last.get('bytes', 0) / 1e6:.1f} MB)"
+          + (f"  ERROR {v['error']}" if v.get("error") else ""))
 worst = []
 for feed in sorted(os.listdir(os.path.join(c, "book"))):
     p = os.path.join(c, "book", feed, day + ".jsonl.gz")

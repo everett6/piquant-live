@@ -1,0 +1,112 @@
+import datetime
+import gzip
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import merge_desktop_ticks  # noqa: E402
+import pull_vps_ticks as pv  # noqa: E402
+
+DAY = "2026-12-01"
+D0 = int(datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+
+
+def write(path, recs):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with gzip.open(path, "wt") as f:
+        f.writelines(json.dumps(r, separators=(",", ":")) + "\n" for r in recs)
+
+
+def read(path):
+    return [json.loads(x) for x in gzip.open(path, "rt")]
+
+
+def test_holes_cover_edges_and_middle():
+    ts = [D0 + s * 1000 for s in list(range(100, 200)) + list(range(300, 86000))]
+    h = pv.holes(ts, D0)
+    assert h[0] == [D0, D0 + 100_000 + pv.PAD_MS]  # the day's start
+    assert h[1] == [D0 + 199_000 - pv.PAD_MS, D0 + 300_000 + pv.PAD_MS]  # the middle hole
+    assert h[2][1] == D0 + pv.DAY_MS - 1 and len(h) == 3  # the day's end; 1 s steps are not holes
+    assert pv.holes([], D0) is None  # no Pi rows: take the whole day
+
+
+def test_cloud_fills_only_the_pi_hole(tmp_path, monkeypatch):
+    vps, pi = tmp_path / "vps", tmp_path / "pi"
+    secs = range(0, 600)
+    write(vps / "book/LTC-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + s * 1000, "src": "v"} for s in secs])
+    write(vps / "ticks/LTC-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + s * 1000 + 7, "id": s} for s in secs])
+    write(vps / "book/SOL-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + 5, "src": "v"}])  # the Pi has no SOL file
+    pi_s = [s for s in secs if not 200 <= s < 400]  # the Pi was offline 200-399 s
+    write(pi / "book/LTC-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + s * 1000, "src": "p"} for s in pi_s])
+    write(pi / "ticks/LTC-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + s * 1000 + 7, "id": s} for s in pi_s])
+    monkeypatch.setattr(pv, "COL", str(pi))
+    req = pv.request(DAY)
+    assert "book/SOL-USD" not in req["windows"]  # sent whole
+    r = subprocess.run([sys.executable, os.path.join(HERE, "vps_slice.py")], input=json.dumps(req).encode(),
+                       capture_output=True, check=True, env={**os.environ, "PIQUANT_COLLECT": str(vps)})
+    imp = tmp_path / "imp"
+    (imp / "ticks").mkdir(parents=True)
+    (imp / "book").mkdir()
+    with tarfile.open(fileobj=io.BytesIO(r.stdout), mode="r:") as tar:
+        assert len(read_names := tar.getnames()) == 3, read_names
+        tar.extractall(imp, filter="data")
+    sent = read(imp / "book/LTC-USD" / f"{DAY}.jsonl.gz")
+    assert len(sent) < 600 - 300  # only the windows crossed the network, not the whole day
+    monkeypatch.setattr(sys, "argv", ["merge", str(imp), str(pi)])
+    merge_desktop_ticks.main()
+    book = read(pi / "book/LTC-USD" / f"{DAY}.jsonl.gz")
+    assert [b["t"] for b in book] == [D0 + s * 1000 for s in secs]  # hole filled, nothing doubled
+    assert all(b["src"] == "p" for b in book if not 200 <= (b["t"] - D0) // 1000 < 400)  # the Pi's rows kept
+    assert [x["id"] for x in read(pi / "ticks/LTC-USD" / f"{DAY}.jsonl.gz")] == list(secs)
+    assert read(pi / "book/SOL-USD" / f"{DAY}.jsonl.gz") == [{"t": D0 + 5, "src": "v"}]
+
+
+def test_damaged_pi_file_asks_for_nothing(tmp_path, monkeypatch):
+    bad = tmp_path / "book/LTC-USD" / f"{DAY}.jsonl.gz"
+    bad.parent.mkdir(parents=True)
+    z = bytearray(gzip.compress(os.urandom(20000)))  # random bytes: stored deflate blocks, damage is caught by CRC
+    z[100:110] = b"\xff" * 10
+    bad.write_bytes(bytes(z))
+    monkeypatch.setattr(pv, "COL", str(tmp_path))
+    assert pv.request(DAY)["windows"] == {"book/LTC-USD": []}
+
+
+def test_purge_keeps_recent_days(tmp_path):
+    old, new = tmp_path / "book/LTC-USD/2026-11-01.jsonl.gz", tmp_path / "ticks/LTC-USD/2026-12-01.jsonl.gz"
+    for p in (old, new):
+        write(p, [{"t": 1}])
+    os.utime(old, (0, 0))
+    subprocess.run([sys.executable, os.path.join(HERE, "vps_slice.py")], check=True, capture_output=True,
+                   env={**os.environ, "PIQUANT_COLLECT": str(tmp_path), "SSH_ORIGINAL_COMMAND": "purge"})
+    assert not old.exists() and new.exists()
+
+
+def test_nightly_run_end_to_end(tmp_path, monkeypatch):
+    vps, pi = tmp_path / "vps", tmp_path / "pi"
+    day = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1)).isoformat()
+    d0 = int(datetime.datetime.fromisoformat(day).replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    write(vps / "book/BTC-USD" / f"{day}.jsonl.gz", [{"t": d0 + s * 1000} for s in range(100)])
+    write(pi / "book/BTC-USD" / f"{day}.jsonl.gz", [{"t": d0 + s * 1000} for s in range(50)])
+    env = tmp_path / "vps.env"
+    env.write_text("VPS=me@cloud\n")
+    monkeypatch.setattr(pv, "COL", str(pi))
+    monkeypatch.setattr(pv, "ENV", str(env))
+    monkeypatch.setattr(pv, "STATE", str(pi / "vps_pull.json"))
+    real_run, calls = subprocess.run, []
+
+    def fake_ssh(cmd, **kw):  # run the server side locally instead of over ssh
+        calls.append(cmd[-1])
+        return real_run([sys.executable, os.path.join(HERE, "vps_slice.py"), cmd[-1]], **kw,
+                        env={**os.environ, "PIQUANT_COLLECT": str(vps)})
+    monkeypatch.setattr(pv.subprocess, "run", fake_ssh)
+    assert pv.main() == 0
+    assert [r["t"] for r in read(pi / "book/BTC-USD" / f"{day}.jsonl.gz")] == [d0 + s * 1000 for s in range(100)]
+    st = json.load(open(pi / "vps_pull.json"))
+    assert day in st["done"] and "error" not in st and calls[-1] == "purge"
+    n = len(calls)
+    assert pv.main() == 0 and calls[n:] == ["purge"]  # done days are not pulled again
