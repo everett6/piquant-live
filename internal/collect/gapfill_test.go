@@ -370,3 +370,19 @@ func TestBackfillRefusesConcurrentRun(t *testing.T) {
 		t.Fatalf("after unlock: rep=%+v err=%v", rep, err)
 	}
 }
+
+func TestBackfillTradeGapsStopsScanningAfterCancel(t *testing.T) {
+	dir := t.TempDir()
+	for _, s := range []string{"BTC-USD", "kraken-BTC-USD"} {
+		writeLive(t, dir, s, idRange(1000, 1100, [2]int64{1050, 1059}))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the unit's timeout already fired
+	rep, err := BackfillTradeGaps(ctx, GapFillConfig{Dir: dir, DryRun: true})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if rep != nil && len(rep.Streams) != 0 {
+		t.Fatalf("a stopped run must not keep scanning streams, scanned %d", len(rep.Streams))
+	}
+}

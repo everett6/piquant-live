@@ -514,6 +514,9 @@ func BackfillTradeGaps(ctx context.Context, cfg GapFillConfig) (*GapFillReport, 
 		Streams: map[string]*GapFillStream{}}
 	getters := map[string]*restGetter{}
 	for _, stream := range streams {
+		if ctx.Err() != nil {
+			break // stopped (the unit's timeout): leave the time to the estimated books; next night resumes
+		}
 		st := &GapFillStream{}
 		rep.Streams[stream] = st
 		gaps, warn, err := FindTradeGaps(ticksDir, out, stream, cfg.From, cfg.To)

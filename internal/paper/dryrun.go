@@ -3701,6 +3701,8 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	var cancelingSell *ActiveMakerOrder
 	hasBuy := false
 	hasSell := false
+	// A gate that closed after a quote was placed must pull it, or it can still fill as a new entry.
+	buyEntryOK, sellEntryOK := e.trendEntryAllowed("BUY", now), e.trendEntryAllowed("SELL", now)
 	for _, ord := range orders {
 		// In-flight cancel already dispatched: keep alive until cancel confirmation arrives
 		// Cap in-flight canceling orders to at most 1 per side to prevent stale quote accumulation
@@ -3742,14 +3744,14 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		}
 		// Toxic momentum pull: cancel resting opening quotes if flow becomes adverse or invalidation triggers
 		if ord.Side == "SELL" && currentInv <= 0 {
-			if sm.Ret5sBps > 4.5 || blendedSkewBps > 3.0 || cbSig.IsAdverseAsk || convictionUp > 0.60 || (sm.OBI > 0.20 && convictionUp > 0.28) || newsRep.SymbolAskKills[strings.ToUpper(symbol)] {
+			if !sellEntryOK || sm.Ret5sBps > 4.5 || blendedSkewBps > 3.0 || cbSig.IsAdverseAsk || convictionUp > 0.60 || (sm.OBI > 0.20 && convictionUp > 0.28) || newsRep.SymbolAskKills[strings.ToUpper(symbol)] {
 				ord.CancelingUntil = now.Add(cancelLatency)
 				keptOrders = append(keptOrders, ord)
 				continue
 			}
 		}
 		if ord.Side == "BUY" && currentInv >= 0 {
-			if sm.Ret5sBps < -4.5 || blendedSkewBps < -3.0 || cbSig.IsAdverseBid || convictionUp < 0.40 || (sm.OBI < -0.20 && convictionUp < 0.72) || newsRep.SymbolBidKills[strings.ToUpper(symbol)] {
+			if !buyEntryOK || sm.Ret5sBps < -4.5 || blendedSkewBps < -3.0 || cbSig.IsAdverseBid || convictionUp < 0.40 || (sm.OBI < -0.20 && convictionUp < 0.72) || newsRep.SymbolBidKills[strings.ToUpper(symbol)] {
 				ord.CancelingUntil = now.Add(cancelLatency)
 				keptOrders = append(keptOrders, ord)
 				continue

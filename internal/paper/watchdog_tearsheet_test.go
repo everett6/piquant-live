@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -62,6 +63,7 @@ func TestComputeDryRunTearSheet(t *testing.T) {
 		DaysElapsed:    2,
 		HoursRemaining: 288.0,
 		DailyReturns:   []float64{0.28, 0.37, -0.06, 0.22},
+		Expectancy:     ExpectancyState{All: ExitStats{SumWinBps: 300, SumLosBps: -100}},
 		Positions: map[string]*Position{
 			"BTCUSDT": {
 				Symbol:          "BTCUSDT",
@@ -92,8 +94,11 @@ func TestComputeDryRunTearSheet(t *testing.T) {
 	if ts.CalmarRatio <= 0 {
 		t.Errorf("expected positive CalmarRatio, got %.3f", ts.CalmarRatio)
 	}
-	if ts.ProfitFactor <= 1.0 {
-		t.Errorf("expected ProfitFactor > 1.0 for winning book, got %.3f", ts.ProfitFactor)
+	if math.Abs(ts.ProfitFactor-3.0) > 1e-9 {
+		t.Errorf("ProfitFactor must be gross wins / gross losses = 300/100, got %.3f", ts.ProfitFactor)
+	}
+	if pf := ComputeDryRunTearSheet(DryRunState{WinningTrades: 10, LosingTrades: 5, RealizedPnL: -10}).ProfitFactor; pf != 0 {
+		t.Errorf("no round-trip sums: ProfitFactor must be 0 (unknown), not a guess from trade counts; got %.3f", pf)
 	}
 	expectedMakerRatio := 51.0 / 60.0
 	if ts.MakerFillRatio < expectedMakerRatio-0.01 || ts.MakerFillRatio > expectedMakerRatio+0.01 {

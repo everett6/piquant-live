@@ -428,13 +428,13 @@ func getEmbeddedFallbackSchedule() []MacroEvent {
 		{"FOMC Rate Decision", "2024-12-18T19:00:00Z", ImpactHigh},
 
 		// 2026/2027 Live Schedule
-		{"FOMC Rate Decision", "2026-11-05T19:00:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2026-10-28T18:00:00Z", ImpactHigh}, // federalreserve.gov fomccalendars; still EDT
 		{"Core CPI m/m", "2026-11-10T13:30:00Z", ImpactHigh},
 		{"CPI y/y", "2026-11-10T13:30:00Z", ImpactHigh},
 		{"Core PPI m/m", "2026-11-13T13:30:00Z", ImpactHigh},
 		{"Non-Farm Payrolls", "2026-12-04T13:30:00Z", ImpactHigh},
 		{"Core CPI m/m", "2026-12-11T13:30:00Z", ImpactHigh},
-		{"FOMC Rate Decision", "2026-12-16T19:00:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2026-12-09T19:00:00Z", ImpactHigh},
 		{"FOMC Rate Decision", "2027-01-27T19:00:00Z", ImpactHigh},
 		{"Core CPI m/m", "2027-02-12T13:30:00Z", ImpactHigh},
 		{"FOMC Rate Decision", "2027-03-17T19:00:00Z", ImpactHigh},

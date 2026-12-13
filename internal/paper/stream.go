@@ -550,7 +550,7 @@ func (m *MarketStreamIngestor) handleDepthUpdate(payload []byte, nowNs int64) {
 			Kind:      1, // Depth
 			SymbolID:  symID,
 		}) {
-			m.stats.RingDrops.Add(1)
+			m.ringDrop()
 		}
 	}
 
@@ -607,7 +607,7 @@ func (m *MarketStreamIngestor) handleTradeUpdate(payload []byte, nowNs int64) {
 			Kind:      0, // Trade
 			SymbolID:  symID,
 		}) {
-			m.stats.RingDrops.Add(1)
+			m.ringDrop()
 		}
 	}
 
@@ -674,4 +674,11 @@ func sendWSPing(w io.Writer) error {
 	}
 	_, err := w.Write(pingFrame)
 	return err
+}
+
+// ringDrop counts an event lost to a full ring (the engine fell behind) and logs the first and every 1000th.
+func (m *MarketStreamIngestor) ringDrop() {
+	if n := m.stats.RingDrops.Add(1); n == 1 || n%1000 == 0 {
+		log.Printf("[STREAM] engine is behind: %d market events dropped (ring full)", n)
+	}
 }

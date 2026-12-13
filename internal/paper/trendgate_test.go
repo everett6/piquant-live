@@ -102,3 +102,41 @@ func TestEntryBlockReason(t *testing.T) {
 		t.Fatalf("an open position is not a size block: %q", got)
 	}
 }
+
+// A gate that closes after a BUY quote rests must pull the quote, or it can fill as a new long while flat.
+func TestRestingBuyPulledWhenTrendGateCloses(t *testing.T) {
+	cfg := testDryRunConfig(t.TempDir())
+	cfg.TargetProfitBps, cfg.StopLossBps, cfg.EntryOffsetBps = 50, 60, 2.5
+	ring := engine.NewSPSCRing(128)
+	eng, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	g := NewTrendGate(48 * time.Hour)
+	g.Set(true, 2, 1, now)
+	eng.SetTrendGate(g)
+	eng.mu.Lock()
+	sm := newSymbolMicrostructure("BTCUSDT", 0.25)
+	sm.Conviction, sm.ConvictionOverride, sm.Ret5mBps, sm.Ret1mBps = 0.9, 0.9, 5, 4
+	eng.symMicro["BTCUSDT"] = sm
+	eng.mu.Unlock()
+	liveBuys := func() int {
+		n := 0
+		for _, o := range eng.State().ActiveOrders["BTCUSDT"] {
+			if o.Side == "BUY" && o.CancelingUntil.IsZero() {
+				n++
+			}
+		}
+		return n
+	}
+	eng.evaluateQuotesAndGating("BTCUSDT", 75000, now)
+	if liveBuys() != 1 {
+		t.Fatalf("gate UP: want one resting BUY, got %d", liveBuys())
+	}
+	g.Set(false, 1, 2, now)
+	eng.evaluateQuotesAndGating("BTCUSDT", 75000, now.Add(500*time.Millisecond))
+	if n := liveBuys(); n != 0 {
+		t.Fatalf("gate DOWN: the resting BUY must be cancelled, %d still live", n)
+	}
+}

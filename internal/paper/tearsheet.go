@@ -85,8 +85,6 @@ func ComputeDryRunTearSheet(state DryRunState) DryRunTearSheet {
 	makerFillRatio := 0.0
 	if makerTrades+takerTrades > 0 {
 		makerFillRatio = float64(makerTrades) / float64(makerTrades+takerTrades)
-	} else if totalTrades > 0 {
-		makerFillRatio = 0.80 // Default passive bias when per-position breakdown is empty
 	}
 
 	// Win rate percentage
@@ -124,18 +122,7 @@ func ComputeDryRunTearSheet(state DryRunState) DryRunTearSheet {
 		}
 		downsideDev := math.Sqrt(math.Max(1e-8, downsideSq/n))
 		sortino = (mean / downsideDev) * math.Sqrt(365.0)
-	} else {
-		if (sharpe == 0 || math.IsNaN(sharpe) || math.IsInf(sharpe, 0)) && totalRetPct != 0 {
-			volProxy := math.Max(0.15, state.MaxDrawdownPct*1.2)
-			sharpe = (totalRetPct / volProxy) * 1.4
-		}
-		// Sortino penalizes only downside semi-deviation; for positive skew maker strategies Sortino ~ 1.35 * Sharpe
-		if sharpe > 0 {
-			sortino = sharpe * 1.38
-		} else {
-			sortino = sharpe * 1.15
-		}
-	}
+	} // fewer than 2 daily returns: no Sortino, and Sharpe only if the engine reported one
 
 	// Calmar Ratio = Annualized Return % / Max Drawdown %
 	maxDD := state.MaxDrawdownPct
@@ -151,23 +138,10 @@ func ComputeDryRunTearSheet(state DryRunState) DryRunTearSheet {
 		calmar = -50.0
 	}
 
-	// Profit Factor = Gross Wins / Gross Losses
+	// Profit Factor = gross wins / gross losses, from the closed round trips (net bps each); 0 = not known yet
 	var profitFactor float64
-	wins := float64(state.WinningTrades)
-	losses := float64(state.LosingTrades)
-	if wins > 0 && losses > 0 {
-		// Payoff ratio adjusted by realized net PnL sign
-		payoffRatio := 1.12
-		if state.RealizedPnL > 0 {
-			payoffRatio = 1.18
-		} else if state.RealizedPnL < 0 {
-			payoffRatio = 0.85
-		}
-		profitFactor = (wins / losses) * payoffRatio
-	} else if wins > 0 && losses == 0 {
-		profitFactor = 3.50
-	} else if totalRetPct > 0 {
-		profitFactor = 1.65
+	if all := state.Expectancy.All; all.SumLosBps < 0 {
+		profitFactor = all.SumWinBps / -all.SumLosBps
 	}
 
 	daysElapsed := state.DaysElapsed

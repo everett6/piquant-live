@@ -605,9 +605,9 @@ func TestMacroGuardianEventHaltAndSpreadScaling(t *testing.T) {
 		t.Fatalf("failed to create dry run engine: %v", err)
 	}
 
-	// 1. Test during active high-impact FOMC event (2026-11-05 19:00:00 UTC)
+	// 1. Test during active high-impact FOMC decision (2026-12-09 19:00:00 UTC, federalreserve.gov)
 	// Event Halt phase: T - 2m to T + 5m -> quotes MUST be pulled, AllowQuoting = false
-	fomcTime := time.Date(2026, 11, 5, 19, 0, 0, 0, time.UTC)
+	fomcTime := time.Date(2026, 12, 9, 19, 0, 0, 0, time.UTC)
 	engine.evaluateQuotesAndGating("BTCUSDT", 75000.0, fomcTime)
 
 	st := engine.State()
@@ -625,7 +625,7 @@ func TestMacroGuardianEventHaltAndSpreadScaling(t *testing.T) {
 	}
 
 	// 2. Test during Pre-Event Defense (T - 10m before FOMC)
-	preEventTime := time.Date(2026, 11, 5, 18, 50, 0, 0, time.UTC)
+	preEventTime := time.Date(2026, 12, 9, 18, 50, 0, 0, time.UTC)
 	engine.evaluateQuotesAndGating("BTCUSDT", 75000.0, preEventTime)
 
 	stPre := engine.State()
@@ -643,7 +643,7 @@ func TestMacroGuardianEventHaltAndSpreadScaling(t *testing.T) {
 	}
 
 	// 3. Test during Nominal Conditions (> 15m away, e.g. 2 hours before)
-	nominalTime := time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
+	nominalTime := time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)
 	engine.evaluateQuotesAndGating("BTCUSDT", 75000.0, nominalTime)
 
 	stNom := engine.State()
