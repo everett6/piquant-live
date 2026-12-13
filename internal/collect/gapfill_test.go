@@ -386,3 +386,40 @@ func TestBackfillTradeGapsStopsScanningAfterCancel(t *testing.T) {
 		t.Fatalf("a stopped run must not keep scanning streams, scanned %d", len(rep.Streams))
 	}
 }
+
+// A whole day with no recorder file is the biggest gap; once backfilled it must not be found again.
+func TestFindTradeGapsAcrossAMissingDay(t *testing.T) {
+	dir := t.TempDir()
+	d3 := int64(1000 + 2*86400) // first id of 2026-11-21
+	writeLive(t, dir, "BTC-USD", idRange(1000, 1100))
+	writeLive(t, dir, "BTC-USD", idRange(d3, d3+50))
+	ticks, bf := filepath.Join(dir, "ticks"), filepath.Join(dir, "ticks_backfill")
+	gaps, _, err := FindTradeGaps(ticks, bf, "BTC-USD", "", "")
+	if err != nil || len(gaps) != 1 || gaps[0].After != 1100 || gaps[0].Before != d3 {
+		t.Fatalf("gaps=%+v err=%v", gaps, err)
+	}
+	writeLive(t, filepath.Join(dir, "bfroot"), "BTC-USD", idRange(1101, d3-1)) // stands in for the backfill tree
+	gaps, _, _ = FindTradeGaps(ticks, filepath.Join(dir, "bfroot", "ticks"), "BTC-USD", "", "")
+	if len(gaps) != 0 {
+		t.Fatalf("filled day found again: %+v", gaps)
+	}
+}
+
+// Kraken signals its rate limit inside a 200 reply; the fetch must wait and retry, not fail the gap.
+func TestKrakenRateLimitInBodyIsRetried(t *testing.T) {
+	var calls int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if atomic.AddInt64(&calls, 1) <= 2 {
+			_, _ = w.Write([]byte(`{"error":["EGeneral:Too many requests"]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"error":[],"result":{"XXBTZUSD":[],"last":"0"}}`))
+	}))
+	defer srv.Close()
+	pointAt(t, srv)
+	g := &restGetter{client: srv.Client()}
+	err := fetchKrakenGap(context.Background(), g, "XBTUSD", TradeGap{After: 1, Before: 5, AfterT: gfBase, BeforeT: gfBase + 5000}, func([]TradeRow) error { return nil })
+	if err != nil || atomic.LoadInt64(&calls) < 3 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}

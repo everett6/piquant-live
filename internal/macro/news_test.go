@@ -325,3 +325,17 @@ func TestNewsPipeline_ConcurrentIngestKeepsCache(t *testing.T) {
 		t.Fatalf("cache reloaded %d headlines, want 40", got)
 	}
 }
+
+// The same crash story seen twice (another feed, or re-stamped) is one event: one sell-off ID, one item.
+func TestSameHeadlineTwiceIsOneEvent(t *testing.T) {
+	dir := t.TempDir()
+	p := NewNewsPipeline(dir, "")
+	now := time.Now().UTC()
+	p.IngestRawHeadline("Binance halts withdrawals after exploit", "", "A", "", now.Add(-30*time.Minute))
+	first := p.Evaluate(now).SellOff
+	p.IngestRawHeadline("Binance halts withdrawals after exploit", "", "B", "", now.Add(-20*time.Minute))
+	second := p.Evaluate(now).SellOff
+	if n := len(p.GetRecentNews(10)); n != 1 || first == nil || second == nil || first.ID != second.ID {
+		t.Fatalf("items=%d first=%v second=%v", n, first, second)
+	}
+}

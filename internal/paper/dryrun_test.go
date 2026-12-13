@@ -2486,3 +2486,14 @@ func TestJournalReplayOpenPositionLeavesDrawdownAlone(t *testing.T) {
 		t.Fatalf("open position moved peak/drawdown: peak=%v dd=%v", st.PeakEquity, st.MaxDrawdownPct)
 	}
 }
+
+// A briefly full journal buffer must wait for the writer, not leave a gap that a journal rebuild would trust.
+func TestJournalAppendWaitsForASlowWriter(t *testing.T) {
+	e := &DryRunEngine{journalCh: make(chan []byte, 1)}
+	e.appendTradeRecord(TradeRecord{Timestamp: time.Now()})
+	go func() { time.Sleep(50 * time.Millisecond); <-e.journalCh; <-e.journalCh }()
+	e.appendTradeRecord(TradeRecord{Timestamp: time.Now()})
+	if d := e.journalDropped.Load(); d != 0 {
+		t.Fatalf("dropped %d lines while the writer was only slow", d)
+	}
+}

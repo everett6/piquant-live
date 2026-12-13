@@ -26,6 +26,11 @@ export PATH="$HOME/.local/go/bin:$PATH"
 case "$(ssh -o BatchMode=yes "$PI" systemctl show -p ActiveState --value piquant-discover)" in
   active|activating|deactivating|reloading) echo "piquant-discover is running on the Pi; deploy after it ends" >&2; exit 1 ;;
 esac
+# The deploy takes a few minutes; one started just before the timer would still be copying files when the job starts.
+left=$(ssh -o BatchMode=yes "$PI" 'echo $(( $(date -d "$(systemctl show -p NextElapseUSecRealtime --value piquant-discover.timer)" +%s) - $(date +%s) ))' || echo 99999)
+if [ "${left:-99999}" -lt 900 ] 2>/dev/null; then
+  echo "piquant-discover starts in ${left}s; deploy after it ends" >&2; exit 1
+fi
 # Build from a clean export of HEAD, so the binary is exactly a pushed commit: uncommitted work (another session's
 # included) neither blocks the deploy nor slips into it.
 if ! git diff --quiet HEAD -- cmd internal go.mod go.sum; then

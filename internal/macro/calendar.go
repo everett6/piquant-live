@@ -310,8 +310,7 @@ func (g *MacroGuardian) saveCache(data []byte) error {
 	if g.cacheFile == "" {
 		return nil
 	}
-	_ = os.MkdirAll(filepath.Dir(g.cacheFile), 0o755)
-	return os.WriteFile(g.cacheFile, data, 0o644)
+	return writeCacheAtomic(g.cacheFile, data)
 }
 
 // loadCache loads previously downloaded events from disk.

@@ -4530,14 +4530,22 @@ func (e *DryRunEngine) appendTradeRecord(rec TradeRecord) {
 	if e.journalCh != nil {
 		line, err := json.Marshal(rec)
 		if err == nil {
+			line = append(line, '\n')
+			sent := false
 			select {
-			case e.journalCh <- append(line, '\n'):
-				if !rec.Timestamp.IsZero() {
-					e.state.LastJournalTimestamp = rec.Timestamp
+			case e.journalCh <- line:
+				sent = true
+			default: // backlog of 1024: the disk is stalling. A gap in the journal rebuilds a wrong ledger, so wait a bit.
+				select {
+				case e.journalCh <- line:
+					sent = true
+				case <-time.After(2 * time.Second):
+					e.journalDropped.Add(1)
+					e.noteFatal("journal append", fmt.Errorf("seq %d dropped after 2 s backlog; only the checkpoint holds it", rec.JournalSeq))
 				}
-			default:
-				// Buffer full fallback: drop non-critical journal line to preserve event-loop latency
-				e.journalDropped.Add(1)
+			}
+			if sent && !rec.Timestamp.IsZero() {
+				e.state.LastJournalTimestamp = rec.Timestamp
 			}
 		}
 	} else if !rec.Timestamp.IsZero() {

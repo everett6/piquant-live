@@ -162,3 +162,29 @@ def test_slice_handles_overlapping_windows_and_a_bad_row(tmp_path):
     data, n = vps_slice.slice_file(str(p), [[28, 31], [10, 16], [12, 20], [0, 4]])
     got = [json.loads(x)["t"] for x in gzip.decompress(data).splitlines()]
     assert got == [10, 15, 20, 30] and n == 4
+
+
+def test_stream_cut_between_members_is_not_marked_done(tmp_path, monkeypatch):
+    vps, pi = tmp_path / "vps", tmp_path / "pi"
+    day = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1)).isoformat()
+    d0 = int(datetime.datetime.fromisoformat(day).replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    write(vps / "book/BTC-USD" / f"{day}.jsonl.gz", [{"t": d0 + s * 1000} for s in range(100)])
+    write(pi / "book/BTC-USD" / f"{day}.jsonl.gz", [{"t": d0 + s * 1000} for s in range(50)])
+    env = tmp_path / "vps.env"
+    env.write_text("VPS=me@cloud\n")
+    monkeypatch.setattr(pv, "COL", str(pi))
+    monkeypatch.setattr(pv, "ENV", str(env))
+    monkeypatch.setattr(pv, "STATE", str(pi / "vps_pull.json"))
+    real_run = subprocess.run
+
+    def cut_ssh(cmd, **kw):  # the stream stops right after a whole member, exit code 0
+        r = real_run([sys.executable, os.path.join(HERE, "vps_slice.py"), cmd[-1]], **kw,
+                     env={**os.environ, "PIQUANT_COLLECT": str(vps)})
+        members = tarfile.open(fileobj=io.BytesIO(r.stdout)).getmembers() if cmd[-1] == "slice" else []
+        if members:  # earlier days have nothing to send
+            r.stdout = r.stdout[:members[0].offset_data + -(-members[0].size // 512) * 512]
+        return r
+    monkeypatch.setattr(pv.subprocess, "run", cut_ssh)
+    pv.main()
+    st = json.load(open(pi / "vps_pull.json"))
+    assert day not in st["done"] and "cut short" in st["error"]

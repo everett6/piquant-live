@@ -582,8 +582,10 @@ func FastParseDepth20(payload []byte, out *OrderBookDelta) bool {
 								out.NumBids++
 							}
 						}
+					} else if j := skipJSONValue(data, i); j > i {
+						i = j
 					} else {
-						i = skipJSONValue(data, i)
+						return false // unclosed level list ("[[..]}"): skipJSONValue cannot move past '}'
 					}
 				}
 			}
@@ -634,8 +636,10 @@ func FastParseDepth20(payload []byte, out *OrderBookDelta) bool {
 								out.NumAsks++
 							}
 						}
+					} else if j := skipJSONValue(data, i); j > i {
+						i = j
 					} else {
-						i = skipJSONValue(data, i)
+						return false // unclosed level list ("[[..]}"): skipJSONValue cannot move past '}'
 					}
 				}
 			}

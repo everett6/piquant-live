@@ -328,3 +328,31 @@ func TestRecorderDropsReplaysAndBadValues(t *testing.T) {
 		t.Fatalf("levels %v", levels)
 	}
 }
+
+// A lost delete leaves bid >= ask; that row must not be written and the next update must restart the stream.
+func TestCrossedRecorderBookIsDroppedAndResubscribed(t *testing.T) {
+	r := newTestRecorder(t)
+	now := time.Unix(1700000000, 0)
+	for _, m := range []string{
+		`{"type":"snapshot","product_id":"BTC-USD","bids":[["100","1"]],"asks":[["101","1"]]}`,
+		`{"type":"l2update","product_id":"BTC-USD","changes":[["buy","102","1"]]}`,
+	} {
+		if err := r.HandleMessage([]byte(m), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.snapshotBooks(now)
+	if r.status.BookRows["BTC-USD"] != 0 {
+		t.Fatal("crossed row written")
+	}
+	if err := r.HandleMessage([]byte(`{"type":"l2update","product_id":"BTC-USD","changes":[["sell","103","1"]]}`), now); err == nil {
+		t.Fatal("crossed book kept streaming")
+	}
+	if err := r.HandleMessage([]byte(`{"type":"snapshot","product_id":"BTC-USD","bids":[["100","1"]],"asks":[["101","1"]]}`), now); err != nil {
+		t.Fatal(err)
+	}
+	r.snapshotBooks(now)
+	if r.status.BookRows["BTC-USD"] != 1 {
+		t.Fatal("fresh snapshot not written")
+	}
+}

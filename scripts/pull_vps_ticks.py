@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -99,8 +100,11 @@ def main():
     if not host:
         print("no cloud recorder configured (~/.config/piquant/vps.env): nothing to pull")
         return 0
+    # A VM that accepts and then hangs is dropped after 45 s of silence instead of eating the whole night's timeout.
     ssh = ["ssh", "-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new",
-           host]
+           "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", host]
+    # The service's outer timeout sends SIGTERM: exit through the handlers so the temp dir and the error are kept tidy.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("killed by timeout"))
     state = json.load(open(STATE)) if os.path.exists(STATE) else {"done": []}
     today = datetime.datetime.now(datetime.timezone.utc).date()
     failed = 0
@@ -117,6 +121,8 @@ def main():
                                capture_output=True, timeout=600)
             if r.returncode != 0:
                 raise RuntimeError(f"slice failed: {r.stderr.decode()[-300:]}")
+            if r.stdout[-1024:] != bytes(1024):  # tarfile reads a stream cut between members as complete
+                raise RuntimeError("cloud copy cut short (no end-of-archive blocks)")
             with tarfile.open(fileobj=io.BytesIO(r.stdout), mode="r:") as tar:
                 for m in tar.getmembers():
                     parts = m.name.split("/")

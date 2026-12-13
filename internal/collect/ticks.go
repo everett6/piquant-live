@@ -65,6 +65,7 @@ type TickStatus struct {
 type l2Book struct {
 	bids, asks map[float64]float64
 	ready      bool
+	crossed    bool // a lost update left bid >= ask: the next update restarts the stream for a fresh snapshot
 	upd        int
 }
 
@@ -304,7 +305,7 @@ func (r *TickRecorder) setBook(key string, bids, asks map[float64]float64, perio
 		} else if periodic {
 			upd = 1
 		}
-		b.bids, b.asks, b.ready, b.upd = bids, asks, true, upd
+		b.bids, b.asks, b.ready, b.crossed, b.upd = bids, asks, true, false, upd
 	}
 }
 
@@ -425,6 +426,9 @@ func (r *TickRecorder) HandleMessage(raw []byte, now time.Time) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		b, ok := r.book[m.ProductID]
+		if ok && b.crossed {
+			return fmt.Errorf("%s book crossed (an update was lost): resubscribing", m.ProductID)
+		}
 		if !ok || !b.ready {
 			return nil
 		}
@@ -576,7 +580,10 @@ func (r *TickRecorder) handleKraken(raw []byte, now time.Time) error {
 				continue
 			}
 			r.mu.Lock()
-			if b, ok := r.book[key]; ok && b.ready {
+			if b, ok := r.book[key]; ok && b.crossed {
+				r.mu.Unlock()
+				return fmt.Errorf("%s book crossed (an update was lost): resubscribing", key)
+			} else if ok && b.ready {
 				for _, l := range d.Bids {
 					b.applyLevel(true, l.Price, l.Qty)
 				}
@@ -626,8 +633,13 @@ func (r *TickRecorder) snapshotBooks(now time.Time) {
 			if !b.ready || len(b.bids) == 0 || len(b.asks) == 0 {
 				continue
 			}
-			rows = append(rows, pending{r.books[k], BookRow{T: now.UnixMilli(), B: topN(b.bids, r.cfg.Depth, true),
-				A: topN(b.asks, r.cfg.Depth, false), Upd: b.upd}})
+			bids, asks := topN(b.bids, r.cfg.Depth, true), topN(b.asks, r.cfg.Depth, false)
+			if bids[0][0] >= asks[0][0] { // no sequence numbers or checksums to catch a lost update earlier
+				b.ready, b.crossed = false, true
+				log.Printf("[TICKS] %s book crossed (bid %v >= ask %v): not written, resubscribing", k, bids[0][0], asks[0][0])
+				continue
+			}
+			rows = append(rows, pending{r.books[k], BookRow{T: now.UnixMilli(), B: bids, A: asks, Upd: b.upd}})
 			b.upd = 0
 			r.status.BookRows[k]++
 		}

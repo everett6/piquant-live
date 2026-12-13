@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -177,17 +178,25 @@ func readDayIDs(paths ...string) ([]idT, int, error) {
 // Trades already in the backfill tree count as present, so a rerun only finds what is still missing. A gap across
 // midnight is found when both calendar-consecutive day files exist. warnings name files with damaged members.
 func FindTradeGaps(ticksDir, backfillDir, stream, from, to string) (gaps []TradeGap, warnings []string, err error) {
-	files, _ := filepath.Glob(filepath.Join(ticksDir, stream, "*.jsonl.gz"))
-	sort.Strings(files)
+	// Days from both dirs: a day the recorder missed entirely exists only as backfill once it is filled, and
+	// must count as present so the next run does not fetch it again.
+	var days []string
+	for _, dir := range []string{ticksDir, backfillDir} {
+		files, _ := filepath.Glob(filepath.Join(dir, stream, "*.jsonl.gz"))
+		for _, f := range files {
+			day := strings.TrimSuffix(filepath.Base(f), ".jsonl.gz")
+			if _, err := time.Parse("2006-01-02", day); err == nil && !slices.Contains(days, day) {
+				days = append(days, day)
+			}
+		}
+	}
+	sort.Strings(days)
 	var prev *idT
-	var prevDay time.Time
-	for _, f := range files {
-		day := strings.TrimSuffix(filepath.Base(f), ".jsonl.gz")
-		d, err := time.Parse("2006-01-02", day)
-		if err != nil || (from != "" && day < from) || (to != "" && day > to) {
+	for _, day := range days {
+		if (from != "" && day < from) || (to != "" && day > to) {
 			continue
 		}
-		ids, damaged, err := readDayIDs(f, filepath.Join(backfillDir, stream, day+".jsonl.gz"))
+		ids, damaged, err := readDayIDs(filepath.Join(ticksDir, stream, day+".jsonl.gz"), filepath.Join(backfillDir, stream, day+".jsonl.gz"))
 		if err != nil {
 			return nil, warnings, err
 		}
@@ -197,7 +206,7 @@ func FindTradeGaps(ticksDir, backfillDir, stream, from, to string) (gaps []Trade
 		if len(ids) == 0 {
 			continue
 		}
-		if prev != nil && d.Sub(prevDay) == 24*time.Hour && ids[0].id > prev.id+1 {
+		if prev != nil && ids[0].id > prev.id+1 { // across midnight, or across whole days with no file
 			gaps = append(gaps, TradeGap{stream, day, prev.id, ids[0].id, prev.t, ids[0].t})
 		}
 		for i := 1; i < len(ids); i++ {
@@ -206,7 +215,7 @@ func FindTradeGaps(ticksDir, backfillDir, stream, from, to string) (gaps []Trade
 			}
 		}
 		last := ids[len(ids)-1]
-		prev, prevDay = &last, d
+		prev = &last
 	}
 	return gaps, warnings, nil
 }
@@ -354,6 +363,7 @@ func fetchCoinbaseGap(ctx context.Context, g *restGetter, product string, gap Tr
 // [price, volume, time, side(taker b/s), type, misc, trade_id]; "last" is the cursor for the next page.
 func fetchKrakenGap(ctx context.Context, g *restGetter, pair string, gap TradeGap, emit func([]TradeRow) error) error {
 	since := (gap.AfterT - 1000) * int64(time.Millisecond) // 1 s early: ms rounding, filtered by id below
+	limited := 0
 	for {
 		var resp struct {
 			Error  []string                   `json:"error"`
@@ -364,7 +374,18 @@ func fetchKrakenGap(ctx context.Context, g *restGetter, pair string, gap TradeGa
 			return err
 		}
 		if len(resp.Error) > 0 {
-			return fmt.Errorf("kraken %s: %s", pair, strings.Join(resp.Error, "; "))
+			msg := strings.Join(resp.Error, "; ")
+			// Kraken reports its rate limit as HTTP 200 with an error entry: wait like a 429, a few times.
+			if (strings.Contains(msg, "Rate limit") || strings.Contains(msg, "Too many requests")) && limited < 6 {
+				limited++
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(gapFillBackoff << limited):
+				}
+				continue
+			}
+			return fmt.Errorf("kraken %s: %s", pair, msg)
 		}
 		var next int64
 		var raw [][]any

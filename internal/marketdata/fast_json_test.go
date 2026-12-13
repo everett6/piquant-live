@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 )
 
 var (
@@ -248,5 +249,24 @@ func TestHole44_ParseFastFloatInvalidStrings(t *testing.T) {
 		if math.Abs(v-expected) > 1e-6 {
 			t.Fatalf("ParseFastFloat(%q) expected %v, got %v", s, expected, v)
 		}
+	}
+}
+
+// A cut or malformed depth frame must be rejected, not spin the feed reader forever.
+func TestFastParseDepth20RejectsUnclosedLevelsWithoutHanging(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var d OrderBookDelta
+		for _, m := range []string{`{"bids":[["1","1"]}`, `{"asks":[["100","1"]}`, `{"b":[["1","1"]}`, `{"bids":[}`, `{"bids":[1}`} {
+			if FastParseDepth20([]byte(m), &d) {
+				t.Errorf("%s accepted", m)
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("parser hung on a malformed depth frame")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -210,7 +211,9 @@ func NewNewsPipeline(dataDir, syncURL string) *NewsPipeline {
 		items: nil,
 	}
 
-	_ = p.loadCache()
+	if err := p.loadCache(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("[NEWS] cache %s unreadable, starting empty (the sell-off guard is blind until the next sync): %v", cachePath, err)
+	}
 	return p
 }
 
@@ -232,9 +235,9 @@ func (p *NewsPipeline) Ingest(item NewsItem) {
 	if n := len(p.items); n >= maxNewsItems && !item.Timestamp.After(p.items[n-1].Timestamp) {
 		return
 	}
-	// Dedup by title / ID
+	// Dedup by ID, and by title alone: the same story from two feeds, or re-stamped, must not flatten or count twice.
 	for _, existing := range p.items {
-		if existing.ID == item.ID || (existing.Title == item.Title && existing.Timestamp.Equal(item.Timestamp)) {
+		if existing.ID == item.ID || strings.EqualFold(strings.TrimSpace(existing.Title), strings.TrimSpace(item.Title)) {
 			return
 		}
 	}
@@ -735,6 +738,9 @@ func (p *NewsPipeline) Sync(ctx context.Context) {
 	}
 	p.feedsOK, p.feedsFail, p.syncItems = ok, failed, items
 	p.mu.Unlock()
+	if ok == 0 && failed > 0 {
+		log.Printf("[NEWS] all %d feeds failed: the sell-off guard sees no new headlines", failed)
+	}
 }
 
 // DefaultNewsFeeds are free public feeds that need no API key: crypto micro news
@@ -886,6 +892,10 @@ func writeCacheAtomic(cacheFile string, data []byte) error {
 		}
 	}()
 	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil { // a power cut after the rename must not leave an empty file
 		_ = f.Close()
 		return err
 	}
