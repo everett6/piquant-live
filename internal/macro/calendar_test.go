@@ -252,3 +252,13 @@ func TestConstructorWarnsWhenCalendarRunsOut(t *testing.T) {
 	}
 	_ = filepath.Join // keep filepath import used if assertions change
 }
+
+func TestPubDateNamedUSZoneKeepsItsOffset(t *testing.T) {
+	got := parsePubDate("Fri, 11 Dec 2026 14:00:00 EST")
+	if want := time.Date(2026, 12, 11, 19, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("EST headline = %v, want %v", got.UTC(), want)
+	}
+	if g := parsePubDate("Fri, 11 Dec 2026 16:00:00 GMT"); !g.Equal(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)) {
+		t.Fatalf("GMT headline = %v", g)
+	}
+}

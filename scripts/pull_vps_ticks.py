@@ -42,7 +42,7 @@ KEY = os.path.expanduser("~/.ssh/id_ed25519_vps")
 DAY_MS = 86_400_000
 DAY = re.compile(r"^\d{4}-\d\d-\d\d$")
 FEED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")  # e.g. LTC-USD, kraken-LTC-USD, binanceus-LTCUSDT
-PER_DAY_TIMEOUT_S = 120  # one day's ssh fetch; the unit's outer timeout (600 s) is the total budget
+PER_DAY_TIMEOUT_S = 240  # a full 188 MB day needs ~6.3 Mbit/s; one day's ssh fetch; the unit's outer timeout (600 s) is the total budget
 TOTAL_BUDGET_S = 540  # checked between days, so a slow day cannot eat the whole night
 
 

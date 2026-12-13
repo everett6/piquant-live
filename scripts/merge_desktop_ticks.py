@@ -35,18 +35,25 @@ def rows(path):
     return out
 
 
-def rows_or_empty_if_damaged(path):
-    """Rows of a destination (Pi) file; [] when it is mid-file damaged (OSError/zlib/BadGzipFile).
+def rows_and_damage(path):
+    """Rows of a destination (Pi) file and whether it is damaged mid-file (OSError/zlib/BadGzipFile).
 
-    A torn final member (EOFError) still yields its prefix via rows(). Mid-file
-    damage means the rest is unreadable, so the caller treats the Pi copy as
-    empty and lets a good import replace it whole instead of skipping forever."""
+    A torn final member (EOFError) is not damage. On mid-file damage the rows read before it are
+    kept: the import fills in around them and the file is rewritten whole, so it heals without
+    losing the Pi's readable part (the cloud copy may hold only a few hours of the day)."""
+    out = []
     try:
-        return rows(path)
+        with gzip.open(path, "rt") as f:
+            for line in f:
+                if line.strip():
+                    out.append(line if line.endswith("\n") else line + "\n")
+    except EOFError:
+        pass
     except (OSError, zlib.error, ValueError) as e:
-        print(f"{path}: DAMAGED destination copy ({e}); treating Pi copy as empty so the import replaces it",
+        print(f"{path}: DAMAGED destination copy ({e}); keeping its {len(out)} readable rows and rewriting it",
               file=sys.stderr)
-        return []
+        return out, True
+    return out, False
 
 
 def member(lines):
@@ -61,7 +68,7 @@ BOOK_GAP_MS = 2500  # the recorder writes one book snapshot a second; a longer s
 
 def merge_day(desk, pi):
     """Return (bytes, n_before, n_inside, n_after): the merged file and the other host's rows added."""
-    pr = rows_or_empty_if_damaged(pi)  # damaged Pi copy heals from the import; a damaged import still fails below
+    pr, damaged = rows_and_damage(pi)  # a damaged Pi copy heals around its readable rows; a damaged import fails below
     dr = rows(desk)
     if not pr:
         return open(desk, "rb").read(), len(dr), 0, 0
@@ -80,7 +87,7 @@ def merge_day(desk, pi):
 
         add = [(t, x) for t, x in dj if in_hole(t)]
     if not add:
-        return open(pi, "rb").read(), 0, 0, 0
+        return (member(pr) if damaged else open(pi, "rb").read()), 0, 0, 0
     add.sort(key=lambda r: r[0])
     nb = sum(t < t0 for t, _ in add)
     na = sum(t > t1 for t, _ in add)

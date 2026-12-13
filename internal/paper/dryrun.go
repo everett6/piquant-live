@@ -461,6 +461,8 @@ type AutonomousRecalibrator func(ctx context.Context, symbol string, currentCapi
 
 // DryRunEngine orchestrates the 14-day autonomous dry run.
 type DryRunEngine struct {
+	badFillLogAt     time.Time // rate-limits the rejected-fill log (guarded by mu)
+	badFills         int
 	tickFilters      map[string]*tickFilter // bad-print guard per symbol (guarded by mu)
 	cfg              DryRunConfig
 	ring             *engine.SPSCRing
@@ -4202,7 +4204,12 @@ func (e *DryRunEngine) applyFillLocked(p fillParams) {
 	// A negative feeUSDT is a maker rebate and stays valid; NaN edge/slippage would journal NaN telemetry.
 	if !(p.price > 0) || !(p.qty > 0) || math.IsInf(p.price, 0) || math.IsInf(p.qty, 0) || math.IsNaN(p.feeUSDT) || math.IsInf(p.feeUSDT, 0) ||
 		math.IsNaN(p.edgeBps) || math.IsInf(p.edgeBps, 0) || math.IsNaN(p.slippageBps) || math.IsInf(p.slippageBps, 0) {
-		log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v edgeBps=%v slippageBps=%v", p.symbol, p.side, p.price, p.qty, p.feeUSDT, p.edgeBps, p.slippageBps)
+		e.badFills++
+		if time.Since(e.badFillLogAt) >= time.Minute { // a stuck bad quote would otherwise log every tick
+			log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v edgeBps=%v slippageBps=%v (%d rejected since last log)",
+				p.symbol, p.side, p.price, p.qty, p.feeUSDT, p.edgeBps, p.slippageBps, e.badFills)
+			e.badFillLogAt, e.badFills = time.Now(), 0
+		}
 		return
 	}
 	valUSDT := p.price * p.qty

@@ -91,3 +91,22 @@ def test_damaged_import_still_fails(tmp_path):
     d.write_bytes(b"\x1f\x8b\x08\x00garbage-not-deflate")  # damage in the import must not heal silently
     with pytest.raises((OSError, ValueError, zlib.error)):
         mdt.merge_day(str(d), str(p))
+
+
+def test_damaged_pi_file_keeps_its_readable_rows(tmp_path, capsys):
+    # the cloud holds only its window (ids 7-8); the Pi's readable part (ids 1-3) must survive the heal
+    d, p = tmp_path / "d.gz", tmp_path / "p.gz"
+    write(d, [{"t": t, "id": t} for t in (7, 8)])
+    good = gzip.compress(b"".join(json.dumps({"t": t, "id": t}).encode() + b"\n" for t in (1, 2, 3)))
+    bad = bytearray(gzip.compress(b'{"t": 4, "id": 4}\n' * 50))
+    bad[12:28] = bytes(16)  # damage inside the second member
+    p.write_bytes(good + bytes(bad))
+    data, nb, ni, na = mdt.merge_day(str(d), str(p))
+    out = tmp_path / "o.gz"
+    out.write_bytes(data)
+    assert [json.loads(x)["id"] for x in mdt.rows(str(out))] == [1, 2, 3, 7, 8]
+    assert "DAMAGED" in capsys.readouterr().err
+    write(d, [{"t": 2, "id": 2}])
+    data, *_ = mdt.merge_day(str(d), str(p))  # nothing new to add: still rewritten clean, not left damaged
+    out.write_bytes(data)
+    assert [json.loads(x)["id"] for x in mdt.rows(str(out))] == [1, 2, 3]

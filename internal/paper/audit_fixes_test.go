@@ -185,6 +185,9 @@ func TestBadFillIsRejected(t *testing.T) {
 	if pos := eng.state.Positions["BTCUSDT"]; eng.state.Cash != before || pos != nil && pos.Size != 0 {
 		t.Fatalf("bad fill changed the book: cash %v -> %v", before, eng.state.Cash)
 	}
+	if eng.badFills != 3 { // first one logged, the next three counted for the next log line
+		t.Fatalf("rejected-fill log not rate-limited: %d pending", eng.badFills)
+	}
 }
 
 // A NaN edge/slippage must not journal NaN telemetry; a negative fee (maker rebate) stays valid.

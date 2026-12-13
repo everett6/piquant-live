@@ -48,6 +48,9 @@ set -euo pipefail
 H=$1; VMUSER=$2; cd ~/piquant-vps
 [ "$(sha256sum piquant-amd64 | cut -d' ' -f1)" = "$H" ] || { echo "checksum mismatch after copy" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "python3 missing on the VM (Debian 12 ships it)" >&2; exit 1; }
+[ "$(uname -m)" = x86_64 ] || { echo "VM is $(uname -m); this build is amd64 (pick an e2-micro)" >&2; exit 1; }
+[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] \
+  || echo "WARNING: VM clock not NTP-synced yet; rows are stamped by it (check: timedatectl)" >&2
 [ -f /usr/share/zoneinfo/America/Los_Angeles ] || { echo "tzdata missing on VM (America/Los_Angeles required)" >&2; exit 1; }
 BIN=/usr/local/bin/piquant
 if [ -s "$BIN" ] && [ "$(sha256sum "$BIN" | cut -d' ' -f1)" != "$H" ]; then
@@ -86,12 +89,13 @@ import calendar, json, os, sys, time
 path = os.path.expanduser("~/piquant-collect/ticks_status.json")
 venues = ("coinbase", "binanceus", "kraken")
 deadline = time.time() + 120
-last = "no status file yet"
+last, up = "no status file yet", set()
 while time.time() < deadline:
     try:
         s = json.load(open(path))
         age = time.time() - calendar.timegm(time.strptime(s["updated_at"][:19], "%Y-%m-%dT%H:%M:%S"))
         conn, rows = s.get("connected") or {}, s.get("book_rows") or {}
+        up = {v for v in venues if conn.get(v) is True} if age < 60 else set()
         last = (f"status {age:.0f}s old, connected {conn}, level2 {s.get('level2')}, "
                 f"{sum(v > 0 for v in rows.values())}/{len(rows)} book streams recording")
         if age < 60 and all(conn.get(v) is True for v in venues) and all(rows.get(k, 0) > 0 for k in rows) and rows:
@@ -101,7 +105,11 @@ while time.time() < deadline:
     except (OSError, ValueError, KeyError, TypeError) as e:
         last = f"status unreadable ({e!r})"
     time.sleep(5)
-sys.exit(f"FAILED after 120 s: the cloud recorder is not streaming every venue ({last}); "
+if up:  # e.g. Binance.US refusing Google's address: the other venues still fill the Pi's holes
+    print(f"WARNING after 120 s: only {sorted(up)} streaming, missing {sorted(set(venues) - up)} ({last}); "
+          "connecting the Pi anyway, see journalctl -u piquant-collect on the VM")
+    sys.exit(0)
+sys.exit(f"FAILED after 120 s: no venue is streaming from the VM ({last}); "
          "see journalctl -u piquant-collect on the VM")
 PY
 

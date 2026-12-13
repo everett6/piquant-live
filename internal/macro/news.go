@@ -849,11 +849,19 @@ func parsePubDate(s string) time.Time {
 	}
 	for _, f := range formats {
 		if t, err := time.Parse(f, s); err == nil {
+			// Go gives an unknown zone name offset 0: an "EST" headline would look 5 h old to the sell-off guard
+			if name, off := t.Zone(); off == 0 && usZones[name] != 0 {
+				return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(),
+					time.FixedZone(name, usZones[name]*3600))
+			}
 			return t
 		}
 	}
 	return time.Time{}
 }
+
+// usZones are the named zones US feeds use (hours from UTC); every feed in use today sends numeric offsets or GMT.
+var usZones = map[string]int{"EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7}
 
 func stripHTMLTags(s string) string {
 	var sb strings.Builder
