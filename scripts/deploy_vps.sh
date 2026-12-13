@@ -5,6 +5,9 @@
 # restart -> wait 2 min and check that coinbase, binanceus and kraken all stream from Google's address ->
 # give the Pi its own key, forced on the server to vps_slice.py (slices and purge only) -> write the Pi's vps.env
 # -> test one pull request from the Pi. The Pi pulls nightly in piquant-backfill (ExecStartPre).
+# Free tier only if: e2-micro in us-west1/us-central1/us-east1, boot disk "Standard persistent disk" (the console
+# defaults to Balanced, about $3/month), 30 GB or less. An ephemeral IP changes on stop/start (not on reboot): then
+# fix the VPS= line in the Pi's ~/.config/piquant/vps.env.
 set -euo pipefail
 : "${VPS:?set VPS=user@host (the cloud VM)}"
 cd "$(git rev-parse --show-toplevel)"

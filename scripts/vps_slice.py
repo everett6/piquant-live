@@ -7,6 +7,7 @@ the Pi recorded fully costs almost no transfer. Stdlib only; rows are filtered o
 `vps_slice.py purge` (or ssh command "purge") deletes day files older than KEEP_DAYS instead. It is the forced command
 of the Pi's key on the cloud server, so that key can do these two things and nothing else.
 """
+import bisect
 import gzip
 import io
 import json
@@ -26,16 +27,33 @@ def row_t(line):
     return int(line[5:].split(b",", 1)[0].rstrip(b"}\r\n "))  # every recorder row starts {"t":<ms>
 
 
+def merge_windows(windows):
+    """Sorted, non-overlapping (starts, ends), so each row needs one bisect instead of a scan of every window."""
+    merged = []
+    for a, b in sorted((int(a), int(b)) for a, b in windows):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [a for a, _ in merged], [b for _, b in merged]
+
+
 def slice_file(path, windows):
     out = io.BytesIO()
     n = 0
+    if windows is not None:
+        starts, ends = merge_windows(windows)
     with gzip.open(path, "rb") as f, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as z:
         try:
             for line in f:
                 if not line.startswith(b'{"t":'):
                     continue
-                t = row_t(line)
-                if windows is None or any(a <= t <= b for a, b in windows):
+                try:
+                    t = row_t(line)
+                except ValueError:
+                    continue  # one bad row, not a damaged file: skip it and keep reading
+                i = bisect.bisect_right(starts, t) - 1 if windows is not None else 0
+                if windows is None or (i >= 0 and t <= ends[i]):
                     z.write(line if line.endswith(b"\n") else line + b"\n")
                     n += 1
         except (EOFError, zlib.error, OSError, ValueError) as e:  # torn or damaged member: keep what was read

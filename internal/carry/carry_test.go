@@ -80,3 +80,13 @@ func TestCarryZeroPeakAndNegativeEquityGuards(t *testing.T) {
 		t.Fatalf("Summary produced NaN/Inf with negative equity: %s", sum)
 	}
 }
+
+func TestStepWithMissingCoinChangesNothing(t *testing.T) {
+	st := New("2026-11-11", map[string]float64{"BTC": 100, "ETH": 10})
+	if err := st.Step("2026-11-12", map[string]DayInput{"BTC": {Close: 200, High: 300}}); err == nil {
+		t.Fatal("day with ETH missing accepted")
+	}
+	if st.PrevClose["BTC"] != 100 || st.Liquidations["BTC"] != 0 || len(st.Days) != 0 {
+		t.Fatalf("failed step changed state: %+v", st)
+	}
+}

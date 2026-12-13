@@ -125,14 +125,17 @@ func (st *State) Step(date string, in map[string]DayInput) error {
 	if date != want {
 		return fmt.Errorf("carry: step %s, expected %s", date, want)
 	}
+	// Check every coin before changing anything, so a failed day leaves the state untouched.
+	for _, c := range Coins {
+		if x, ok := in[c.Name]; !ok || x.Close <= 0 || st.PrevClose[c.Name] <= 0 {
+			return fmt.Errorf("carry: %s missing data on %s", c.Name, date)
+		}
+	}
 	var rb, rs float64
 	rec := DayRec{Date: date}
 	for _, c := range Coins {
-		x, ok := in[c.Name]
+		x := in[c.Name]
 		prev := st.PrevClose[c.Name]
-		if !ok || x.Close <= 0 || prev <= 0 {
-			return fmt.Errorf("carry: %s missing data on %s", c.Name, date)
-		}
 		b, liq := coinRet(x, prev, Base)
 		s, _ := coinRet(x, prev, Stress)
 		rb += b / float64(len(Coins))

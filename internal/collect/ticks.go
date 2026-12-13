@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -263,10 +264,16 @@ func (r *TickRecorder) streamOnce(ctx context.Context, v *tickVenue) error {
 // addTrade stores one trade for a stream key and tracks trade-id gaps.
 func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side string, id int64) error {
 	st, ok := r.trades[key]
-	if !ok || p <= 0 || s <= 0 {
+	if !ok || !goodNum(p) || !goodNum(s) || id < 0 {
 		return nil
 	}
 	r.mu.Lock()
+	// A replayed id (venues resend recent trades on reconnect) is already stored; a jump of 1e9+ ids is a
+	// corrupt message that would otherwise hide every later gap.
+	if last := r.lastID[key]; id > 0 && last > 0 && (id <= last || id-last > 1e9) {
+		r.mu.Unlock()
+		return nil
+	}
 	paused := r.paused
 	if !paused { // ids still move while paused, so the first trade after a pause shows the hole as a gap
 		if last := r.lastID[key]; last > 0 && id > last+1 {
@@ -303,6 +310,9 @@ func (r *TickRecorder) setBook(key string, bids, asks map[float64]float64, perio
 
 // applyLevel sets (or deletes, when s <= 0) one price level of a ready book. Caller holds r.mu.
 func (b *l2Book) applyLevel(bid bool, p, s float64) {
+	if !goodNum(p) || math.IsNaN(s) || math.IsInf(s, 0) {
+		return
+	}
 	side := b.asks
 	if bid {
 		side = b.bids
@@ -331,12 +341,24 @@ func truncate(levels map[float64]float64, n int, bids bool) {
 	}
 }
 
+// goodNum is a usable price or size: positive and finite (ParseFloat accepts "NaN" and "Inf").
+func goodNum(x float64) bool { return x > 0 && !math.IsInf(x, 0) }
+
+// venueTime keeps an exchange timestamp unless it is far from our clock, which only a corrupt message does;
+// such a time would open a stray day file (year 1970 or 292278994).
+func venueTime(t, now time.Time) time.Time {
+	if d := t.Sub(now); d > 10*time.Minute || d < -10*time.Minute {
+		return now
+	}
+	return t
+}
+
 func parseLevels(rows [][2]string) map[float64]float64 {
 	out := make(map[float64]float64, len(rows))
 	for _, x := range rows {
 		p, err1 := strconv.ParseFloat(x[0], 64)
 		s, err2 := strconv.ParseFloat(x[1], 64)
-		if err1 == nil && err2 == nil && s > 0 {
+		if err1 == nil && err2 == nil && goodNum(p) && goodNum(s) {
 			out[p] = s
 		}
 	}
@@ -390,7 +412,7 @@ func (r *TickRecorder) HandleMessage(raw []byte, now time.Time) error {
 		}
 		t := now
 		if et, err := time.Parse(time.RFC3339Nano, m.Time); err == nil {
-			t = et
+			t = venueTime(et, now)
 		}
 		side := "b" // Coinbase reports the maker side; the taker is the opposite
 		if m.Side == "buy" {
@@ -463,7 +485,7 @@ func (r *TickRecorder) handleBinance(raw []byte, now time.Time) error {
 		}
 		t := now
 		if m.Data.T > 0 {
-			t = time.UnixMilli(m.Data.T)
+			t = venueTime(time.UnixMilli(m.Data.T), now)
 		}
 		return r.addTrade(key, t, p, s, side, m.Data.ID)
 	case strings.HasPrefix(kind, "depth"):
@@ -519,10 +541,13 @@ func (r *TickRecorder) handleKraken(raw []byte, now time.Time) error {
 	}
 	switch m.Channel {
 	case "trade":
+		if m.Type == "snapshot" {
+			return nil // the last trades again after each subscribe: stored already or from before we ran
+		}
 		for _, d := range m.Data {
 			t := now
 			if et, err := time.Parse(time.RFC3339Nano, d.Timestamp); err == nil {
-				t = et
+				t = venueTime(et, now)
 			}
 			side := "b"
 			if d.Side == "sell" {
@@ -538,12 +563,12 @@ func (r *TickRecorder) handleKraken(raw []byte, now time.Time) error {
 			if m.Type == "snapshot" {
 				bids, asks := map[float64]float64{}, map[float64]float64{}
 				for _, l := range d.Bids {
-					if l.Qty > 0 {
+					if goodNum(l.Price) && goodNum(l.Qty) {
 						bids[l.Price] = l.Qty
 					}
 				}
 				for _, l := range d.Asks {
-					if l.Qty > 0 {
+					if goodNum(l.Price) && goodNum(l.Qty) {
 						asks[l.Price] = l.Qty
 					}
 				}

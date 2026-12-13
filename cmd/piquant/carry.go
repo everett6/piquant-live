@@ -142,7 +142,7 @@ func runCarryLoop(ctx context.Context, dir string, al *alert.Alerter) {
 		if err != nil {
 			fmt.Printf("[CARRY] %v\n", err)
 		}
-		if st != nil && n > 0 {
+		if err == nil && st != nil && n > 0 {
 			fmt.Printf("[CARRY] +%d days: %s\n", n, st.Summary())
 			al.Send("carry-"+st.LastDate, "Carry ledger month closed", st.Summary())
 		}

@@ -2456,3 +2456,33 @@ func TestClipQtyReflooredAboveMinNotional(t *testing.T) {
 		}
 	}
 }
+
+// Replay has no marks, so an open position must not move peak equity or drawdown.
+func TestJournalReplayOpenPositionLeavesDrawdownAlone(t *testing.T) {
+	cfg := testDryRunConfig(t.TempDir())
+	cfg.InitialCapital = 10000.0
+	cfg.Symbols = []string{"BTCUSDT"}
+	ring := engine.NewSPSCRing(1024)
+	eng, err := NewDryRunEngine(cfg, ring, nil)
+	if err != nil {
+		t.Fatalf("NewDryRunEngine: %v", err)
+	}
+	if eng.journalCh != nil {
+		close(eng.journalCh)
+		eng.journalWg.Wait()
+		eng.journalCh = nil
+	}
+	r := TradeRecord{Timestamp: time.Now().Add(-time.Minute).UTC(), Symbol: "BTCUSDT", Side: "BUY", Role: "TAKER",
+		Price: 100, Size: 50, ValueUSDT: 5000, FeeUSDT: 50, PnLRealized: -50, JournalSeq: 1}
+	b, _ := json.Marshal(r)
+	if err := os.WriteFile(cfg.JournalFile, append(b, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := eng.recoverStateFromJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.MaxDrawdownPct != 0 || st.PeakEquity != 10000 {
+		t.Fatalf("open position moved peak/drawdown: peak=%v dd=%v", st.PeakEquity, st.MaxDrawdownPct)
+	}
+}

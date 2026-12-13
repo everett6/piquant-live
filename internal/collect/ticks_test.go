@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func TestBookSnapshotAndUpdates(t *testing.T) {
 
 func TestMatchTakerSideAndGaps(t *testing.T) {
 	r := newTestRecorder(t)
-	now := time.Now()
+	now := time.Unix(1700000000, 0) // the messages' own time
 	msgs := []string{
 		`{"type":"match","product_id":"BTC-USD","trade_id":10,"time":"2023-11-14T22:13:20.5Z","price":"100","size":"0.5","side":"sell"}`,
 		`{"type":"match","product_id":"BTC-USD","trade_id":13,"time":"2023-11-14T22:13:21Z","price":"99","size":"1","side":"buy"}`,
@@ -160,7 +161,7 @@ func newMultiRecorder(t *testing.T) *TickRecorder {
 
 func TestBinanceTradeAndDepth(t *testing.T) {
 	r := newMultiRecorder(t)
-	now := time.Now()
+	now := time.Unix(1700000000, 0) // the messages' own time
 	msgs := []string{
 		`{"stream":"btcusdt@trade","data":{"e":"trade","p":"100.5","q":"0.2","T":1700000000000,"m":true,"t":7}}`,
 		`{"stream":"btcusdt@trade","data":{"e":"trade","p":"100.6","q":"0.1","T":1700000000100,"m":false,"t":9}}`,
@@ -296,5 +297,34 @@ func TestTradesMissedDuringDiskPauseShowAsGap(t *testing.T) {
 	_ = r.addTrade("BTC-USD", now, 100, 1, "buy", 21)
 	if g := r.status.TradeGaps["BTC-USD"]; g != 10 {
 		t.Fatalf("10 unwritten trades must show as a gap of 10, got %d", g)
+	}
+}
+
+// Replays, bad numbers and bad clocks from a venue must not reach the files or the counters.
+func TestRecorderDropsReplaysAndBadValues(t *testing.T) {
+	r := newMultiRecorder(t)
+	now := time.Unix(1700000000, 0)
+	k := "kraken-BTC-USD"
+	tr := `{"channel":"trade","type":"%s","data":[{"symbol":"BTC/USD","side":"sell","price":%s,"qty":1,"trade_id":%d,"timestamp":"%s"}]}`
+	for _, m := range []string{
+		fmt.Sprintf(tr, "update", "100", 10, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "snapshot", "100", 9, "2023-11-14T22:13:19Z"),                 // replay after subscribe
+		fmt.Sprintf(tr, "update", "100", 10, "2023-11-14T22:13:20Z"),                  // same id again
+		fmt.Sprintf(tr, "update", "100", 9000000000000000000, "2023-11-14T22:13:21Z"), // corrupt id
+		fmt.Sprintf(tr, "update", "-5", 11, "2023-11-14T22:13:21Z"),                   // bad price
+		fmt.Sprintf(tr, "update", "101", 12, "1970-01-01T00:00:00Z"),                  // bad clock
+	} {
+		if err := r.handleKraken([]byte(m), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.status.Trades[k] != 2 || r.status.TradeGaps[k] != 1 {
+		t.Fatalf("trades=%d gaps=%d", r.status.Trades[k], r.status.TradeGaps[k])
+	}
+	if lt := r.status.LastTrade[k]; lt != now.UnixMilli() {
+		t.Fatalf("bad clock kept: %d", lt)
+	}
+	if levels := parseLevels([][2]string{{"NaN", "1"}, {"100", "+Inf"}, {"0", "1"}, {"99", "2"}}); len(levels) != 1 || levels[99] != 2 {
+		t.Fatalf("levels %v", levels)
 	}
 }

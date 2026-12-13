@@ -150,3 +150,15 @@ def test_odd_feed_names_from_the_cloud_are_refused():
         assert not pv.FEED.match(bad), bad
     for ok in ("LTC-USD", "kraken-LTC-USD", "binanceus-LTCUSDT"):
         assert pv.FEED.match(ok)
+
+
+def test_slice_handles_overlapping_windows_and_a_bad_row(tmp_path):
+    import vps_slice
+    p = tmp_path / "d.jsonl.gz"
+    rows = [b'{"t":%d,"p":1}\n' % t for t in (5, 10, 15, 20, 25, 30, 40)]
+    rows.insert(3, b'{"t":oops,"p":1}\n')
+    with gzip.open(p, "wb") as f:
+        f.writelines(rows)
+    data, n = vps_slice.slice_file(str(p), [[28, 31], [10, 16], [12, 20], [0, 4]])
+    got = [json.loads(x)["t"] for x in gzip.decompress(data).splitlines()]
+    assert got == [10, 15, 20, 30] and n == 4

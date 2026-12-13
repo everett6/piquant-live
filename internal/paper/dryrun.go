@@ -2075,6 +2075,16 @@ func (e *DryRunEngine) restoreSymbolMicroStateLocked(now time.Time) {
 	}
 }
 
+// allFlat reports whether every position is closed, so cash alone is the account's equity.
+func allFlat(st *DryRunState) bool {
+	for _, p := range st.Positions {
+		if p != nil && math.Abs(p.Size) >= 1e-7 {
+			return false
+		}
+	}
+	return true
+}
+
 // readJournalRecords parses all valid TradeRecords from e.cfg.JournalFile.
 func (e *DryRunEngine) readJournalRecords() ([]TradeRecord, error) {
 	if e.cfg.JournalFile == "" {
@@ -2231,14 +2241,18 @@ func applyJournalRecord(st *DryRunState, r TradeRecord) {
 		}
 	}
 
+	// Cash is equity only while flat: the journal has no marks, so an open position's gain or loss is
+	// unknown here. Peak and drawdown move only at flat points; the next live tick re-marks the rest.
 	st.Equity = st.Cash
-	if st.Equity > st.PeakEquity {
-		st.PeakEquity = st.Equity
-	}
-	if st.PeakEquity > 0 {
-		dd := (st.PeakEquity - st.Equity) / st.PeakEquity * 100.0
-		if dd > st.MaxDrawdownPct {
-			st.MaxDrawdownPct = dd
+	if allFlat(st) {
+		if st.Equity > st.PeakEquity {
+			st.PeakEquity = st.Equity
+		}
+		if st.PeakEquity > 0 {
+			dd := (st.PeakEquity - st.Equity) / st.PeakEquity * 100.0
+			if dd > st.MaxDrawdownPct {
+				st.MaxDrawdownPct = dd
+			}
 		}
 	}
 
@@ -2335,7 +2349,7 @@ func (e *DryRunEngine) recoverStateFromJournal() (*DryRunState, error) {
 	}
 
 	st.Equity = st.Cash
-	if st.Equity > st.PeakEquity {
+	if allFlat(st) && st.Equity > st.PeakEquity {
 		st.PeakEquity = st.Equity
 	}
 
