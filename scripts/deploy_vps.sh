@@ -54,7 +54,7 @@ PY
 # The Pi's key: generated on the Pi, allowed on the VM only to run vps_slice.py (no shell, no forwarding).
 ssh -o BatchMode=yes "$PI" '[ -f ~/.ssh/id_ed25519_vps ] || ssh-keygen -q -t ed25519 -N "" -C piquant-pi-pull -f ~/.ssh/id_ed25519_vps'
 PUB=$(ssh -o BatchMode=yes "$PI" cat .ssh/id_ed25519_vps.pub)
-$SSH bash -s "$PUB" <<'REMOTE'
+$SSH "bash -s -- '$PUB'" <<'REMOTE'  # quoted: ssh re-splits arguments on spaces
 set -euo pipefail
 PUB=$1; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys
 grep -qF "$PUB" ~/.ssh/authorized_keys || \
@@ -62,7 +62,9 @@ grep -qF "$PUB" ~/.ssh/authorized_keys || \
 chmod 600 ~/.ssh/authorized_keys
 REMOTE
 ssh -o BatchMode=yes "$PI" "mkdir -p ~/.config/piquant && printf 'VPS=%s\n' '$VPS' > ~/.config/piquant/vps.env"
-N=$(ssh -o BatchMode=yes "$PI" "echo '{\"day\":\"2000-01-01\",\"windows\":{}}' | ssh -i ~/.ssh/id_ed25519_vps \
-  -o BatchMode=yes -o StrictHostKeyChecking=accept-new $VPS slice | wc -c")
-[ "$N" -gt 0 ] || { echo "FAILED: the Pi cannot fetch from the VM with its key" >&2; exit 1; }
-echo "OK: cloud recorder $V streaming on $VPS; the Pi can pull from it (test reply $N bytes)"
+# A real fetch from the Pi: today's BTC trades so far (an empty tar alone is 10240 bytes).
+DAY=$(date -u +%F)
+N=$(ssh -o BatchMode=yes "$PI" "echo '{\"day\":\"$DAY\",\"windows\":{\"ticks/BTC-USD\":[[0,9e15]]}}' | ssh -i \
+  ~/.ssh/id_ed25519_vps -o BatchMode=yes -o StrictHostKeyChecking=accept-new $VPS slice | tar -tv | grep -c BTC-USD")
+[ "$N" = 1 ] || { echo "FAILED: the Pi cannot fetch today's BTC-USD trades from the VM with its key" >&2; exit 1; }
+echo "OK: cloud recorder $V streaming on $VPS; the Pi fetched today's BTC-USD trades from it"

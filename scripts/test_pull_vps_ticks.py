@@ -110,3 +110,28 @@ def test_nightly_run_end_to_end(tmp_path, monkeypatch):
     assert day in st["done"] and "error" not in st and calls[-1] == "purge"
     n = len(calls)
     assert pv.main() == 0 and calls[n:] == ["purge"]  # done days are not pulled again
+
+
+def test_damaged_cloud_file_keeps_its_good_rows_and_the_other_feeds(tmp_path):
+    good = gzip.compress(b"".join(b'{"t":%d,"id":%d}\n' % (D0 + i, i) for i in range(10)))
+    torn = bytearray(gzip.compress(os.urandom(5000)))
+    torn[60:70] = b"\xff" * 10  # a member damaged in the middle, as a crash mid-flush can leave
+    bad = tmp_path / "vps/ticks/BTC-USD" / f"{DAY}.jsonl.gz"
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(good + bytes(torn) + good)
+    write(tmp_path / "vps/ticks/ETH-USD" / f"{DAY}.jsonl.gz", [{"t": D0, "id": 1}])
+    r = subprocess.run([sys.executable, os.path.join(HERE, "vps_slice.py"), "slice"], capture_output=True,
+                       input=json.dumps({"day": DAY, "windows": {}}).encode(),
+                       env={**os.environ, "PIQUANT_COLLECT": str(tmp_path / "vps")})
+    assert r.returncode == 0, r.stderr
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tar:
+        assert sorted(tar.getnames()) == [f"ticks/BTC-USD/{DAY}.jsonl.gz", f"ticks/ETH-USD/{DAY}.jsonl.gz"]
+        rows = gzip.decompress(tar.extractfile(f"ticks/BTC-USD/{DAY}.jsonl.gz").read()).splitlines()
+    assert len(rows) == 10  # the rows before the damage
+
+
+def test_odd_feed_names_from_the_cloud_are_refused():
+    for bad in (".", "..", "a/b", "-x", ""):
+        assert not pv.FEED.match(bad), bad
+    for ok in ("LTC-USD", "kraken-LTC-USD", "binanceus-LTCUSDT"):
+        assert pv.FEED.match(ok)

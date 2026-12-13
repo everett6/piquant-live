@@ -14,6 +14,7 @@ import gzip
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,7 @@ PAD_MS = 5000  # trades right around a disconnect; duplicates are dropped by tra
 KEEP_DAYS = 5  # must match vps_slice.KEEP_DAYS on the cloud server
 KEY = os.path.expanduser("~/.ssh/id_ed25519_vps")
 DAY_MS = 86_400_000
+FEED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")  # e.g. LTC-USD, kraken-LTC-USD, binanceus-LTCUSDT
 
 
 def vps_host():
@@ -100,7 +102,7 @@ def main():
     state = json.load(open(STATE)) if os.path.exists(STATE) else {"done": []}
     today = datetime.datetime.now(datetime.timezone.utc).date()
     failed = 0
-    for back in range(KEEP_DAYS - 1, 0, -1):  # catch up after Pi outages, before the cloud purge removes a day
+    for back in range(KEEP_DAYS, 0, -1):  # catch up after Pi outages, before the cloud purge removes a day
         day = (today - datetime.timedelta(days=back)).isoformat()
         if day in state["done"]:
             continue
@@ -115,8 +117,8 @@ def main():
             with tarfile.open(fileobj=io.BytesIO(r.stdout), mode="r:") as tar:
                 for m in tar.getmembers():
                     parts = m.name.split("/")
-                    if not (m.isfile() and len(parts) == 3 and parts[0] in ("ticks", "book") and ".." not in parts
-                            and merge_desktop_ticks.DAY_FILE.match(parts[2])):
+                    if not (m.isfile() and len(parts) == 3 and parts[0] in ("ticks", "book")
+                            and FEED.match(parts[1]) and merge_desktop_ticks.DAY_FILE.match(parts[2])):
                         raise RuntimeError(f"unexpected file from the cloud copy: {m.name}")
                 tar.extractall(imp, filter="data")
             print(f"{day}: {len(r.stdout) / 1e6:.1f} MB from the cloud copy")
@@ -125,6 +127,7 @@ def main():
             state["done"] = sorted(set(state["done"]) | {day})[-30:]
             state["last"] = {"day": day, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                              "bytes": len(r.stdout)}
+            save(state)  # now, so a timeout later in the run does not make the next night pull this day again
         except (OSError, RuntimeError, subprocess.SubprocessError, tarfile.TarError, SystemExit) as e:
             print(f"{day}: FAILED, {e}")
             state["error"] = f"{day}: {e}"
@@ -133,11 +136,18 @@ def main():
             shutil.rmtree(imp, ignore_errors=True)
     if not failed:
         state.pop("error", None)
-        subprocess.run(ssh + ["purge"], timeout=120)
+        try:
+            subprocess.run(ssh + ["purge"], timeout=120)
+        except subprocess.SubprocessError as e:
+            print(f"purge on the cloud copy failed: {e}")
+    save(state)
+    return 1 if failed else 0
+
+
+def save(state):
     with open(STATE + ".tmp", "w") as f:
         json.dump(state, f, indent=1)
     os.replace(STATE + ".tmp", STATE)
-    return 1 if failed else 0
 
 
 if __name__ == "__main__":

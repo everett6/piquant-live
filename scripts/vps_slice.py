@@ -15,10 +15,11 @@ import re
 import sys
 import tarfile
 import time
+import zlib
 
 ROOT = os.path.expanduser(os.environ.get("PIQUANT_COLLECT", "~/piquant-collect"))
 DAY = re.compile(r"^\d{4}-\d\d-\d\d$")
-KEEP_DAYS = 5  # the Pi pulls up to 4 days back (pull_vps_ticks.py)
+KEEP_DAYS = 5  # the Pi pulls up to 5 days back (pull_vps_ticks.py); a day-D file goes at about D+6
 
 
 def row_t(line):
@@ -37,8 +38,8 @@ def slice_file(path, windows):
                 if windows is None or any(a <= t <= b for a, b in windows):
                     z.write(line if line.endswith(b"\n") else line + b"\n")
                     n += 1
-        except EOFError:  # torn tail of a file still being written: keep what was read
-            pass
+        except (EOFError, zlib.error, OSError, ValueError) as e:  # torn or damaged member: keep what was read
+            print(f"{path}: stopped reading at a damaged part ({e}); {n} rows kept", file=sys.stderr)
     return out.getvalue(), n
 
 
