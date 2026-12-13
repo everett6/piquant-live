@@ -42,9 +42,22 @@ type OpenLot struct {
 	Quantity, CostUSD     float64
 }
 
+// tranche is one buy; sales close the oldest first (FIFO), so each sold piece keeps its own date and cost.
+type tranche struct {
+	opened          string
+	qty, cost, fees float64
+}
+
 type sleeveLot struct {
-	pos, qty, cost, fees, funding float64
-	opened                        string
+	pos, funding float64
+	tr           []tranche
+}
+
+func (lt *sleeveLot) qty() (q float64) {
+	for _, t := range lt.tr {
+		q += t.qty
+	}
+	return q
 }
 
 // TaxRows walks the ledger's days and returns its closed positions. capital is the dollar size of the book at
@@ -79,30 +92,41 @@ func (l *Ledger) TaxRows(capital float64) (rows []TaxRow, open []OpenLot, skippe
 
 	closeLot := func(k int, frac, px float64, date, note string) {
 		lt := &lots[k]
-		q := lt.qty * frac
-		r := TaxRow{Variant: v.Name, Coin: coins[k], Form: form, Opened: lt.opened, Closed: date, Quantity: q,
-			CostUSD: lt.cost * frac, ProceedsUSD: q * px, Note: note}
-		exitFee := 0.0
-		if note == "" { // a real sale pays fees; a year-end mark does not
-			exitFee = q * px * cost
+		total := lt.qty()
+		q := total * frac
+		funding := lt.funding * frac
+		lt.funding -= funding
+		for q > 1e-15 && len(lt.tr) > 0 {
+			t := &lt.tr[0]
+			take := math.Min(q, t.qty)
+			f := take / t.qty
+			r := TaxRow{Variant: v.Name, Coin: coins[k], Form: form, Opened: t.opened, Closed: date, Quantity: take,
+				CostUSD: t.cost * f, ProceedsUSD: take * px, Note: note}
+			exitFee := 0.0
+			if note == "" { // a real sale pays fees; a year-end mark does not
+				exitFee = take * px * cost
+			}
+			r.FeesUSD = t.fees*f + exitFee
+			r.FundingUSD = funding * take / total
+			r.GainUSD = r.ProceedsUSD - r.CostUSD - r.FeesUSD - r.FundingUSD
+			switch {
+			case futures:
+				r.Term = "60/40"
+			case heldOverYear(t.opened, date):
+				r.Term = "LONG"
+			default:
+				r.Term = "SHORT"
+			}
+			rows = append(rows, r)
+			t.qty -= take
+			t.cost -= r.CostUSD
+			t.fees -= t.fees * f
+			q -= take
+			if t.qty <= 1e-15 {
+				lt.tr = lt.tr[1:]
+			}
 		}
-		r.FeesUSD = lt.fees*frac + exitFee
-		r.FundingUSD = lt.funding * frac
-		r.GainUSD = r.ProceedsUSD - r.CostUSD - r.FeesUSD - r.FundingUSD
-		switch {
-		case futures:
-			r.Term = "60/40"
-		case heldOverYear(lt.opened, date):
-			r.Term = "LONG"
-		default:
-			r.Term = "SHORT"
-		}
-		rows = append(rows, r)
-		lt.qty -= q
-		lt.cost -= r.CostUSD
-		lt.fees -= lt.fees * frac
-		lt.funding -= r.FundingUSD
-		if lt.qty <= 1e-15 {
+		if len(lt.tr) == 0 {
 			*lt = sleeveLot{}
 		}
 	}
@@ -119,15 +143,16 @@ func (l *Ledger) TaxRows(capital float64) (rows []TaxRow, open []OpenLot, skippe
 			// Section 1256: mark each open position to market at the year's last close; the marked value is
 			// the new basis for the rest of the holding.
 			for k := range coins {
-				if lt := lots[k]; lt.qty > 0 {
+				if lt := lots[k]; lt.qty() > 0 {
+					q := lt.qty()
 					closeLot(k, 1, lastClose[k], lastDate, "year-end mark to market")
-					lots[k] = sleeveLot{pos: lt.pos, qty: lt.qty, cost: lt.qty * lastClose[k], opened: lastDate}
+					lots[k] = sleeveLot{pos: lt.pos, tr: []tranche{{opened: lastDate, qty: q, cost: q * lastClose[k]}}}
 				}
 			}
 		}
 		for k := range coins {
 			lt := &lots[k]
-			if lt.qty > 0 {
+			if len(lt.tr) > 0 {
 				lt.funding += lt.pos * w * fund * eqPrev * capital
 			}
 			target := pos[k]
@@ -135,7 +160,7 @@ func (l *Ledger) TaxRows(capital float64) (rows []TaxRow, open []OpenLot, skippe
 				target = 0 // trend variants are long or flat
 			}
 			switch {
-			case target < lt.pos && lt.qty > 0:
+			case target < lt.pos && len(lt.tr) > 0:
 				closeLot(k, (lt.pos-target)/lt.pos, px[k], d.Date, "")
 				lt.pos = target
 				if target == 0 {
@@ -143,12 +168,7 @@ func (l *Ledger) TaxRows(capital float64) (rows []TaxRow, open []OpenLot, skippe
 				}
 			case target > lt.pos:
 				notional := (target - lt.pos) * w * d.Equity * capital
-				if lt.qty == 0 {
-					lt.opened = d.Date
-				}
-				lt.qty += notional / px[k]
-				lt.cost += notional
-				lt.fees += notional * cost
+				lt.tr = append(lt.tr, tranche{opened: d.Date, qty: notional / px[k], cost: notional, fees: notional * cost})
 				lt.pos = target
 			}
 			lastClose[k] = px[k]
@@ -157,9 +177,9 @@ func (l *Ledger) TaxRows(capital float64) (rows []TaxRow, open []OpenLot, skippe
 		eqPrev = d.Equity
 	}
 	for k, lt := range lots {
-		if lt.qty > 0 {
-			open = append(open, OpenLot{Variant: v.Name, Coin: coins[k], Opened: lt.opened, Quantity: lt.qty,
-				CostUSD: lt.cost})
+		for _, t := range lt.tr {
+			open = append(open, OpenLot{Variant: v.Name, Coin: coins[k], Opened: t.opened, Quantity: t.qty,
+				CostUSD: t.cost})
 		}
 	}
 	return rows, open, skipped

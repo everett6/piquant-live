@@ -101,3 +101,24 @@ func TestTaxRowsFromRealSteps(t *testing.T) {
 	}
 	near(t, "BH qty", open[0].Quantity, 1)
 }
+
+// Adding to a held spot lot opens a new tranche: a later sale closes the oldest first, and each piece keeps
+// its own date and cost, so the Dec-2024 add is SHORT even though the Jan-2023 buy is LONG.
+func TestTaxRowsSpotFIFOTranches(t *testing.T) {
+	l := &Ledger{Variant: Variant{Name: "S", Lev: 1, SMA: 50}, Days: []DayRec{
+		{Date: "2023-01-02", PosB: 0.5, CloseB: 100, Equity: 1},
+		{Date: "2024-12-01", PosB: 1, CloseB: 200, Equity: 1.5, Ret: 0.5},
+		{Date: "2025-01-15", PosB: 0, CloseB: 200, Equity: 1.5},
+	}}
+	rows, open, _ := l.TaxRows(1000)
+	if len(rows) != 2 || len(open) != 0 {
+		t.Fatalf("rows %+v open %+v", rows, open)
+	}
+	if rows[0].Opened != "2023-01-02" || rows[0].Term != "LONG" || rows[1].Opened != "2024-12-01" || rows[1].Term != "SHORT" {
+		t.Fatalf("rows %+v", rows)
+	}
+	near(t, "long qty", rows[0].Quantity, 5)
+	near(t, "long cost", rows[0].CostUSD, 500)
+	near(t, "short qty", rows[1].Quantity, 3.75)
+	near(t, "short cost", rows[1].CostUSD, 750)
+}

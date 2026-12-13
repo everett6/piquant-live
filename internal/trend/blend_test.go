@@ -211,12 +211,19 @@ func TestSelectBlendAllSelectors(t *testing.T) {
 		{"q57_hrp_hurst", "Q57_hrp_hurst_conformal_carry_spot"},
 		{"s36_spot", "S36_qd_carry_blend_spot"},
 		{"s36_fut", "S36_qd_carry_blend_fut"},
-		{"unknown_selector", "S36_qd_carry_blend_spot"},
+		{"", "Q42_dualspeed_60_40_carry_spot"},
 	}
 	for _, tc := range cases {
 		got, ok := SelectBlend(st, nil, nil, tc.sel, nil)
 		if !ok || got.Name != tc.want {
 			t.Fatalf("SelectBlend(%q) = (ok=%v, %q), want %q", tc.sel, ok, got.Name, tc.want)
+		}
+	}
+	// A named portfolio that is unknown or whose ledger is missing must fail, not silently become S36.
+	delete(st.Ledgers, "Q57_hrp_hurst_conformal_spot_1x")
+	for _, sel := range []string{"unknown_selector", "q57_hrp_hurst"} {
+		if got, ok := SelectBlend(st, nil, nil, sel, nil); ok {
+			t.Fatalf("SelectBlend(%q) = %q, want ok=false", sel, got.Name)
 		}
 	}
 }

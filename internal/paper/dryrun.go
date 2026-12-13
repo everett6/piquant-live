@@ -957,6 +957,9 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 		e.state.TotalReturnPct = 0.0
 		e.state.DailyReturns = nil
 		e.state.Positions = make(map[string]*Position)
+		e.state.Expectancy = ExpectancyState{} // the old run's negative-edge stop must not block the fresh one
+		e.state.ExpectancyBreakerOn = false
+		e.state.Goal = GoalState{} // re-initialized from config below
 		if cfg.JournalFile != "" {
 			if _, err := os.Stat(cfg.JournalFile); err == nil {
 				_ = os.Rename(cfg.JournalFile, cfg.JournalFile+".legacy")
@@ -3070,7 +3073,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if peakEq > 0 {
 		ddPct = (peakEq - currEq) / peakEq * 100.0
 	}
-	levState := e.leverageCtrl.computeState(spreadBps, liveVpin, hkRatio, ddPct, isHalted) // text only when shown
+	levState := e.leverageCtrl.computeState(atrBps, liveVpin, hkRatio, ddPct, isHalted) // vol input is the 15 min range (was the spread, ~1 bp, which always maxed the boost)
 
 	// Compute institutional volatility-targeted Fractional Kelly clip size and max symbol inventory cap
 	clipQty, maxInvQty := e.leverageCtrl.ComputeVolatilityKellySize(symbol, currEq, midPrice, atrBps, e.cfg.StopLossBps, len(e.cfg.Symbols))

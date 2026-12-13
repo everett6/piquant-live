@@ -412,7 +412,7 @@ func (m *RegimeGateMetrics) Snapshot() RegimeMetricsSnapshot {
 }
 
 func computeDerived(cm *RegimeConfusionMatrix) {
-	var totalTP, totalFP, totalTN, totalFN uint64
+	var totalTP, totalFP uint64
 	for i := 0; i < 4; i++ {
 		tp := float64(cm.TP[i])
 		fp := float64(cm.FP[i])
@@ -431,13 +431,11 @@ func computeDerived(cm *RegimeConfusionMatrix) {
 
 		totalTP += cm.TP[i]
 		totalFP += cm.FP[i]
-		totalTN += cm.TN[i]
-		totalFN += cm.FN[i]
 		_ = tn
 	}
-	total := float64(totalTP + totalTN + totalFP + totalFN)
-	if total > 0 {
-		cm.Accuracy = float64(totalTP+totalTN) / total
+	// each labelled sample adds exactly one TP (right) or one FP (wrong); TN cells would floor this at 0.5
+	if n := totalTP + totalFP; n > 0 {
+		cm.Accuracy = float64(totalTP) / float64(n)
 	}
 }
 

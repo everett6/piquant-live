@@ -812,6 +812,9 @@ func TestCleanResetPurgesLegacyStats(t *testing.T) {
 		Cash:           196.50,
 		PeakEquity:     200.0,
 		MaxDrawdownPct: 1.75,
+		// the old run's negative-edge stop and goal de-risking must not survive the reset
+		ExpectancyBreakerOn: true,
+		Goal:                GoalState{Status: "DE_RISKED", LeverageMultiplier: 0.25, RecentTradeBps: []float64{-30, -40}},
 		Positions: map[string]*Position{
 			"BTCUSDT": {Symbol: "BTCUSDT", Size: 0.001, AvgEntryPrice: 75000},
 		},
@@ -845,6 +848,9 @@ func TestCleanResetPurgesLegacyStats(t *testing.T) {
 	}
 	if len(st.Positions) != 0 {
 		t.Errorf("expected Positions to be empty after CleanReset, got %d positions", len(st.Positions))
+	}
+	if st.ExpectancyBreakerOn || st.Goal.LeverageMultiplier != 1.0 || len(st.Goal.RecentTradeBps) != 0 {
+		t.Errorf("expectancy breaker / goal state survived CleanReset: breaker=%v goal=%+v", st.ExpectancyBreakerOn, st.Goal)
 	}
 	if _, err := os.Stat(journalPath + ".legacy"); err != nil {
 		t.Errorf("expected legacy journal backup file to exist: %v", err)

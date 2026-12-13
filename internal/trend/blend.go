@@ -226,7 +226,8 @@ func ComputeQ57Blends(st *State, carryState *carry.State, dtb3ByDate map[string]
 }
 
 // SelectBlend resolves one named portfolio ("q42_dualspeed", "q42_balanced", "q44_bh_harvester", "q44_barbell", "q51_volparity", "q56_quantum_fast", "q57_hrp_hurst", "s36_spot", or "s36_fut")
-// into a composite BlendSummary, defaulting to Q42_dualspeed_60_40_carry_spot when available.
+// into a composite BlendSummary. An empty selector means Q42_dualspeed, else S36 spot; a named one that is
+// unknown or not ready returns false.
 func SelectBlend(st *State, carryState *carry.State, dtb3ByDate map[string]float64, selector string, plan *execution.PingExecutionPlan) (BlendSummary, bool) {
 	switch strings.ToLower(strings.TrimSpace(selector)) {
 	case "", "q42", "q42_dualspeed", "q42_dualspeed_60_40_carry_spot":
@@ -261,6 +262,9 @@ func SelectBlend(st *State, carryState *carry.State, dtb3ByDate map[string]float
 		return ComputeS36Blend(st, carryState, dtb3ByDate, "S36_safe_qd_spot_1x", "S36_qd_carry_blend_spot", plan)
 	case "s36_fut", "s36_qd_carry_blend_fut":
 		return ComputeS36Blend(st, carryState, dtb3ByDate, "S36_safe_qd_fut_1x", "S36_qd_carry_blend_fut", plan)
+	}
+	if strings.TrimSpace(selector) != "" {
+		return BlendSummary{}, false // a named portfolio that is unknown or not ready must not be swapped for S36
 	}
 	return ComputeS36Blend(st, carryState, dtb3ByDate, "S36_safe_qd_spot_1x", "S36_qd_carry_blend_spot", plan)
 }

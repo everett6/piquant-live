@@ -263,6 +263,8 @@ func (e *DryRunEngine) applyFuturesSizing(symbol string, equity, price, effLev, 
 // accrueFundingLocked charges futures funding on open notional since the last call.
 // Funding is charged to the holder regardless of side (a conservative assumption: the
 // real rate is signed). It counts against the position's round trip. Caller holds e.mu.
+// shortcut: funding is not journaled, so a state rebuilt from the journal alone (checkpoint lost) overstates
+// cash by the funding paid; every live profile is spot (FundingBpsPerHour 0). Journal it before a futures run.
 func (e *DryRunEngine) accrueFundingLocked(now time.Time) {
 	if e.cfg.FundingBpsPerHour <= 0 {
 		e.lastFundingAccrual = now

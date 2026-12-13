@@ -167,3 +167,21 @@ func TestStaleRecalibErrorClearedAtStartupWhenDisabled(t *testing.T) {
 		t.Fatalf("expected stale RECALIB_ERROR to be cleared at startup, got %q", st.SelfAdaptation.Status)
 	}
 }
+
+// The engine's vol input to the leverage controller is the 15 min range (AtrBps, floored at 15), not the
+// ~1 bp bid-ask spread, which always maxed the boost and never showed HIGH_VOLATILITY.
+func TestEngineLeverageUsesRangeNotSpread(t *testing.T) {
+	eng := benchEngine(t, "BTCUSDT")
+	base := time.Now()
+	px := 90000.0
+	for i := 0; i < 50; i++ {
+		px += float64((i*7)%11-5) * 0.5
+		eng.evaluateQuotesAndGating("BTCUSDT", px, base.Add(time.Duration(i)*200*time.Millisecond))
+	}
+	eng.mu.RLock()
+	defer eng.mu.RUnlock()
+	got, atr := eng.state.Leverage.in[0], eng.symMicro["BTCUSDT"].AtrBps
+	if atr < 15 || got != atr {
+		t.Fatalf("leverage vol input = %.2f bps, want the range %.2f bps", got, atr)
+	}
+}

@@ -3,6 +3,7 @@ package trend
 import (
 	"math"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -171,5 +172,29 @@ func TestRegimeMetricsBarDateLabelingWithoutWallClock(t *testing.T) {
 	m.LabelPending(hist[:6], hist[:6], hist[:6], 5)
 	if snap := m.Snapshot(); snap.Quantum.Total != 1 || snap.Conformal.Total != 1 {
 		t.Fatalf("expected 1 labeled sample each at exact lookbackDays, got q=%d c=%d", snap.Quantum.Total, snap.Conformal.Total)
+	}
+}
+
+// Accuracy is the share of labelled samples predicted right: 0 when all are wrong (was 0.5), 1 when all right.
+func TestRegimeConfusionAccuracy(t *testing.T) {
+	var tp, fp, tn, fn [4]atomic.Uint64
+	updateConfusion(&tp, &fp, &tn, &fn, RegimeBull, RegimeBear)
+	updateConfusion(&tp, &fp, &tn, &fn, RegimeBear, RegimeBull)
+	cm := RegimeConfusionMatrix{}
+	for i := range tp {
+		cm.TP[i], cm.FP[i], cm.TN[i], cm.FN[i] = tp[i].Load(), fp[i].Load(), tn[i].Load(), fn[i].Load()
+	}
+	computeDerived(&cm)
+	if cm.Accuracy != 0 {
+		t.Fatalf("all wrong: accuracy %.3f, want 0", cm.Accuracy)
+	}
+	updateConfusion(&tp, &fp, &tn, &fn, RegimeBull, RegimeBull)
+	updateConfusion(&tp, &fp, &tn, &fn, RegimeBull, RegimeBull)
+	for i := range tp {
+		cm.TP[i], cm.FP[i], cm.TN[i], cm.FN[i] = tp[i].Load(), fp[i].Load(), tn[i].Load(), fn[i].Load()
+	}
+	computeDerived(&cm)
+	if cm.Accuracy != 0.5 {
+		t.Fatalf("2 of 4 right: accuracy %.3f, want 0.5", cm.Accuracy)
 	}
 }
