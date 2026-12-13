@@ -245,6 +245,7 @@ func (r *TickRecorder) streamOnce(ctx context.Context, v *tickVenue) error {
 	}
 	r.mu.Lock()
 	r.status.Connected[v.name] = true
+	delete(r.status.LastError, v.name) // connected now: an old error would read as a current fault
 	r.mu.Unlock()
 	for {
 		msg, err := ws.ReadMessage(30 * time.Second)
@@ -266,14 +267,14 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 		return nil
 	}
 	r.mu.Lock()
-	if last := r.lastID[key]; last > 0 && id > last+1 {
-		r.status.TradeGaps[key] += id - last - 1
-	}
-	if id > r.lastID[key] {
-		r.lastID[key] = id
-	}
 	paused := r.paused
-	if !paused {
+	if !paused { // ids still move while paused, so the first trade after a pause shows the hole as a gap
+		if last := r.lastID[key]; last > 0 && id > last+1 {
+			r.status.TradeGaps[key] += id - last - 1
+		}
+		if id > r.lastID[key] {
+			r.lastID[key] = id
+		}
 		r.status.Trades[key]++
 	}
 	r.status.LastTrade[key] = t.UnixMilli()

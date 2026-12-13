@@ -23,6 +23,20 @@ func resetPositionLifecycle(pos *Position) {
 	pos.TrailingStop = 0
 	pos.HoldingSec = 0
 	pos.EntryFeesUSDT = 0
+	pos.OpenRoundTripPnL, pos.OpenCloseNotional = 0, 0
+}
+
+// addClosePiece adds one closing fill to the position's round trip. Once the position is flat or has flipped it
+// returns the whole round trip's PnL and notional with done=true, so a position exited in pieces is one win or loss.
+func addClosePiece(pos *Position, pnl, notional, prevSize float64) (float64, float64, bool) {
+	pos.OpenRoundTripPnL += pnl
+	pos.OpenCloseNotional += notional
+	if math.Abs(pos.Size) >= 1e-7 && pos.Size*prevSize > 0 {
+		return 0, 0, false
+	}
+	pnl, notional = pos.OpenRoundTripPnL, pos.OpenCloseNotional
+	pos.OpenRoundTripPnL, pos.OpenCloseNotional = 0, 0
+	return pnl, notional, true
 }
 
 // recordCloseOutcomeLocked classifies a round-trip close as win, loss or scratch and
@@ -112,7 +126,8 @@ func (e *DryRunEngine) takerExitLocked(symbol string, bestBid, bestAsk, midPrice
 		realized = qty * (pos.AvgEntryPrice - execPrice)
 	}
 	net := realized - feeUSDT
-	roundTrip := net - pos.EntryFeesUSDT
+	roundTrip := net - pos.EntryFeesUSDT + pos.OpenRoundTripPnL
+	closeNotional := valUSDT + pos.OpenCloseNotional
 
 	if e.tcaTracker != nil {
 		sideInt := int8(-1)
@@ -138,7 +153,7 @@ func (e *DryRunEngine) takerExitLocked(symbol string, bestBid, bestAsk, midPrice
 	if e.riskSafeguard != nil {
 		e.riskSafeguard.OnFill(net, 0)
 	}
-	e.recordCloseOutcomeLocked(symbol, roundTrip, valUSDT, reason, true)
+	e.recordCloseOutcomeLocked(symbol, roundTrip, closeNotional, reason, true)
 	e.recomputeEquityLocked()
 
 	slippageVsMidBps := 0.0

@@ -96,6 +96,7 @@ func (c *Calculator) CalculateFromTrades(trades []RawTrade, taxYear int) *TaxSum
 			math.IsNaN(tr.Size) || math.IsInf(tr.Size, 0) || tr.Size <= 0 {
 			continue
 		}
+		tr.Timestamp = tr.Timestamp.In(TaxZone) // the owner's tax year, quarter and dates, not UTC's
 		if math.IsNaN(tr.FeeUSDT) || math.IsInf(tr.FeeUSDT, 0) || tr.FeeUSDT < 0 {
 			tr.FeeUSDT = 0
 		}
@@ -354,8 +355,8 @@ func ExportForm8949CSV(summary *TaxSummary) ([]byte, error) {
 			d.SoldAt.Format("01/02/2006"),
 			fmt.Sprintf("%.2f", d.ProceedsUSD),
 			fmt.Sprintf("%.2f", d.CostBasisUSD),
-			"B", // Code B: Form 1099-B not received or not showing basis
-			fmt.Sprintf("%.4f", d.FeeUSD),
+			"E", // Code E: selling expenses not reflected on a 1099-B; column (g) is negative
+			fmt.Sprintf("%.2f", -d.FeeUSD),
 			fmt.Sprintf("%.2f", d.NetGainUSD),
 			string(d.HoldingType),
 			d.Quarter,
@@ -442,15 +443,23 @@ func FormatDispositionsTable(s *TaxSummary) string {
 	return sb.String()
 }
 
-// GetQuarter determines calendar quarter for estimated taxes.
+// TaxZone is where the owner files (California). The Pi's zone is the fallback if tzdata is missing.
+var TaxZone = func() *time.Location {
+	if z, err := time.LoadLocation("America/Los_Angeles"); err == nil {
+		return z
+	}
+	return time.Local
+}()
+
 // longTerm applies the IRS rule by calendar date: held more than one year, so a sale on the anniversary date (or
-// 365 days later across a Feb 29) is still short term. Dates are UTC days.
+// 365 days later across a Feb 29) is still short term. Dates are the owner's local days.
 func longTerm(acquired, sold time.Time) bool {
-	a, s := acquired.UTC(), sold.UTC()
-	anniversary := time.Date(a.Year()+1, a.Month(), a.Day(), 0, 0, 0, 0, time.UTC)
-	return !time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, time.UTC).Before(anniversary.AddDate(0, 0, 1))
+	a, s := acquired.In(TaxZone), sold.In(TaxZone)
+	anniversary := time.Date(a.Year()+1, a.Month(), a.Day(), 0, 0, 0, 0, TaxZone)
+	return !time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, TaxZone).Before(anniversary.AddDate(0, 0, 1))
 }
 
+// GetQuarter gives the IRS estimated-tax period (Jan-Mar, Apr-May, Jun-Aug, Sep-Dec), not the calendar quarter.
 func GetQuarter(t time.Time) string {
 	m := t.Month()
 	switch {

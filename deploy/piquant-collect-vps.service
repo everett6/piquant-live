@@ -7,10 +7,11 @@ StartLimitIntervalSec=0
 [Service]
 User=__USER__
 # 30 GB disk: --min-free-gb 3, not the Pi's 20. The Pi pulls and purges day files nightly (scripts/pull_vps_ticks.py).
-ExecStart=/usr/local/bin/piquant collect --dir /home/__USER__/piquant-collect --no-backfill --gdelt-days 0 --min-free-gb 3
+ExecStart=/usr/local/bin/piquant collect --dir /home/__USER__/piquant-collect --no-backfill --gdelt-days 0 --no-carry --min-free-gb 3
 Restart=always
 RestartSec=10
 MemoryMax=600M
+Environment=GOMEMLIMIT=450MiB
 
 [Install]
 WantedBy=multi-user.target

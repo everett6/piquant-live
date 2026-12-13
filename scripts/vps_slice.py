@@ -76,6 +76,7 @@ def main():
                     continue
                 info = tarfile.TarInfo(f"{key}/{day}.jsonl.gz")
                 info.size = len(data)
+                info.mtime = int(time.time())
                 tar.addfile(info, io.BytesIO(data))
                 print(f"{key}: {n} rows", file=sys.stderr)
 

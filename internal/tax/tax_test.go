@@ -343,7 +343,7 @@ func TestFIFOZeroFeeHandling(t *testing.T) {
 }
 
 func TestHoldingPeriodIsMoreThanOneCalendarYear(t *testing.T) {
-	d := func(y int, m time.Month, day, h int) time.Time { return time.Date(y, m, day, h, 0, 0, 0, time.UTC) }
+	d := func(y int, m time.Month, day, h int) time.Time { return time.Date(y, m, day, h, 0, 0, 0, TaxZone) }
 	for _, c := range []struct {
 		buy, sell time.Time
 		long      bool
@@ -356,5 +356,21 @@ func TestHoldingPeriodIsMoreThanOneCalendarYear(t *testing.T) {
 		if got := longTerm(c.buy, c.sell); got != c.long {
 			t.Errorf("bought %v sold %v: long term %v, want %v", c.buy, c.sell, got, c.long)
 		}
+	}
+}
+
+func TestNewYearsEveSaleInCaliforniaStaysInItsYear(t *testing.T) {
+	buy := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	sell := time.Date(2027, time.January, 1, 4, 0, 0, 0, time.UTC) // 2026-12-31 20:00 in Los Angeles
+	s := NewCalculator(0.24, 0.093).CalculateFromTrades([]RawTrade{
+		{Timestamp: buy, Symbol: "BTCUSDT", Side: "BUY", Price: 100, Size: 1, FeeUSDT: 0.5},
+		{Timestamp: sell, Symbol: "BTCUSDT", Side: "SELL", Price: 110, Size: 1, FeeUSDT: 0.5},
+	}, 0)
+	if len(s.Dispositions) != 1 || s.Dispositions[0].TaxYear != 2026 || s.Dispositions[0].Quarter != "Q4" {
+		t.Fatalf("want one 2026 Q4 sale, got %+v", s.Dispositions)
+	}
+	csv, err := ExportForm8949CSV(s)
+	if err != nil || !strings.Contains(string(csv), "12/31/2026") || !strings.Contains(string(csv), ",E,-") {
+		t.Fatalf("8949 row wants date 12/31/2026 and code E with a negative fee adjustment:\n%s", csv)
 	}
 }

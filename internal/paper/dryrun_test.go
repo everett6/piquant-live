@@ -2177,6 +2177,12 @@ func TestSimulateTakerFillTracksEntryFeesAndOutcome(t *testing.T) {
 	}
 	// Close the position via opposite taker fill at higher price
 	eng.simulateTakerFillLocked("BTCUSDT", 51000.0, -10.0)
+	if rem := eng.state.Positions["BTCUSDT"].Size; rem > 1e-7 { // sized from the new price: close what is left
+		if eng.state.Expectancy.All.N != 0 {
+			t.Fatalf("a partial close must not count as a finished round trip yet")
+		}
+		eng.applyFillLocked(fillParams{symbol: "BTCUSDT", price: 51000, qty: rem, side: "SELL", role: "TAKER", midPrice: 51000})
+	}
 	eng.mu.Unlock()
 
 	st := eng.State()

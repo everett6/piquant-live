@@ -75,3 +75,43 @@ func TestLatencyMonitorWaitsForItsProbe(t *testing.T) {
 		t.Fatal("Wait returned before the probe loop ended")
 	}
 }
+
+func TestExitInPiecesIsOneWin(t *testing.T) {
+	eng, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(64), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.mu.Lock()
+	eng.applyFillLocked(fillParams{symbol: "BTCUSDT", price: 100, qty: 1, side: "BUY", role: "MAKER", midPrice: 100})
+	for i := 0; i < 4; i++ {
+		eng.applyFillLocked(fillParams{symbol: "BTCUSDT", price: 110, qty: 0.25, side: "SELL", role: "MAKER", midPrice: 110})
+	}
+	w, l := eng.state.WinningTrades, eng.state.LosingTrades
+	eng.mu.Unlock()
+	if w != 1 || l != 0 {
+		t.Fatalf("live: one round trip closed in 4 pieces counted as %d wins, %d losses", w, l)
+	}
+	st := DryRunState{} // the restart replay path
+	applyJournalRecord(&st, TradeRecord{Symbol: "BTCUSDT", Side: "BUY", Role: "MAKER", Price: 100, Size: 1, ValueUSDT: 100})
+	for i := 0; i < 4; i++ {
+		applyJournalRecord(&st, TradeRecord{Symbol: "BTCUSDT", Side: "SELL", Role: "MAKER", Price: 110, Size: 0.25,
+			ValueUSDT: 27.5, PnLRealized: 2.5})
+	}
+	if st.WinningTrades != 1 || st.LosingTrades != 0 {
+		t.Fatalf("replay: counted %d wins", st.WinningTrades)
+	}
+}
+
+func TestNewsFlattenPullsRestingQuotes(t *testing.T) {
+	eng, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(64), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.mu.Lock()
+	defer eng.mu.Unlock()
+	eng.activeOrders["BTCUSDT"] = []*ActiveMakerOrder{{Side: "SELL", Price: 110, Size: 0.5}}
+	eng.emergencyFlattenLocked("News_Massive_SellOff")
+	if n := len(eng.activeOrders["BTCUSDT"]); n != 0 {
+		t.Fatalf("flatten left %d resting quotes that can still fill", n)
+	}
+}

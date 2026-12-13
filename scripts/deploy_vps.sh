@@ -63,8 +63,8 @@ chmod 600 ~/.ssh/authorized_keys
 REMOTE
 ssh -o BatchMode=yes "$PI" "mkdir -p ~/.config/piquant && printf 'VPS=%s\n' '$VPS' > ~/.config/piquant/vps.env"
 # A real fetch from the Pi: today's BTC trades so far (an empty tar alone is 10240 bytes).
-DAY=$(date -u +%F)
+DAY=$($SSH date -u +%F)  # the VM's day, so a run near midnight asks for the file it is writing
 N=$(ssh -o BatchMode=yes "$PI" "echo '{\"day\":\"$DAY\",\"windows\":{\"ticks/BTC-USD\":[[0,9e15]]}}' | ssh -i \
-  ~/.ssh/id_ed25519_vps -o BatchMode=yes -o StrictHostKeyChecking=accept-new $VPS slice | tar -tv | grep -c BTC-USD")
+  ~/.ssh/id_ed25519_vps -o BatchMode=yes -o StrictHostKeyChecking=accept-new $VPS slice | tar -t | grep -c '^ticks/BTC-USD/' || true")
 [ "$N" = 1 ] || { echo "FAILED: the Pi cannot fetch today's BTC-USD trades from the VM with its key" >&2; exit 1; }
 echo "OK: cloud recorder $V streaming on $VPS; the Pi fetched today's BTC-USD trades from it"

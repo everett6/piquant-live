@@ -91,7 +91,10 @@ def main():
                     continue
                 src, dst = os.path.join(imp, kind, feed, name), os.path.join(col, kind, feed, name)
                 if not os.path.exists(dst):
-                    shutil.copy2(src, dst)
+                    # Temp name + rename: a kill mid-copy leaves no partial day file. copyfile, not copy2: a fresh
+                    # mtime, so the estimated books (book_hybrid/) see the new input and are rebuilt.
+                    shutil.copyfile(src, dst + ".merge")
+                    os.replace(dst + ".merge", dst)
                     print(f"{kind}/{feed}/{name}: only in the import, copied")
                     continue
                 try:

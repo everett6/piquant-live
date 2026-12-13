@@ -283,3 +283,18 @@ func TestDialWSHonorsContextCancelDuringHandshake(t *testing.T) {
 		t.Fatalf("dialWS took %v to abort on ctx cancel", time.Since(start))
 	}
 }
+
+func TestTradesMissedDuringDiskPauseShowAsGap(t *testing.T) {
+	r := newTestRecorder(t)
+	now := time.Unix(1700000000, 0)
+	_ = r.addTrade("BTC-USD", now, 100, 1, "buy", 10)
+	r.paused = true // disk below the guard: trades 11..20 are not written
+	for id := int64(11); id <= 20; id++ {
+		_ = r.addTrade("BTC-USD", now, 100, 1, "buy", id)
+	}
+	r.paused = false
+	_ = r.addTrade("BTC-USD", now, 100, 1, "buy", 21)
+	if g := r.status.TradeGaps["BTC-USD"]; g != 10 {
+		t.Fatalf("10 unwritten trades must show as a gap of 10, got %d", g)
+	}
+}

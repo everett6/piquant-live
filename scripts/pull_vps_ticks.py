@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,7 +76,7 @@ def holes(ts, day0):
 
 def request(day):
     day0 = int(datetime.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
-    wins = {}
+    wins, damaged = {}, []
     bdir = os.path.join(COL, "book")
     for feed in sorted(os.listdir(bdir)) if os.path.isdir(bdir) else []:
         p = os.path.join(bdir, feed, day + ".jsonl.gz")
@@ -83,13 +84,14 @@ def request(day):
             continue
         try:
             w = holes(book_times(p), day0)
-        except (OSError, zlib.error, ValueError) as e:  # a damaged Pi file: ask for nothing, leave it for a human
-            print(f"book/{feed}/{day}: unreadable on the Pi ({e}), not pulled")
-            w = []
+        except (OSError, zlib.error, ValueError) as e:  # a damaged Pi file: take the cloud's whole day instead
+            print(f"book/{feed}/{day}: unreadable on the Pi ({e}), asking for the cloud's whole day")
+            w = None
+            damaged.append(p)
         wins[f"book/{feed}"] = w
         if os.path.isfile(os.path.join(COL, "ticks", feed, day + ".jsonl.gz")):
             wins[f"ticks/{feed}"] = w  # trades go quiet on their own, so their holes are the book's
-    return {"day": day, "windows": wins}
+    return {"day": day, "windows": wins}, damaged
 
 
 def main():
@@ -110,7 +112,8 @@ def main():
         try:
             os.makedirs(os.path.join(imp, "ticks"))
             os.makedirs(os.path.join(imp, "book"))
-            r = subprocess.run(ssh + ["slice"], input=json.dumps(request(day)).encode(),
+            req, damaged = request(day)
+            r = subprocess.run(ssh + ["slice"], input=json.dumps(req).encode(),
                                capture_output=True, timeout=600)
             if r.returncode != 0:
                 raise RuntimeError(f"slice failed: {r.stderr.decode()[-300:]}")
@@ -122,6 +125,10 @@ def main():
                         raise RuntimeError(f"unexpected file from the cloud copy: {m.name}")
                 tar.extractall(imp, filter="data")
             print(f"{day}: {len(r.stdout) / 1e6:.1f} MB from the cloud copy")
+            for p in damaged:  # kept aside (not *.jsonl.gz, so nothing reads it); the merge copies the cloud's day in
+                if os.path.exists(os.path.join(imp, os.path.relpath(p, COL))):
+                    os.replace(p, f"{p}.damaged-{int(time.time())}")
+                    print(f"{os.path.relpath(p, COL)}: damaged Pi copy moved aside, replaced by the cloud's")
             sys.argv = ["merge", imp, COL]
             merge_desktop_ticks.main()  # exits non-zero if any file could not be merged
             state["done"] = sorted(set(state["done"]) | {day})[-30:]

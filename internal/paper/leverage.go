@@ -352,6 +352,8 @@ func (c *DynamicLeverageController) ComputeVolatilityKellySize(symbol string, eq
 		math.IsNaN(price) || math.IsInf(price, 0) || price <= 0 {
 		return 0, 0
 	}
+	// shortcut: numSymbols does not scale the per-coin cap (7 coins x 80% > equity); spot cash checks bound total
+	// buys. Changing it would alter the running PREREG87 ledger, so only a new pre-registered test may.
 	if numSymbols <= 0 {
 		numSymbols = 1
 	}

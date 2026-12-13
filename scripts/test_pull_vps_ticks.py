@@ -45,7 +45,7 @@ def test_cloud_fills_only_the_pi_hole(tmp_path, monkeypatch):
     write(pi / "book/LTC-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + s * 1000, "src": "p"} for s in pi_s])
     write(pi / "ticks/LTC-USD" / f"{DAY}.jsonl.gz", [{"t": D0 + s * 1000 + 7, "id": s} for s in pi_s])
     monkeypatch.setattr(pv, "COL", str(pi))
-    req = pv.request(DAY)
+    req, _ = pv.request(DAY)
     assert "book/SOL-USD" not in req["windows"]  # sent whole
     r = subprocess.run([sys.executable, os.path.join(HERE, "vps_slice.py")], input=json.dumps(req).encode(),
                        capture_output=True, check=True, env={**os.environ, "PIQUANT_COLLECT": str(vps)})
@@ -66,14 +66,29 @@ def test_cloud_fills_only_the_pi_hole(tmp_path, monkeypatch):
     assert read(pi / "book/SOL-USD" / f"{DAY}.jsonl.gz") == [{"t": D0 + 5, "src": "v"}]
 
 
-def test_damaged_pi_file_asks_for_nothing(tmp_path, monkeypatch):
-    bad = tmp_path / "book/LTC-USD" / f"{DAY}.jsonl.gz"
+def test_damaged_pi_file_is_replaced_by_the_cloud_day(tmp_path, monkeypatch):
+    vps, pi = tmp_path / "vps", tmp_path / "pi"
+    day = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1)).isoformat()
+    d0 = int(datetime.datetime.fromisoformat(day).replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    good = [{"t": d0 + s * 1000} for s in range(50)]
+    write(vps / "book/LTC-USD" / f"{day}.jsonl.gz", good)
+    bad = pi / "book/LTC-USD" / f"{day}.jsonl.gz"
     bad.parent.mkdir(parents=True)
     z = bytearray(gzip.compress(os.urandom(20000)))  # random bytes: stored deflate blocks, damage is caught by CRC
     z[100:110] = b"\xff" * 10
     bad.write_bytes(bytes(z))
-    monkeypatch.setattr(pv, "COL", str(tmp_path))
-    assert pv.request(DAY)["windows"] == {"book/LTC-USD": []}
+    (tmp_path / "vps.env").write_text("VPS=me@cloud\n")
+    monkeypatch.setattr(pv, "COL", str(pi))
+    monkeypatch.setattr(pv, "ENV", str(tmp_path / "vps.env"))
+    monkeypatch.setattr(pv, "STATE", str(pi / "vps_pull.json"))
+    real_run = subprocess.run
+    monkeypatch.setattr(pv.subprocess, "run", lambda cmd, **kw: real_run(
+        [sys.executable, os.path.join(HERE, "vps_slice.py"), cmd[-1]], **kw,
+        env={**os.environ, "PIQUANT_COLLECT": str(vps)}))
+    assert pv.main() == 0
+    assert read(bad) == good  # the cloud's day, with a fresh mtime so the estimated books are rebuilt
+    assert bad.stat().st_mtime > 1e9
+    assert len([f for f in os.listdir(bad.parent) if ".damaged-" in f]) == 1  # the Pi's copy is kept aside
 
 
 def test_purge_keeps_recent_days(tmp_path):

@@ -25,6 +25,7 @@ func runCollect(ctx context.Context, args []string) error {
 	candleDays := fs.Int("backfill-days", 365, "days of Coinbase 1m candles to backfill")
 	gdeltDays := fs.Int("gdelt-days", 90, "days of GDELT headlines to backfill")
 	noBackfill := fs.Bool("no-backfill", false, "skip historical backfill")
+	noCarry := fs.Bool("no-carry", false, "skip the carry paper ledger (the cloud copy: the Pi runs the only one)")
 	minFree := fs.Float64("min-free-gb", 20, "pause writing below this much free disk")
 	ticks := fs.Bool("ticks", true, "record every trade and 1s top-10 order-book snapshots (ticks/, book/)")
 	tickVenues := fs.String("tick-venues", "coinbase,binanceus,kraken", "venues for tick recording")
@@ -159,7 +160,9 @@ func runCollect(ctx context.Context, args []string) error {
 		}
 		go collect.RunBackups(ctx, bc, func(f string, a ...any) { fmt.Printf(f+"\n", a...) })
 	}
-	go runCarryLoop(ctx, filepath.Join(*dir, "carry"), al)
+	if !*noCarry {
+		go runCarryLoop(ctx, filepath.Join(*dir, "carry"), al)
+	}
 	startClockGuard(ctx, clockF, filepath.Join(*dir, "clock_offsets.jsonl"), al)
 	if *ticks {
 		go collect.WatchTicks(ctx, *dir, func(p collect.TickProblem) {

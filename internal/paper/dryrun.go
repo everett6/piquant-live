@@ -154,6 +154,9 @@ type Position struct {
 	TrailingStop    float64 `json:"trailing_stop,omitempty"`   // Dynamic locked-in trailing stop price
 	HoldingSec      float64 `json:"holding_sec,omitempty"`     // Current position holding duration in seconds
 	EntryFeesUSDT   float64 `json:"entry_fees_usdt,omitempty"` // Fees/funding paid on the open inventory, charged to the round trip on close
+	// Closing pieces of the current round trip, so a position exited in several fills counts as one win or loss.
+	OpenRoundTripPnL  float64 `json:"open_round_trip_pnl,omitempty"`
+	OpenCloseNotional float64 `json:"open_close_notional,omitempty"`
 }
 
 // TradeRecord represents an individual executed paper trade for the journal.
@@ -1188,6 +1191,9 @@ func (e *DryRunEngine) Stop() {
 // slippage, and converts its PnL to cash. A position without any known price stays open and keeps its value.
 // Caller MUST hold e.mu.
 func (e *DryRunEngine) emergencyFlattenLocked(reason string) {
+	for sym := range e.activeOrders { // a resting quote left behind could fill and reopen (or, on spot, short) a position
+		e.activeOrders[sym] = nil
+	}
 	if e.state.CircuitHalted {
 		e.writeKillLockLocked(reason)
 	}
@@ -1230,7 +1236,8 @@ func (e *DryRunEngine) emergencyFlattenLocked(reason string) {
 		if pos.Size < 0 {
 			liqSide = "BUY"
 		}
-		roundTripPnL := netRealizedPnL - pos.EntryFeesUSDT
+		roundTripPnL := netRealizedPnL - pos.EntryFeesUSDT + pos.OpenRoundTripPnL
+		liqNotional := valUSDT + pos.OpenCloseNotional
 
 		pos.RealizedPnL += netRealizedPnL
 		pos.UnrealizedPnL = 0
@@ -1241,7 +1248,7 @@ func (e *DryRunEngine) emergencyFlattenLocked(reason string) {
 
 		e.state.RealizedPnL += netRealizedPnL
 		e.state.TotalTrades++
-		e.recordCloseOutcomeLocked(sym, roundTripPnL, valUSDT, "LIQUIDATION", false)
+		e.recordCloseOutcomeLocked(sym, roundTripPnL, liqNotional, "LIQUIDATION", false)
 		fillRec := TradeRecord{
 			Timestamp:   time.Now().UTC(),
 			Symbol:      sym,
@@ -2197,7 +2204,11 @@ func applyJournalRecord(st *DryRunState, r TradeRecord) {
 		pos.EntryFeesUSDT += openFee
 	}
 
+	var done bool
 	if isClosing {
+		roundTripPnL, _, done = addClosePiece(pos, roundTripPnL, closeQty*r.Price, oldSize)
+	}
+	if done {
 		switch {
 		case roundTripPnL > winLossEpsilon:
 			st.WinningTrades++
@@ -2484,9 +2495,6 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 		if dd >= e.cfg.MaxDrawdownPct && !e.state.CircuitHalted {
 			e.state.CircuitHalted = true
 			e.state.CircuitHaltReason = fmt.Sprintf("Emergency Circuit Breaker: Max Drawdown breached (%.2f%% >= %.2f%%)", dd, e.cfg.MaxDrawdownPct)
-			for sym := range e.activeOrders {
-				e.activeOrders[sym] = nil
-			}
 			e.emergencyFlattenLocked("Circuit_Breaker_Drawdown_Breach")
 		}
 	}
@@ -2913,9 +2921,6 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			e.mu.Lock()
 			e.state.CircuitHalted = true
 			e.state.CircuitHaltReason = rReason
-			for s := range e.activeOrders {
-				e.activeOrders[s] = nil
-			}
 			e.emergencyFlattenLocked("Circuit_Breaker_RiskGate_Tripped")
 			e.mu.Unlock()
 			return
@@ -3063,9 +3068,6 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			e.mu.Lock()
 			e.state.CircuitHalted = true
 			e.state.CircuitHaltReason = "PreTradeGuard: " + tripReason
-			for s := range e.activeOrders {
-				e.activeOrders[s] = nil
-			}
 			e.emergencyFlattenLocked("PreTradeGuard_KillSwitch_Tripped")
 			e.mu.Unlock()
 			return
@@ -4277,7 +4279,9 @@ func (e *DryRunEngine) applyFillLocked(p fillParams) {
 	e.state.RealizedPnL += netRealizedPnL
 	e.state.TotalTrades++
 	if isClosing {
-		e.recordCloseOutcomeLocked(p.symbol, roundTripPnL, closeQty*p.price, p.closeSource, true)
+		if rt, notional, done := addClosePiece(pos, roundTripPnL, closeQty*p.price, prevSize); done {
+			e.recordCloseOutcomeLocked(p.symbol, rt, notional, p.closeSource, true)
+		}
 	}
 	e.resetInventorySinceOnZeroOrFlipLocked(p.symbol, prevSize, pos.Size)
 	e.recomputeEquityLocked()

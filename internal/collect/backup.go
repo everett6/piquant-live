@@ -166,7 +166,7 @@ func (b *backupRunner) mirrorTick(ctx context.Context, now time.Time) {
 		b.logf("[BACKUP] mirror: %v", err)
 		return
 	}
-	cctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	cctx, cancel := context.WithTimeout(ctx, 45*time.Minute) // --partial resumes next time; the daily backup waits behind this
 	defer cancel()
 	c := b.mirrorCmd(cctx)
 	var stderr bytes.Buffer
