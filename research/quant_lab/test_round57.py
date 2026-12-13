@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import run_round57 as R57
+from conftest import needs_daily_csv
 
 
 def test_round57_no_pyarrow_imported():
@@ -18,6 +19,7 @@ def test_round57_no_pyarrow_imported():
     assert res.returncode == 0, res.stderr
 
 
+@needs_daily_csv
 def test_round57_builds_and_preserves_pre2024_cutoff():
     q57 = R57.build_q57_series()
     assert q57["gate_diag"]["calibration_cutoff"] == "2024-01-01"

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import auto_discover as AD
 import mft_lft_fund as MLF
+from conftest import needs_daily_csv
 
 
 def test_openrouter_missing_key_graceful(monkeypatch, tmp_path):
@@ -64,6 +65,7 @@ def test_openrouter_retries_empty_reply_and_says_why():
     assert "model=m:free" in note and "finish=length" in note
 
 
+@needs_daily_csv
 def test_mft_lft_fund_backtest_runs():
     res = MLF.run_fund_backtest()
     assert res["fund_1x_spot"]["sharpe"] > 1.8

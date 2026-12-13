@@ -1,6 +1,7 @@
 """Unit tests verifying strict causality, zero pyarrow import, and speed of fast_universal_alpha."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -18,7 +19,7 @@ def test_zero_pyarrow_at_import():
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
-        cwd="/home/everett/PiQuant/piquant-live/research/quant_lab",
+        cwd=os.path.dirname(os.path.abspath(__file__)),
         capture_output=True,
         text=True,
         check=False,

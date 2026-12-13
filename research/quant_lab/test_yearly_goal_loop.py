@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 import yearly_goal_loop as YG
+from conftest import needs_daily_csv
 
 
 def test_evaluate_by_year_computes_worst_year_and_annualizes_partial():
@@ -20,6 +21,7 @@ def test_evaluate_by_year_computes_worst_year_and_annualizes_partial():
     assert res["years"]["2026"]["ann_pct"] > res["years"]["2026"]["raw_pct"]
 
 
+@needs_daily_csv
 def test_simulate_config_strictly_causal():
     """Corrupting future prices (t >= cut) must not change any return at t < cut."""
     universe = YG.load_universe()
@@ -39,6 +41,7 @@ def test_simulate_config_strictly_causal():
     assert np.allclose(r1[before].to_numpy(), r2[before].to_numpy(), atol=1e-12)
 
 
+@needs_daily_csv
 def test_run_optimization_loop_writes_state(tmp_path):
     out = tmp_path / "loop_state.json"
     res = YG.run_optimization_loop(

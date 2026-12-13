@@ -24,6 +24,8 @@ def load_funding(sym: str) -> pd.Series:
         if "calc_time" not in df.columns:  # some early files have no header
             df = pd.read_csv(p, header=None, names=["calc_time", "funding_interval_hours", "last_funding_rate"])
         parts.append(df)
+    if not parts:
+        raise FileNotFoundError(f"no {sym} funding files in {FUND_DIR}")
     df = pd.concat(parts).drop_duplicates("calc_time")
     s = pd.Series(df["last_funding_rate"].astype(float).to_numpy(),
                   index=pd.to_datetime(df["calc_time"].astype("int64"), unit="ms", utc=True)).sort_index()
