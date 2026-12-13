@@ -529,7 +529,7 @@ def test_refresh_multimodal_offline_rest_fallback(tmp_path, monkeypatch):
     assert row18["btc_vrp"] == pytest.approx(0.33)
     assert row18["dvol_z20"] == pytest.approx(0.33)
     assert row18["stable_flow_21d"] == pytest.approx(0.33)
-    assert res["live_feeds"]["slow_inputs"] == "etf error: URLError, funding error: URLError, alts 0/14 coins"
+    assert res["live_feeds"]["slow_inputs"] == "qqq error: URLError, uup error: URLError, funding error: URLError, alts 0/14 coins"
     assert all(row18[c] == pytest.approx(0.33) for c in RDC.SLOW_COLS)
 
 
@@ -633,7 +633,7 @@ def test_slow_inputs_match_the_builder_and_ignore_later_data(monkeypatch):
     monkeypatch.setattr(RDC, "_fetch_coinbase_public_daily", lambda p, _s, _t: (alts[[p[:-4]]].rename(
         columns={p[:-4]: "c"}), "ok"))
     out, note = RDC._fetch_slow_inputs(days, today)
-    assert note == "etf ok, funding ok, alts 14/14 coins"
+    assert note == "qqq ok, uup ok, funding ok, alts 14/14 coins"
 
     for s in ("QQQ", "UUP"):
         ref = etf[s].reindex(cal).ffill().pct_change(21)
@@ -653,6 +653,11 @@ def test_slow_inputs_match_the_builder_and_ignore_later_data(monkeypatch):
     alts.loc[today:] *= 10
     again, _ = RDC._fetch_slow_inputs(days, today)
     pd.testing.assert_frame_equal(again, out)
+
+    etf["QQQ"] = etf["QQQ"].iloc[:0]  # an empty Yahoo reply for QQQ must not cost UUP its night
+    one, note = RDC._fetch_slow_inputs(days, today)
+    assert note.startswith("qqq error: IndexError, uup ok")
+    assert one["qqq_ret21"].isna().all() and one["uup_ret21"].notna().all()
 
 
 def test_ret21_carries_a_close_over_a_weekend_but_not_a_dead_feed():

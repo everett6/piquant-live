@@ -715,9 +715,8 @@ def _fetch_slow_inputs(new_days: list[pd.Timestamp], today_utc: pd.Timestamp) ->
     out = pd.DataFrame(np.nan, index=pd.DatetimeIndex(new_days), columns=list(SLOW_COLS))
     start = min(new_days) - pd.Timedelta(days=45)
 
-    def etf() -> str:
-        for sym in ("QQQ", "UUP"):
-            out[f"{sym.lower()}_ret21"] = _ret21(_yahoo_closes(sym, start, today_utc), new_days)
+    def etf(sym: str) -> str:
+        out[f"{sym.lower()}_ret21"] = _ret21(_yahoo_closes(sym, start, today_utc), new_days)
         return "ok"
 
     def funding() -> str:
@@ -731,7 +730,8 @@ def _fetch_slow_inputs(new_days: list[pd.Timestamp], today_utc: pd.Timestamp) ->
         return f"{int(closes.notna().any().sum())}/{len(ALT_SYMBOLS)} coins"
 
     notes = []
-    for name, fn in (("etf", etf), ("funding", funding), ("alts", alts)):
+    # QQQ and UUP apart, so one bad Yahoo reply does not cost the other its night
+    for name, fn in (("qqq", lambda: etf("QQQ")), ("uup", lambda: etf("UUP")), ("funding", funding), ("alts", alts)):
         try:
             notes.append(f"{name} {fn()}")
         except Exception as exc:  # a bad reply from one feed must not stop the others or the nightly service

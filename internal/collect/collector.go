@@ -221,6 +221,11 @@ func (c *Collector) snapshot(now time.Time) {
 	defer c.mu.Unlock()
 	if c.status.WritingPaused {
 		c.agg = map[string]*tradeAgg{}
+		for _, sym := range c.cfg.Symbols { // so the first row after the pause holds 1 s of Coinbase volume, not the whole pause
+			if sig, ok := cbState.Symbols[paper.NormalizeToUniverseSymbol(sym)]; ok && sig != nil {
+				c.cbPrev[sym] = *sig
+			}
+		}
 		return
 	}
 	last := map[string]float64{}
@@ -256,7 +261,9 @@ func (c *Collector) snapshot(now time.Time) {
 		if row.Mid == 0 && row.CBPrice == 0 {
 			continue // nothing to record yet
 		}
-		last[sym] = row.Mid
+		if row.Mid > 0 {
+			last[sym] = row.Mid
+		}
 		_ = c.prices.Add(now, row)
 	}
 	c.agg = map[string]*tradeAgg{}

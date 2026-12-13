@@ -299,12 +299,11 @@ func (b *backupRunner) pushLedgers(ctx context.Context, archive string, now time
 	if _, err := git(append([]string{"add", "-A"}, specs...)...); err != nil {
 		return err
 	}
-	if st, _ := git(append([]string{"status", "--porcelain"}, specs...)...); strings.TrimSpace(st) == "" {
-		return nil
-	}
-	if _, err := git("commit", "-q", "-m", "Pi ledgers "+now.Format("2006-01-02")); err != nil {
-		return err
-	}
+	if st, _ := git(append([]string{"status", "--porcelain"}, specs...)...); strings.TrimSpace(st) != "" {
+		if _, err := git("commit", "-q", "-m", "Pi ledgers "+now.Format("2006-01-02")); err != nil {
+			return err
+		}
+	} // push even when nothing is new: an earlier commit may still be waiting after a failed push
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	_, err = gitCtx(pctx, "push", "-q")

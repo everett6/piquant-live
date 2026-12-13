@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -179,7 +180,7 @@ func BackfillGDELT(ctx context.Context, client *http.Client, dir, label, query s
 	total := 0
 	consecFail := 0
 	for i, w := range windows {
-		rows, err := fetchGDELTWindow(ctx, client, query, w, w.Add(window))
+		rows, err := fetchGDELTSplit(ctx, client, query, w, w.Add(window))
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -226,12 +227,38 @@ func BackfillGDELT(ctx context.Context, client *http.Client, dir, label, query s
 	return nil
 }
 
+// fetchGDELTSplit fetches [start,end) and halves any window that comes back full (GDELT returns at most
+// gdeltMaxRecords, newest first, so a full window has silently lost its older headlines).
+func fetchGDELTSplit(ctx context.Context, client *http.Client, query string, start, end time.Time) ([]GDELTRow, error) {
+	rows, err := fetchGDELTWindow(ctx, client, query, start, end)
+	if err != nil || len(rows) < gdeltMaxRecords || end.Sub(start) <= 15*time.Minute {
+		return rows, err
+	}
+	mid := start.Add(end.Sub(start) / 2).Truncate(time.Minute)
+	var out []GDELTRow
+	for _, half := range [2][2]time.Time{{start, mid}, {mid, end}} {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(GDELTSpacing):
+		}
+		r, err := fetchGDELTSplit(ctx, client, query, half[0], half[1])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r...)
+	}
+	return out, nil
+}
+
+const gdeltMaxRecords = 250
+
 func fetchGDELTWindow(ctx context.Context, client *http.Client, query string, start, end time.Time) ([]GDELTRow, error) {
 	q := url.Values{}
 	q.Set("query", query+" sourcelang:english")
 	q.Set("mode", "artlist")
 	q.Set("format", "json")
-	q.Set("maxrecords", "250")
+	q.Set("maxrecords", strconv.Itoa(gdeltMaxRecords))
 	q.Set("sort", "datedesc")
 	q.Set("startdatetime", start.UTC().Format("20060102150405"))
 	q.Set("enddatetime", end.UTC().Format("20060102150405"))

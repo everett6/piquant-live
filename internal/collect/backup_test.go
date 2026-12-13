@@ -175,3 +175,45 @@ func TestBackupLedgerDueRetriesAfterFailure(t *testing.T) {
 		t.Fatal("expected ledgerDue=true on the next day")
 	}
 }
+
+// A push that fails after the commit must be retried on the next call, even though nothing new is staged.
+func TestPushLedgersRetriesAFailedPush(t *testing.T) {
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+	}
+	bare, work, src := filepath.Join(root, "remote.git"), filepath.Join(root, "work"), filepath.Join(root, "src")
+	run("git", "init", "-q", "--bare", "-b", "main", bare)
+	run("git", "init", "-q", "-b", "main", work)
+	for _, kv := range [][2]string{{"user.email", "t@t"}, {"user.name", "t"}} {
+		run("git", "-C", work, "config", kv[0], kv[1])
+	}
+	run("git", "-C", work, "remote", "add", "origin", filepath.Join(root, "missing.git"))
+	for _, f := range []string{"paper/dryrun_journal.jsonl", "paper/dryrun_state.json", "trend/state.json"} {
+		p := filepath.Join(src, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(root, "a.tar.gz")
+	run("tar", "czf", archive, "-C", src, "paper", "trend")
+
+	b := &backupRunner{cfg: BackupConfig{GitDir: work}}
+	if err := b.pushLedgers(context.Background(), archive, time.Now()); err == nil {
+		t.Fatal("push to a missing remote succeeded")
+	}
+	run("git", "-C", work, "remote", "set-url", "origin", bare)
+	run("git", "-C", work, "config", "push.default", "current")
+	if err := b.pushLedgers(context.Background(), archive, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", bare, "log", "--oneline").CombinedOutput(); err != nil || !strings.Contains(string(out), "Pi ledgers") {
+		t.Fatalf("remote has no ledger commit: %v %s", err, out)
+	}
+}

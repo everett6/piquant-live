@@ -2,6 +2,7 @@ package collect
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -100,7 +101,11 @@ func RefreshEquitiesCSVs(ctx context.Context, client *http.Client, dir string, t
 }
 
 func refreshOneEquityCSV(ctx context.Context, client *http.Client, dir, sym, todayUTC string) (int, error) {
-	u := fmt.Sprintf("%s/%s?range=1mo&interval=1d", strings.TrimRight(YahooChartBase, "/"), url.PathEscape(sym))
+	rng := "1mo" // a file more than 3 weeks behind (or missing) gets the full history, so no gap is left
+	if lastDate := lastCSVDate(filepath.Join(dir, sym+".csv")); lastDate < time.Now().UTC().AddDate(0, 0, -21).Format("2006-01-02") {
+		rng = "max"
+	}
+	u := fmt.Sprintf("%s/%s?range=%s&interval=1d", strings.TrimRight(YahooChartBase, "/"), url.PathEscape(sym), rng)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, err
@@ -198,22 +203,7 @@ func refreshOneEquityCSV(ctx context.Context, client *http.Client, dir, sym, tod
 		return 0, err
 	}
 
-	var lastDate string
-	if len(existingBytes) > 0 {
-		sc := bufio.NewScanner(strings.NewReader(string(existingBytes)))
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(strings.ToLower(line), "date,") {
-				continue
-			}
-			if len(line) >= 10 {
-				d := line[:10]
-				if d > lastDate {
-					lastDate = d
-				}
-			}
-		}
-	}
+	lastDate := csvLastDate(existingBytes)
 
 	var toAppend []yahooBar
 	for _, b := range dedup {
@@ -258,4 +248,25 @@ func refreshOneEquityCSV(ctx context.Context, client *http.Client, dir, sym, tod
 		return 0, err
 	}
 	return len(toAppend), nil
+}
+
+// csvLastDate returns the latest YYYY-MM-DD that starts a data row ("" for none).
+func csvLastDate(b []byte) string {
+	var last string
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if len(line) < 10 || strings.HasPrefix(strings.ToLower(line), "date,") {
+			continue
+		}
+		if d := line[:10]; d > last {
+			last = d
+		}
+	}
+	return last
+}
+
+func lastCSVDate(path string) string {
+	b, _ := os.ReadFile(path) // missing file -> "" -> full history
+	return csvLastDate(b)
 }
