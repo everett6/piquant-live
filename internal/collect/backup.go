@@ -201,7 +201,7 @@ func (b *backupRunner) fetch(ctx context.Context, now time.Time) (int64, error) 
 	var stderr bytes.Buffer
 	c.Stdout, c.Stderr = f, &stderr
 	runErr := c.Run()
-	cerr := f.Close()
+	cerr := errors.Join(f.Sync(), f.Close()) // an empty archive after a cut would count as the newest and prune a good one
 	if runErr != nil {
 		return 0, fmt.Errorf("%v: %s", runErr, strings.TrimSpace(stderr.String()))
 	}

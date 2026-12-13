@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"piquant-live/internal/durable"
 	"slices"
 	"sort"
 	"strconv"
@@ -612,10 +613,7 @@ func BackfillTradeGaps(ctx context.Context, cfg GapFillConfig) (*GapFillReport, 
 	}
 	if !cfg.DryRun {
 		if b, err := json.MarshalIndent(rep, "", "  "); err == nil {
-			tmp := filepath.Join(out, "backfill_report.json.tmp")
-			if os.MkdirAll(out, 0o755) == nil && os.WriteFile(tmp, b, 0o644) == nil {
-				_ = os.Rename(tmp, filepath.Join(out, "backfill_report.json"))
-			}
+			_ = durable.WriteFile(filepath.Join(out, "backfill_report.json"), b, 0o644)
 		}
 	}
 	return rep, ctx.Err()

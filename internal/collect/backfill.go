@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"piquant-live/internal/durable"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,8 +165,11 @@ func BackfillGDELT(ctx context.Context, client *http.Client, dir, label, query s
 	}
 	progPath := filepath.Join(out, "progress.json")
 	done := map[string]bool{}
-	if b, err := os.ReadFile(progPath); err == nil {
-		_ = json.Unmarshal(b, &done)
+	// A damaged progress file must not mean "nothing done": that refetches and duplicates every window.
+	if b, err := os.ReadFile(progPath); err == nil && json.Unmarshal(b, &done) != nil {
+		if b, err = os.ReadFile(durable.BackupPath(progPath)); err != nil || json.Unmarshal(b, &done) != nil {
+			return fmt.Errorf("%s is damaged and has no good backup; fix or delete it", progPath)
+		}
 	}
 	store, err := newDailyStore(out)
 	if err != nil {
@@ -204,12 +208,7 @@ func BackfillGDELT(ctx context.Context, client *http.Client, dir, label, query s
 			}
 			done[w.Format(time.RFC3339)] = true
 			if b, err := json.Marshal(done); err == nil {
-				// Atomic replace: a crash mid-write must not corrupt the resume state
-				// (a bad progress.json would re-fetch and duplicate every window).
-				tmp := progPath + ".tmp"
-				if os.WriteFile(tmp, b, 0o644) == nil {
-					_ = os.Rename(tmp, progPath)
-				}
+				_ = durable.WriteFile(progPath, b, 0o644) // synced: a torn file would refetch every window
 			}
 		}
 		if progress != nil && (i%10 == 0 || i == len(windows)-1) {

@@ -74,3 +74,16 @@ def test_a_day_eth_has_not_arrived_for_is_left_for_the_next_night(tmp_path, monk
     got, f = P.inputs(pd.Timestamp("2020-07-01", tz="UTC"), csv_dir=str(tmp_path))
     assert got["BTC"].index[-1] == got["ETH"].index[-1] == px["ETH"].index[-1] == f.index[-1]
     assert got["ETH"]["c"].iloc[-1] == px["ETH"]["c"].iloc[-1]  # a real close, not a copy of the day before
+
+
+def test_ledger_refuses_to_record_after_a_program_file_changes(tmp_path, monkeypatch):
+    best, seed = tmp_path / "best.py", tmp_path / "seed.py"
+    best.write_text("a"), seed.write_text("b")
+    monkeypatch.setattr(P, "BEST_PROGRAM", str(best)), monkeypatch.setattr(P, "SEED_PROGRAM", str(seed))
+    monkeypatch.setattr(P, "LEDGER", str(tmp_path / "led.json"))
+    monkeypatch.setattr(P, "inputs", lambda today: ({}, None)), monkeypatch.setattr(P, "rate", lambda: None)
+    monkeypatch.setattr(P, "record", lambda led, *a: {**led, "active_days": 0})
+    P.main()  # first night stores the fingerprints
+    best.write_text("a changed program")
+    with pytest.raises(SystemExit):
+        P.main()

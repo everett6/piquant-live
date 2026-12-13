@@ -434,9 +434,28 @@ func getEmbeddedFallbackSchedule() []MacroEvent {
 		{"Non-Farm Payrolls", "2026-12-04T13:30:00Z", ImpactHigh},
 		{"Core CPI m/m", "2026-12-10T13:30:00Z", ImpactHigh}, // bls.gov/schedule/news_release/cpi.htm
 		{"FOMC Rate Decision", "2026-12-09T19:00:00Z", ImpactHigh},
+		// 2027: federalreserve.gov fomccalendars (tentative, updated 2026-12-09) and bls.gov/schedule/news_release/cpi.htm.
+		// 2:00 pm / 8:30 am ET; US daylight time 2027-03-14 to 2027-11-07.
+		{"Core CPI m/m", "2027-01-13T13:30:00Z", ImpactHigh},
 		{"FOMC Rate Decision", "2027-01-27T19:00:00Z", ImpactHigh},
-		{"Core CPI m/m", "2027-02-12T13:30:00Z", ImpactHigh},
-		{"FOMC Rate Decision", "2027-03-17T18:00:00Z", ImpactHigh}, // US daylight time begins 2027-03-14
+		{"Core CPI m/m", "2027-02-11T13:30:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-03-10T13:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-03-17T18:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-04-13T12:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-04-28T18:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-05-12T12:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-06-09T18:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-06-10T12:30:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-07-14T12:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-07-28T18:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-08-11T12:30:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-09-14T12:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-09-15T18:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-10-14T12:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-10-27T18:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-11-10T13:30:00Z", ImpactHigh},
+		{"FOMC Rate Decision", "2027-11-17T19:00:00Z", ImpactHigh},
+		{"Core CPI m/m", "2027-12-10T13:30:00Z", ImpactHigh},
 	}
 
 	var res []MacroEvent

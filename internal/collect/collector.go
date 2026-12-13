@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
+	"piquant-live/internal/durable"
 	"sync"
 	"syscall"
 	"time"
@@ -286,6 +286,11 @@ func (c *Collector) pollNews(ctx context.Context, tracker *newsTracker) {
 		}
 		ok++
 		for _, r := range rows {
+			// The tracker forgets after 8 days, but Fed/SEC/CFTC feeds list items for weeks: an old item would be
+			// saved again as "just seen". Anything newer than 6 days is still remembered (7 day files reload).
+			if !r.PublishedAt.IsZero() && now.Sub(r.PublishedAt) > maxNewsAge {
+				continue
+			}
 			if tracker.fresh(r.ID, now) {
 				_ = c.news.Add(now, r)
 			}
@@ -333,10 +338,7 @@ func (c *Collector) flushAll() error {
 	st := c.status
 	c.mu.Unlock()
 	if b, err := json.MarshalIndent(st, "", "  "); err == nil {
-		tmp := filepath.Join(c.cfg.Dir, "status.json.tmp")
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			_ = os.Rename(tmp, filepath.Join(c.cfg.Dir, "status.json"))
-		}
+		_ = durable.WriteFile(filepath.Join(c.cfg.Dir, "status.json"), b, 0o644)
 	}
 	return errors.Join(flushErrs...)
 }

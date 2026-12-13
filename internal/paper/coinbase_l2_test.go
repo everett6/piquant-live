@@ -217,3 +217,12 @@ func TestCoinbaseCrossedBookForcesResnapshot(t *testing.T) {
 		t.Fatalf("crossed book still served: %d bids", b.NumBids)
 	}
 }
+
+func TestCoinbaseCrossedSnapshotIsNotServed(t *testing.T) {
+	c := l2Ingestor()
+	c.HandleStreamPayload([]byte(`{"type":"snapshot","product_id":"BTC-USD","bids":[["105","1"]],"asks":[["101","1"]]}`))
+	var b marketdata.L2OrderBook
+	if c.CopyL2Book("BTCUSDT", &b) && b.NumBids > 0 {
+		t.Fatalf("crossed snapshot served: %d bids", b.NumBids)
+	}
+}

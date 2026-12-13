@@ -31,7 +31,10 @@ if os.path.exists(vp):  # the nightly pull from the cloud recorder (scripts/pull
     v = json.load(open(vp))
     last = v.get("last", {})
     print(f"  {'cloud pull':28s} last {last.get('day', '-')} ({last.get('bytes', 0) / 1e6:.1f} MB)"
-          + (f"  ERROR {v['error']}" if v.get("error") else ""))
+          + (f"  ERROR {v['error']}" if v.get("error") else "")
+          # a changed VM address or a dead timer stops the pull without an error line
+          + ("  STALE" if time.time() - dt.datetime.fromisoformat(last.get("at", "1970-01-01T00:00:00+00:00"))
+             .timestamp() > 2 * 86400 else ""))
 worst = []
 for feed in sorted(os.listdir(os.path.join(c, "book"))):
     p = os.path.join(c, "book", feed, day + ".jsonl.gz")

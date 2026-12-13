@@ -168,3 +168,22 @@ func TestMacroGuardianSyncMockServer(t *testing.T) {
 		t.Errorf("expected to find synced event 'Fed Chair Powell Speaks'")
 	}
 }
+
+// The fallback schedule must cover all of 2027: 8 FOMC decisions and 12 CPI releases.
+func TestFallbackScheduleCovers2027(t *testing.T) {
+	fomc, cpi := 0, 0
+	for _, e := range getEmbeddedFallbackSchedule() {
+		if e.DateTime.Year() != 2027 {
+			continue
+		}
+		switch e.Title {
+		case "FOMC Rate Decision":
+			fomc++
+		case "Core CPI m/m":
+			cpi++
+		}
+	}
+	if fomc != 8 || cpi != 12 {
+		t.Fatalf("2027 fomc=%d cpi=%d, want 8 and 12", fomc, cpi)
+	}
+}

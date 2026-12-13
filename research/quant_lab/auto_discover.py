@@ -1897,6 +1897,8 @@ def run_discovery(
     trend_s = _book_trend(btc_syn, eth_syn) if dry_run_synth else 0.5 * (ctx["dual_1x"]["BTC"] + ctx["dual_1x"]["ETH"])
     trend_arr = trend_s.reindex(features.index).fillna(0.0).to_numpy()
     tested = _tested_keys(log_path)
+    for k in state.get("charged_keys", []):  # charged by a run that died before its log line: never charge again
+        tested[(k[0], k[1], k[2])] = True
     # Novelty pool: queued ideas plus every idea already charged a trial here. On the Pi's log 112 of 209
     # charged ideas were >= 0.90 copies of an earlier one (85 of them not trend copies).
     known = same_book + [e for (e, v, r), charged in tested.items() if charged and (v, r) == (venue, role)]
@@ -1981,6 +1983,8 @@ def run_discovery(
 
         # Charge multiple-testing trial counter for every real/CV evaluation
         state["n_trials"] += 1
+        # Saved with the counter in one write: a run killed before its log line must not charge this idea again.
+        state["charged_keys"] = (state.get("charged_keys", []) + [[expr, venue, role]])[-200:]
         _save_json(state_path, state)  # the log keeps this charge even if the run dies later; so must the counter
         cur_trials = state["n_trials"]
         queued_sigs[expr] = sig.to_numpy()  # charged now: a copy later in this batch is not new

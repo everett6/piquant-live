@@ -901,3 +901,27 @@ def test_second_run_on_the_same_state_file_refuses_to_start(tmp_path, monkeypatc
         AD.fcntl.flock(held, AD.fcntl.LOCK_EX | AD.fcntl.LOCK_NB)
         with pytest.raises(SystemExit, match="another auto_discover run"):
             AD.main()
+
+
+def test_run_killed_after_charge_does_not_charge_again(tmp_path, monkeypatch):
+    """A run killed between the trial charge and its log line must not charge the same idea next night."""
+    expr = "ema(btc_sma50_dist, 10) * 3.0"
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: [expr])
+    monkeypatch.setattr(AD, "mutate_elites", lambda *a, **k: [])
+    monkeypatch.setattr(AD, "evaluate_purged_cv", lambda *a, **k: {
+        "fold_sharpes": [1.5] * 5, "median_fold_sharpe": 1.5, "positive_folds": 5, "passed": True})
+
+    class Killed(BaseException):  # stands in for an OOM kill inside the full gate
+        pass
+
+    def killed(*a, **k):
+        raise Killed
+    monkeypatch.setattr(AD, "_evaluate_synthetic_full", killed)
+    paths = dict(state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"),
+                 log_path=str(tmp_path / "l.jsonl"))
+    kw = dict(n_candidates=1, mode="symbolic", role="overlay", venue="spot", dry_run_synth=True, **paths)
+    with pytest.raises(Killed):
+        AD.run_discovery(**kw)
+    s = AD.run_discovery(**kw)
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS + 1
+    assert s["results"][0]["reject_reason"].startswith("REPEAT_GATE")

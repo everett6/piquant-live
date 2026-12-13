@@ -23,7 +23,7 @@ day_files() { find ticks book -name "$month-[0-3][0-9].jsonl.gz" 2>/dev/null | s
 case $cmd in
 pack)
   [[ $month < $(date -u +%Y-%m) ]] || { echo "refusing: $month is not a finished month" >&2; exit 1; }
-  if [[ -f KEEP_MONTHS ]] && grep -qx "$month" KEEP_MONTHS; then
+  if [[ -f KEEP_MONTHS ]] && grep -qxF -- "$month" <(tr -d '\r ' < KEEP_MONTHS); then  # CRLF or spaces must not hide a kept month
     echo "refusing: $month is listed in KEEP_MONTHS (an open test reads it)" >&2; exit 1
   fi
   [[ ! -e $arc ]] || { echo "refusing: $arc already exists" >&2; exit 1; }
@@ -31,7 +31,7 @@ pack)
   ((${#files[@]})) || { echo "no files for $month" >&2; exit 1; }
   tmp=$(mktemp -d "$dir/.pack.XXXX"); trap 'rm -rf "$tmp"' EXIT
   for f in "${files[@]}"; do mkdir -p "$tmp/$(dirname "$f")"; zcat "$f" > "$tmp/${f%.gz}"; done
-  mkdir -p archive
+  mkdir -p archive "$tmp/ticks" "$tmp/book"  # find needs both, even in a month with no book files
   (cd "$tmp" && find ticks book -type f | sort | tar -cf - -T -) | nice -n 19 zstd -q -19 --long=27 -T0 -o "$arc.part"
   # verify: the archive must decompress to exactly the content of the gzip files
   want=$(for f in "${files[@]}"; do printf '%s %s\n' "$(zcat "$f" | md5sum | cut -d' ' -f1)" "${f%.gz}"; done)

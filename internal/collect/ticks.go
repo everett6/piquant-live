@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
 	"path/filepath"
+	"piquant-live/internal/durable"
 	"strconv"
 	"strings"
 	"sync"
@@ -678,10 +678,7 @@ func (r *TickRecorder) flush() error {
 	b, err := json.MarshalIndent(r.status, "", "  ")
 	r.mu.Unlock()
 	if err == nil {
-		tmp := filepath.Join(r.cfg.Dir, "ticks_status.json.tmp")
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			_ = os.Rename(tmp, filepath.Join(r.cfg.Dir, "ticks_status.json"))
-		}
+		_ = durable.WriteFile(filepath.Join(r.cfg.Dir, "ticks_status.json"), b, 0o644)
 	}
 	return errors.Join(flushErrs...)
 }

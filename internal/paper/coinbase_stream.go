@@ -980,6 +980,11 @@ func (c *CoinbaseStreamIngestor) handleL2Snapshot(payload []byte, nowNs int64) {
 	if c.l2Books == nil {
 		c.l2Books = make(map[string]*cbL2Book)
 	}
+	if nb, na := len(l2.bids), len(l2.asks); nb > 0 && na > 0 && l2.bids[nb-1].Price >= l2.asks[na-1].Price {
+		delete(c.l2Books, engSym) // same rule as handleL2Update: a crossed book never makes a mid; L1 quotes until a resnapshot
+		c.booksMu.Unlock()
+		return
+	}
 	c.l2Books[engSym] = l2
 	mid, hasMid := c.projectL2BookLocked(engSym, l2, nowNs)
 	c.booksMu.Unlock()

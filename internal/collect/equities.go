@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"piquant-live/internal/durable"
 	"sort"
 	"strconv"
 	"strings"
@@ -239,12 +240,8 @@ func refreshOneEquityCSV(ctx context.Context, client *http.Client, dir, sym, tod
 		out.WriteByte('\n')
 	}
 
-	tmpPath := csvPath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(out.String()), 0o644); err != nil {
-		return 0, err
-	}
-	if err := os.Rename(tmpPath, csvPath); err != nil {
-		_ = os.Remove(tmpPath)
+	// synced: a torn last line keeps its date, so the next refresh would never refetch that bar
+	if err := durable.WriteFile(csvPath, []byte(out.String()), 0o644); err != nil {
 		return 0, err
 	}
 	return len(toAppend), nil

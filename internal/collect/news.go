@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultFeeds are free public RSS feeds (no API key) verified reachable on 2026-11-10:
@@ -62,10 +63,16 @@ func cleanText(s string, max int) string {
 	s = html.UnescapeString(tagRE.ReplaceAllString(s, " "))
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > max {
+		for max > 0 && !utf8.RuneStart(s[max]) { // never cut inside a character
+			max--
+		}
 		s = s[:max]
 	}
 	return s
 }
+
+// maxNewsAge: older headlines are skipped; must stay below the tracker's 7 reloaded day files.
+const maxNewsAge = 6 * 24 * time.Hour
 
 func parseFeedTime(s string) time.Time {
 	s = strings.TrimSpace(s)

@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"piquant-live/internal/durable"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func readAll(t *testing.T, path string) []string {
@@ -154,6 +156,22 @@ func TestBackfillGDELT_RetriesThrottleAndResumes(t *testing.T) {
 	if calls.Load() != n {
 		t.Fatal("completed windows must not be refetched")
 	}
+	// A power cut that tears progress.json falls back to the backup copy, not to "nothing done".
+	prog := filepath.Join(dir, "gdelt", "crypto", "progress.json")
+	if err := os.WriteFile(prog, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := BackfillGDELT(ctx, srv.Client(), dir, "crypto", "bitcoin", from, to, 3*time.Hour, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() > n+1 {
+		t.Fatalf("torn progress refetched every window: %d calls", calls.Load()-n)
+	}
+	_ = os.WriteFile(prog, []byte("{"), 0o644)
+	_ = os.WriteFile(durable.BackupPath(prog), []byte("{"), 0o644)
+	if err := BackfillGDELT(ctx, srv.Client(), dir, "crypto", "bitcoin", from, to, 3*time.Hour, nil); err == nil {
+		t.Fatal("a damaged progress file with no good backup must stop the backfill")
+	}
 }
 
 func TestBackfillGDELT_NoSleepOnFinalAttempt(t *testing.T) {
@@ -231,5 +249,41 @@ func TestHTTPGetRetriesARefusedFeedWithTheOtherUserAgent(t *testing.T) {
 	})
 	if _, code, _ = httpGet(context.Background(), srv.Client(), srv.URL, 1<<10); code != http.StatusNotFound || hits.Load() != 1 {
 		t.Fatalf("404: code %d after %d requests", code, hits.Load())
+	}
+}
+
+// Fed/SEC feeds keep items listed for weeks; once the tracker forgets one it must not be saved again as new.
+func TestPollNewsSkipsHeadlinesOlderThanTheTrackerRemembers(t *testing.T) {
+	old := time.Now().UTC().Add(-10 * 24 * time.Hour).Format(time.RFC1123)
+	recent := time.Now().UTC().Add(-time.Hour).Format(time.RFC1123)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `<rss><channel><item><title>FOMC statement</title><link>https://x.test/old</link><pubDate>%s</pubDate></item>`+
+			`<item><title>Fresh</title><link>https://x.test/new</link><pubDate>%s</pubDate></item></channel></rss>`, old, recent)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	c, err := New(Config{Dir: dir, Feeds: []string{srv.URL}}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.pollNews(context.Background(), newNewsTracker(filepath.Join(dir, "news")))
+	if err := c.news.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	files, _ := filepath.Glob(filepath.Join(dir, "news", "*.jsonl.gz"))
+	for _, f := range files {
+		_ = ReadRows(f, func(line []byte) error {
+			var r NewsRow
+			_ = json.Unmarshal(line, &r)
+			titles = append(titles, r.Title)
+			return nil
+		})
+	}
+	if len(titles) != 1 || titles[0] != "Fresh" {
+		t.Fatalf("saved %v, want only the fresh headline", titles)
+	}
+	if got := cleanText(strings.Repeat("€", 300), 400); !utf8.ValidString(got) || len(got) > 400 {
+		t.Fatalf("cut inside a character: %q", got[len(got)-3:])
 	}
 }

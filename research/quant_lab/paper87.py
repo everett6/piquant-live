@@ -3,6 +3,7 @@ paper step. `python paper87.py` appends each newly completed UTC daily close to 
 never recomputed. It records nothing before its first run and does nothing until oe_engine87/best_program.py exists."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -101,6 +102,10 @@ def main() -> None:
         led = json.load(open(LEDGER, encoding="utf-8"))
     else:
         led = {"prereg": "PREREG87", "start": str(today.date()), "days": {}}
+    # The verdict must be about the registered programs: a changed file would mix two programs in one ledger.
+    sha = {os.path.basename(q): hashlib.sha256(open(q, "rb").read()).hexdigest() for q in (BEST_PROGRAM, SEED_PROGRAM)}
+    if led.setdefault("program_sha256", sha) != sha:
+        sys.exit(f"paper87: program files changed since the ledger began ({led['program_sha256']} != {sha}); not recording")
     px, f = inputs(today)
     led = record(led, px, f, rate(), today)
     AD._save_json(LEDGER, led)  # temp file, then rename: a power cut cannot leave half a ledger
