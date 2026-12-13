@@ -463,6 +463,7 @@ type AutonomousRecalibrator func(ctx context.Context, symbol string, currentCapi
 type DryRunEngine struct {
 	badFillLogAt     time.Time // rate-limits the rejected-fill log (guarded by mu)
 	badFills         int
+	badQuoteLogAt    time.Time              // rate-limits the non-finite quote offset log (guarded by mu)
 	tickFilters      map[string]*tickFilter // bad-print guard per symbol (guarded by mu)
 	cfg              DryRunConfig
 	ring             *engine.SPSCRing
@@ -3512,12 +3513,12 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if fairVal > 0 && !math.IsNaN(fairVal) && !math.IsInf(fairVal, 0) {
 		centerPrice = fairVal
 	}
-	// A NaN/Inf model input: no new quotes this tick (NaN prices/sizes would rest and break every state save),
-	// but exits and cancels below still run. Every NaN comparison is false, hence the !(x > 0) forms in the gates.
+	// A NaN/Inf model input: no opening quotes this tick, but exits (taker stops and maker exit quotes priced
+	// from the book) and cancels still run. Every NaN comparison is false, hence the !(x > 0) forms in the gates.
 	badOffset := math.IsNaN(bidOffsetBps+askOffsetBps) || math.IsInf(bidOffsetBps+askOffsetBps, 0)
-	if badOffset && time.Since(e.badFillLogAt) >= time.Minute {
-		log.Printf("[QUOTE] %s: non-finite offset bid=%v ask=%v, no new quotes", symbol, bidOffsetBps, askOffsetBps)
-		e.badFillLogAt = time.Now()
+	if badOffset && time.Since(e.badQuoteLogAt) >= time.Minute {
+		log.Printf("[QUOTE] %s: non-finite offset bid=%v ask=%v, no opening quotes", symbol, bidOffsetBps, askOffsetBps)
+		e.badQuoteLogAt = time.Now()
 	}
 	targetBid := centerPrice - (bidOffsetBps * centerPrice * 1e-4)
 	targetAsk := centerPrice + (askOffsetBps * centerPrice * 1e-4)
@@ -3918,7 +3919,8 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			allowBuy = false
 		}
 	}
-	if badOffset || !(targetBid > 0) || !(targetBid < targetAsk) || !(buySize > 0) || math.IsInf(buySize, 0) {
+	if (badOffset && currentInv >= 0) || !(targetBid > 0) || math.IsInf(targetBid, 0) || targetBid >= targetAsk ||
+		!(buySize > 0) || math.IsInf(buySize, 0) {
 		allowBuy = false
 	}
 	if allowBuy {
@@ -3954,7 +3956,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 				ActiveAt:        now.Add(latency),
 				QueueAhead:      queueEst,
 				Strategy:        stratName,
-				EdgeBps:         bidOffsetBps,
+				EdgeBps:         finiteOrZero(bidOffsetBps), // an exit may quote while the model input is NaN
 				FairValue:       fairVal,
 				TargetInventory: targetInv,
 			})
@@ -4005,7 +4007,8 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			}
 		}
 	}
-	if badOffset || !(targetAsk > 0) || !(targetBid < targetAsk) || math.IsInf(targetAsk, 0) || !(sellSize > 0) || math.IsInf(sellSize, 0) {
+	if (badOffset && currentInv <= 0) || !(targetAsk > 0) || math.IsInf(targetAsk, 0) || targetBid >= targetAsk ||
+		!(sellSize > 0) || math.IsInf(sellSize, 0) {
 		allowSell = false
 	}
 	if allowSell {
@@ -4041,7 +4044,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 				ActiveAt:        now.Add(latency),
 				QueueAhead:      queueEst,
 				Strategy:        stratName,
-				EdgeBps:         askOffsetBps,
+				EdgeBps:         finiteOrZero(askOffsetBps),
 				FairValue:       fairVal,
 				TargetInventory: targetInv,
 			})

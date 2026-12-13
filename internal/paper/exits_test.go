@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -204,5 +205,48 @@ func TestStopLossStillFiresWhenQuoteOffsetIsNaN(t *testing.T) {
 	defer eng.mu.RUnlock()
 	if eng.state.Positions["BTCUSDT"].Size != 0 {
 		t.Fatalf("NaN offset blocked the stop: %+v", eng.state.Positions["BTCUSDT"])
+	}
+}
+
+// With a NaN model input the long's maker exit (priced from the book) is still quoted, with finite telemetry.
+func TestMakerExitStillQuotedWhenOffsetIsNaN(t *testing.T) {
+	sells := func(floor float64) []ActiveMakerOrder {
+		cfg := testDryRunConfig(t.TempDir())
+		cfg.Symbols = []string{"BTCUSDC"}
+		cfg.EntryOffsetBps = 7.5
+		ring := engine.NewSPSCRing(1024)
+		e, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cb := NewCoinbaseSignalOracle([]string{"BTCUSDC"})
+		e.SetCoinbaseOracle(cb)
+		now := time.Now()
+		cb.UpdateTick("BTCUSDT", 75600, 75599, 75601, 1, true, now)
+		e.minHalfSpreadFloorBps = floor
+		e.mu.Lock()
+		e.executeMakerFillLocked("BTCUSDC", 75000, 0.01, "BUY", 0, "t")
+		e.mu.Unlock()
+		e.evaluateQuotesAndGating("BTCUSDC", 75600, now)
+		if _, err := json.Marshal(e.State()); err != nil {
+			t.Fatalf("floor %v: state no longer saves: %v", floor, err)
+		}
+		var out []ActiveMakerOrder
+		for _, o := range e.State().ActiveOrders["BTCUSDC"] {
+			if o.Side == "SELL" {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
+	if len(sells(0)) == 0 {
+		t.Fatal("control: no exit quote on a normal tick, so this test proves nothing")
+	}
+	got := sells(math.NaN())
+	if len(got) == 0 {
+		t.Fatal("NaN model input blocked the maker exit")
+	}
+	if math.IsNaN(got[0].Price) || math.IsNaN(got[0].EdgeBps) {
+		t.Fatalf("exit carries NaN: %+v", got[0])
 	}
 }
