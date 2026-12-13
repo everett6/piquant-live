@@ -272,3 +272,41 @@ func TestGoalIndependentSizingWhenMonthlyTargetZero(t *testing.T) {
 		t.Fatalf("monthly_target=0 must never scale leverage up from target gap, got %+v", g)
 	}
 }
+
+// The same ticks quoted by a fast and a slow engine: the slow one ends in the high-latency mode and rests its
+// buy quote further from the price (latency.go profileForMode, applied in evaluateQuotesAndGating).
+func TestSlowOrderPathQuotesFurtherFromThePrice(t *testing.T) {
+	quote := func(lat time.Duration) (string, float64) {
+		cfg := testDryRunConfig(t.TempDir())
+		cfg.Symbols = []string{"BTCUSDT"}
+		cfg.OrderLatency, cfg.OrderLatencyFixed = lat, true
+		cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60 // quoting-mechanics test: permissive entry gate, as hardened_audit_test
+		cfg.EntryOffsetBps = 5.5
+		eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(64), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 80; i++ {
+			eng.evaluateQuotesAndGating("BTCUSDT", 50000, t0.Add(time.Duration(i)*time.Second))
+		}
+		eng.mu.Lock()
+		defer eng.mu.Unlock()
+		eng.updateLatencyStateLocked()
+		for _, o := range eng.activeOrders["BTCUSDT"] {
+			if o.Side == "BUY" {
+				return eng.state.Latency.Mode, o.EdgeBps
+			}
+		}
+		t.Fatalf("%v: no buy quote resting", lat)
+		return "", 0
+	}
+	fastMode, fast := quote(5 * time.Millisecond)
+	slowMode, slow := quote(340 * time.Millisecond)
+	if fastMode == slowMode || slowMode != "HIGH_LATENCY_FUNDING_CARRY" {
+		t.Fatalf("modes: fast %q, slow %q", fastMode, slowMode)
+	}
+	if slow <= fast {
+		t.Fatalf("slow path must quote further away: fast %.2f bps (%s), slow %.2f bps (%s)", fast, fastMode, slow, slowMode)
+	}
+	t.Logf("fast %s %.2f bps, slow %s %.2f bps", fastMode, fast, slowMode, slow)
+}

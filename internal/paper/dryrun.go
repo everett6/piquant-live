@@ -3765,7 +3765,8 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		// Preserve FIFO queue priority: only cancel & replace if target price moved > cancelReplaceBps.
 		cancelReplaceBps := math.Max(2.5, feeFloorBps*1.05)
 		devBps := math.Abs(ord.Price-target) / target * 1e4
-		if devBps > cancelReplaceBps {
+		// A quote placed under another latency mode keeps that mode's distance; re-price it once when the mode changes.
+		if devBps > cancelReplaceBps || (latMode != "" && ord.Strategy != latMode) {
 			ord.CancelingUntil = now.Add(cancelLatency)
 			keptOrders = append(keptOrders, ord)
 			continue
