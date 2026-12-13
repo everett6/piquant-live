@@ -28,7 +28,7 @@ func runCollect(ctx context.Context, args []string) error {
 	minFree := fs.Float64("min-free-gb", 20, "pause writing below this much free disk")
 	ticks := fs.Bool("ticks", true, "record every trade and 1s top-10 order-book snapshots (ticks/, book/)")
 	tickVenues := fs.String("tick-venues", "coinbase,binanceus,kraken", "venues for tick recording")
-	tickBases := fs.String("tick-bases", "BTC,ETH,SOL", "coins for tick recording on every venue")
+	tickBases := fs.String("tick-bases", "BTC,ETH,SOL,LTC,LINK,BCH,ETC", "coins for tick recording on every venue (LTC/LINK/BCH/ETC: Gate 5 validation coins)")
 	backupHost := fs.String("backup-host", "", "ssh target for the nightly Pi state backup (empty = off)")
 	backupRemote := fs.String("backup-remote-dir", "piquant-data", "Pi data dir, relative to its home")
 	backupPaths := fs.String("backup-paths", "paper,trend,config,reports,macro", "Pi subdirs to back up")
