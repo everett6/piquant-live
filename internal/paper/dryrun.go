@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -724,6 +725,13 @@ func (e *DryRunEngine) SetMarketFeed(f MarketFeed) {
 
 // NewDryRunEngine constructs and recovers or initializes the paper trading engine.
 func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStreamIngestor) (*DryRunEngine, error) {
+	// Flags parse "NaN"/"Inf"; the <= 0 default checks below let a NaN through into every price and target.
+	rv := reflect.ValueOf(cfg)
+	for i := 0; i < rv.NumField(); i++ {
+		if f := rv.Field(i); f.Kind() == reflect.Float64 && (math.IsNaN(f.Float()) || math.IsInf(f.Float(), 0)) {
+			return nil, fmt.Errorf("dry-run config %s is %v, must be a finite number", rv.Type().Field(i).Name, f.Float())
+		}
+	}
 	if math.IsNaN(cfg.InitialCapital) || math.IsInf(cfg.InitialCapital, 0) || cfg.InitialCapital <= 0 {
 		cfg.InitialCapital = 1000.00
 	}

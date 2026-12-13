@@ -256,3 +256,15 @@ func TestMakerExitStillQuotedWhenOffsetIsNaN(t *testing.T) {
 		}
 	}
 }
+
+// A NaN or Inf setting (flags accept both) stops the engine at start instead of poisoning every target.
+func TestNonFiniteConfigIsRefused(t *testing.T) {
+	for _, bad := range []float64{math.NaN(), math.Inf(1)} {
+		cfg := testDryRunConfig(t.TempDir())
+		cfg.TargetProfitBps = bad
+		ring := engine.NewSPSCRing(1024)
+		if _, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring)); err == nil {
+			t.Fatalf("TargetProfitBps=%v accepted", bad)
+		}
+	}
+}
