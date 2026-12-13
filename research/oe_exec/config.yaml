@@ -12,6 +12,11 @@
 # redone on OpenRouter's free Muse Ember (the owner has 1000 free requests a day), key from ~/.config/piquant/openrouter.env
 # via $OPENROUTER_API_KEY. The install rule above is unchanged.
 # max_tokens 16000: Muse Ember reasons first (the kernel run lost 24 of 40 replies at 5000 on the local model).
+# RESULT (2026-12-12 18:05, run r1 on Muse Ember, 40 iterations): NOT installed; today's code stays. Best: iteration 38,
+# 1.245x on the desktop (135.9 vs 169.2 ns; merged loops, skips exp(0) for the leading expert; runs/r1/best).
+# Check 1 passed: exec_test, 120 s fuzz (45.6M inputs, no bit difference), full go test with it installed.
+# Check 2 failed: on the Pi, BenchmarkUpdateAndCombine 421.0 vs 420.9 ns (no gain on the Pi's Cortex-A76; the gain
+# is x86-only). Check 3 not run. At ~420 ns twice per event this step is ~0.001 ms of the 340 ms order path.
 max_iterations: 40
 checkpoint_interval: 10
 random_seed: 1212
