@@ -203,3 +203,17 @@ func TestCoinbaseL2UpdateFallsBackToJSON(t *testing.T) {
 		t.Fatalf("%+v", b.Bids[0])
 	}
 }
+
+// A lost removal can leave a stray sell below the best bid: the book must be dropped and refetched, not used.
+func TestCoinbaseCrossedBookForcesResnapshot(t *testing.T) {
+	c := l2Ingestor()
+	c.HandleStreamPayload(l2SnapshotPayload(5))
+	err := c.handleStreamPayload([]byte(`{"type":"l2update","product_id":"BTC-USD","changes":[["sell","59990.00","1"]]}`))
+	if err == nil {
+		t.Fatal("crossed book accepted")
+	}
+	var b marketdata.L2OrderBook
+	if c.CopyL2Book("BTCUSDT", &b) && b.NumBids > 0 {
+		t.Fatalf("crossed book still served: %d bids", b.NumBids)
+	}
+}

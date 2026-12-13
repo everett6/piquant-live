@@ -5,11 +5,14 @@ C = os.path.expanduser("~/piquant-collect")
 day = sys.argv[1]
 def rows(kind, p):
     f = os.path.join(C, kind, p, day + ".jsonl.gz")
-    with gzip.open(f, "rt") as fh:
-        for line in fh:
-            if line.strip():
-                try: yield json.loads(line)
-                except json.JSONDecodeError: yield None
+    try:  # a torn tail (power cut) ends the file early: report the rows before it
+        with gzip.open(f, "rt") as fh:
+            for line in fh:
+                if line.strip():
+                    try: yield json.loads(line)
+                    except json.JSONDecodeError: yield None
+    except (EOFError, OSError):
+        print(f"{kind}/{p}: damaged tail, rows after it are lost")
 for p in sorted(os.listdir(os.path.join(C, "ticks"))):
     r = [x for x in rows("ticks", p)]
     bad = sum(x is None for x in r); r = [x for x in r if x]

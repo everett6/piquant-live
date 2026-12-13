@@ -484,6 +484,7 @@ type DryRunEngine struct {
 	activeOrders map[string][]*ActiveMakerOrder
 	symMicro     map[string]*SymbolMicrostructure
 	lastTickTime time.Time
+	symTick      map[string]time.Time // last live tick per symbol: one coin can freeze while the other keeps the socket busy
 
 	// Models & Quantitative guards
 	conformal     *common.SplitConformalCalibrator
@@ -1340,6 +1341,10 @@ func (e *DryRunEngine) runFeedWatchdog(ctx context.Context) {
 	}
 }
 
+// symbolStaleAfter: a coin silent this long while the socket is live is frozen; its resting quotes are pulled.
+// Binance.US sends book updates only on change, and BTC went 1.6 s quiet on a calm night (measured 2026-12-13).
+const symbolStaleAfter = 10 * time.Second
+
 func (e *DryRunEngine) checkFeedLiveness() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1351,6 +1356,11 @@ func (e *DryRunEngine) checkFeedLiveness() {
 	}
 
 	feedStale := e.lastTickTime.IsZero() || now.Sub(e.lastTickTime) > 1500*time.Millisecond
+	for sym, last := range e.symTick {
+		if now.Sub(last) > symbolStaleAfter {
+			e.activeOrders[sym] = nil
+		}
+	}
 	if !isLiveConnected || feedStale {
 		if !e.state.QuotingPaused {
 			e.state.QuotingPaused = true
@@ -1995,6 +2005,7 @@ func (e *DryRunEngine) loadCheckpoint() error {
 		if jf, err := os.Open(e.cfg.JournalFile); err == nil {
 			defer jf.Close()
 			scanner := bufio.NewScanner(jf)
+			scanner.Buffer(nil, 64<<20) // a power cut can leave a long zero run with no newline (> the 64 KB default)
 			var rFills []TradeRecord
 			for scanner.Scan() {
 				line := bytes.Trim(scanner.Bytes(), "\x00\r\n \t")
@@ -2076,6 +2087,7 @@ func (e *DryRunEngine) readJournalRecords() ([]TradeRecord, error) {
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, 64<<20) // a power cut can leave a long zero run with no newline (> the 64 KB default)
 	var records []TradeRecord
 	for scanner.Scan() {
 		line := bytes.Trim(scanner.Bytes(), "\x00\r\n \t")
@@ -2479,6 +2491,13 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 		// When transitioning back to live, time tracking continues
 	}
 	e.lastTickTime = now
+	if e.symTick == nil {
+		e.symTick = map[string]time.Time{}
+	}
+	if last, ok := e.symTick[symbol]; ok && now.Sub(last) > symbolStaleAfter {
+		e.activeOrders[symbol] = nil // back from a freeze: no quote rests on a book from before it
+	}
+	e.symTick[symbol] = now
 
 	// 1. Update mark price and mark-to-market equity for live ticks
 	pos, ok := e.state.Positions[symbol]

@@ -51,10 +51,12 @@ def load_candles(collect_dir: str = "~/piquant-collect", product: str = "BTC-USD
             return _window(df.drop(columns=["n_files"]), since, until)
     rows = []
     for p in files:
-        try:
+        try:  # a torn tail (power cut) ends the file early: keep the rows before it, not lose the day
             with gzip.open(p, "rt") as f:
-                rows += [json.loads(line) for line in f if line.strip()]
-        except (EOFError, OSError):
+                for line in f:
+                    if line.strip():
+                        rows.append(json.loads(line))
+        except (EOFError, OSError, ValueError):
             pass
     df = pd.DataFrame(rows).drop_duplicates("t").sort_values("t")
     df.index = pd.to_datetime(df["t"], unit="s", utc=True)

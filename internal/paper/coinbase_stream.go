@@ -850,8 +850,7 @@ func (c *CoinbaseStreamIngestor) handleStreamPayload(payload []byte) error {
 
 	// The feed puts "type" first, and book updates are most of the traffic: take them before any whole-payload scan.
 	if bytes.HasPrefix(payload, cbL2UpdatePrefix) {
-		c.handleL2Update(payload, nowNs)
-		return nil
+		return c.handleL2Update(payload, nowNs)
 	}
 
 	// Check for error messages from Coinbase
@@ -869,8 +868,7 @@ func (c *CoinbaseStreamIngestor) handleStreamPayload(payload []byte) error {
 	}
 
 	if bytes.Contains(payload, cbL2UpdateTypeKey) {
-		c.handleL2Update(payload, nowNs)
-		return nil
+		return c.handleL2Update(payload, nowNs)
 	}
 	if bytes.Contains(payload, cbSnapshotTypeKey) {
 		c.handleL2Snapshot(payload, nowNs)
@@ -1017,30 +1015,30 @@ func (c *CoinbaseStreamIngestor) handleL2Snapshot(payload []byte, nowNs int64) {
 	}
 }
 
-func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) {
+func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) error {
 	product, changes, ok := parseL2Update(payload, c.changes[:0])
 	if !ok {
 		product, changes, ok = decodeL2Update(payload, changes[:0])
 	}
 	c.changes = changes // keep the grown buffer
 	if !ok {
-		return
+		return nil
 	}
 	normSym := normalizeUniverseSymbolBytes(product)
 	symID, engSym, known := c.resolveEngineSymbol(normSym)
 	if !known {
-		return
+		return nil
 	}
 
 	c.booksMu.Lock()
 	if c.l2Books == nil {
 		c.booksMu.Unlock()
-		return
+		return nil
 	}
 	l2 := c.l2Books[engSym]
 	if l2 == nil || !l2.ready {
 		c.booksMu.Unlock()
-		return
+		return nil
 	}
 	for _, ch := range changes {
 		if ch.bid {
@@ -1048,6 +1046,12 @@ func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) {
 		} else {
 			l2.asks = setLevel(l2.asks, ch.lvl.Price, ch.lvl.Size, false)
 		}
+	}
+	if nb, na := len(l2.bids), len(l2.asks); nb > 0 && na > 0 && l2.bids[nb-1].Price >= l2.asks[na-1].Price { // best is last
+		bid, ask := l2.bids[nb-1].Price, l2.asks[na-1].Price
+		c.booksMu.Unlock() // a crossed book means an update was lost (level2_batch has no sequence numbers)
+		c.invalidateBooks()
+		return fmt.Errorf("coinbase %s book crossed (bid %.2f >= ask %.2f); reconnecting for a fresh snapshot", engSym, bid, ask)
 	}
 	mid, hasMid := c.projectL2BookLocked(engSym, l2, nowNs)
 	c.booksMu.Unlock()
@@ -1066,6 +1070,7 @@ func (c *CoinbaseStreamIngestor) handleL2Update(payload []byte, nowNs int64) {
 			c.stats.RingDrops.Add(1)
 		}
 	}
+	return nil
 }
 
 func (c *CoinbaseStreamIngestor) projectL2BookLocked(engSym string, l2 *cbL2Book, nowNs int64) (float64, bool) {

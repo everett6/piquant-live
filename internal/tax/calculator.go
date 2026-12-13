@@ -64,6 +64,7 @@ func (c *Calculator) CalculateFromJournalFile(path string, taxYear int) (*TaxSum
 // CalculateFromReader parses streaming JSONL trade records and computes the tax summary.
 func (c *Calculator) CalculateFromReader(r io.Reader, taxYear int) (*TaxSummary, error) {
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(nil, 64<<20) // a power cut can leave a long zero run with no newline (> the 64 KB default)
 	var trades []RawTrade
 	for scanner.Scan() {
 		line := bytes.Trim(scanner.Bytes(), "\x00\r\n \t")

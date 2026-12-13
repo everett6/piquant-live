@@ -96,6 +96,22 @@ def test_loaders_cut_at_holdout_unless_asked():
         assert AD._load_daily_candles("BTC-USD", lab, daily_csv_dir=d, until=None).index.max() == days[-1]
 
 
+
+def test_torn_candle_file_keeps_rows_before_the_cut():
+    import gzip
+    import json
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "candles", "BTC-USD"))
+        body = "".join(json.dumps({"t": 1_700_000_000 + 60 * i, "o": 1, "h": 2, "l": 1, "c": 1.5, "v": 1}) + "\n"
+                       for i in range(300))
+        z = gzip.compress(body.encode())
+        with open(os.path.join(d, "candles", "BTC-USD", "x.jsonl.gz"), "wb") as f:
+            f.write(z[: len(z) - 40])  # a power cut mid-flush: the gzip trailer and last block are gone
+        n = len(lab.load_candles(d, cache=False, since=None, until=None))
+        assert 0 < n < 300, n
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

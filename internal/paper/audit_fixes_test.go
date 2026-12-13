@@ -2,8 +2,11 @@ package paper
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -113,5 +116,35 @@ func TestNewsFlattenPullsRestingQuotes(t *testing.T) {
 	eng.emergencyFlattenLocked("News_Massive_SellOff")
 	if n := len(eng.activeOrders["BTCUSDT"]); n != 0 {
 		t.Fatalf("flatten left %d resting quotes that can still fill", n)
+	}
+}
+
+func TestJournalWithLongZeroTailStillReplays(t *testing.T) {
+	cfg := testDryRunConfig(t.TempDir())
+	rec, _ := json.Marshal(TradeRecord{Symbol: "BTCUSDT", Side: "BUY", Price: 100, Size: 1})
+	_ = os.MkdirAll(filepath.Dir(cfg.JournalFile), 0o755)
+	if err := os.WriteFile(cfg.JournalFile, append(append(rec, '\n'), make([]byte, 70000)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	eng := &DryRunEngine{cfg: cfg}
+	recs, err := eng.readJournalRecords()
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("got %d records, err %v; want 1", len(recs), err)
+	}
+}
+
+func TestFrozenCoinLosesItsQuotesWhileTheOtherTicks(t *testing.T) {
+	eng, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(64), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	eng.lastTickTime = now // ETH keeps the feed-wide timer fresh
+	eng.symTick = map[string]time.Time{"BTCUSDT": now.Add(-11 * time.Second), "ETHUSDT": now}
+	eng.activeOrders["BTCUSDT"] = []*ActiveMakerOrder{{Side: "BUY", Price: 100, Size: 1}}
+	eng.activeOrders["ETHUSDT"] = []*ActiveMakerOrder{{Side: "BUY", Price: 10, Size: 1}}
+	eng.checkFeedLiveness()
+	if len(eng.activeOrders["BTCUSDT"]) != 0 || len(eng.activeOrders["ETHUSDT"]) != 1 {
+		t.Fatalf("BTC quotes %d (want 0), ETH quotes %d (want 1)", len(eng.activeOrders["BTCUSDT"]), len(eng.activeOrders["ETHUSDT"]))
 	}
 }
