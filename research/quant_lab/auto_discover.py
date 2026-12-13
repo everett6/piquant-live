@@ -1137,7 +1137,7 @@ DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"  # owner choice 2026-12-10, run at high reasoning effort
 DEFAULT_OPENROUTER_REASONING = "high"
 # When Muse Ember is out (free quota spent, no longer free, gone), the next best free model, then any free one.
-OR_DAILY_CAP = 40  # free tier: 50 free-model requests a UTC day (1000 after a $10 top-up); 10 kept for hand tests
+OR_DAILY_CAP = 900  # the owner has 1000 free-model requests a UTC day (2026-12-12); 100 kept for hand runs
 OR_MIN_GAP_S = 4.0  # free tier: 20 requests a minute
 
 
