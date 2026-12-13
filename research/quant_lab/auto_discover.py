@@ -1151,8 +1151,13 @@ def _or_spend(path: str | None, all_left: bool = False) -> bool:
     try:
         with open(path, "r", encoding="utf-8") as fh:
             b = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         b = {}
+    except (OSError, ValueError):
+        b = None
+    if not isinstance(b, dict):  # damaged: count today as spent, so the owner's 1000 free requests are never overrun
+        _save_json(path, {"day": day, "used": OR_DAILY_CAP, "last": time.time()})
+        return False
     used = int(b.get("used", 0)) if b.get("day") == day else 0
     if used >= OR_DAILY_CAP:
         return False
@@ -1316,6 +1321,10 @@ def _load_state(state_path: str) -> dict[str, Any]:
             data["n_trials"] += max(0, INITIAL_TRIALS - data.get("registered_trials", 810))  # 810: the old seed
             data["registered_trials"] = INITIAL_TRIALS
             return data
+    log = os.path.join(os.path.dirname(os.path.abspath(state_path)), os.path.basename(DEFAULT_LOG_PATH))
+    if os.path.exists(log) and os.path.getsize(log) > 0:  # restarting at INITIAL_TRIALS would lower the pass bar
+        raise SystemExit(f"{state_path} is missing or holds no trial count, but {log} has trials: restore the "
+                         "state file from a backup before running")
     return {"n_trials": INITIAL_TRIALS, "registered_trials": INITIAL_TRIALS, "runs": 0, "accepted": 0, "rejected": 0}
 
 

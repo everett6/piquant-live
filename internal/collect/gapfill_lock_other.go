@@ -9,3 +9,6 @@ var ErrBackfillRunning = errors.New("another backfill-gaps run is writing to thi
 
 // lockBackfillDir is a no-op where flock is unavailable.
 func lockBackfillDir(string) (func(), error) { return func() {}, nil }
+
+// LockDir is a no-op where flock is unavailable.
+func LockDir(string, string, error) (func(), error) { return func() {}, nil }

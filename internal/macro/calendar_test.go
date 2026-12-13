@@ -187,3 +187,14 @@ func TestFallbackScheduleCovers2027(t *testing.T) {
 		t.Fatalf("2027 fomc=%d cpi=%d, want 8 and 12", fomc, cpi)
 	}
 }
+
+func TestWarnsWhenTheCalendarRunsOut(t *testing.T) {
+	g := NewMacroGuardian(t.TempDir(), "")
+	g.events = getEmbeddedFallbackSchedule()
+	if g.warnIfRunningOut(time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatal("warned with dates left")
+	}
+	if !g.warnIfRunningOut(time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatal("no warning 9 days before the last listed date")
+	}
+}

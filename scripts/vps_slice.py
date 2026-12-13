@@ -4,10 +4,12 @@
 Request: {"day": "YYYY-MM-DD", "windows": {"ticks/FEED": [[t0_ms, t1_ms], ...], "book/FEED": [...]}}
 Feeds the request does not name are sent whole (the Pi has no file for them). Empty slices are left out, so a day
 the Pi recorded fully costs almost no transfer. Stdlib only; rows are filtered on their leading {"t":<ms>, field.
-`vps_slice.py purge` (or ssh command "purge") deletes day files older than KEEP_DAYS instead. It is the forced command
+`vps_slice.py "purge D1 D2 ..."` (or that ssh command) deletes the listed days the Pi has merged, plus anything
+older than MAX_DAYS so the disk cannot fill; it never judges by file age, so a wrong clock cannot delete a live file. It is the forced command
 of the Pi's key on the cloud server, so that key can do these two things and nothing else.
 """
 import bisect
+import datetime
 import gzip
 import io
 import json
@@ -20,7 +22,7 @@ import zlib
 
 ROOT = os.path.expanduser(os.environ.get("PIQUANT_COLLECT", "~/piquant-collect"))
 DAY = re.compile(r"^\d{4}-\d\d-\d\d$")
-KEEP_DAYS = 5  # the Pi pulls up to 5 days back (pull_vps_ticks.py); a day-D file goes at about D+6
+MAX_DAYS = 25  # hard cap; the Pi pulls up to 20 days back (pull_vps_ticks.PULL_DAYS), so an outage up to 20 nights loses nothing
 
 
 def row_t(line):
@@ -61,22 +63,32 @@ def slice_file(path, windows):
     return out.getvalue(), n
 
 
-def purge():
-    cut = time.time() - KEEP_DAYS * 86400
-    n = 0
+def purge(done):
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    settled = (today - datetime.timedelta(days=2)).isoformat()  # never the live day or yesterday's late rows
+    floor = (today - datetime.timedelta(days=MAX_DAYS)).isoformat()
+    done = {d for d in done if DAY.match(d)}
+    n, newest = 0, 0.0
     for kind in ("ticks", "book", "prices"):
         for dirpath, _, files in os.walk(os.path.join(ROOT, kind)):
             for f in files:
-                p = os.path.join(dirpath, f)
-                if f.endswith(".jsonl.gz") and os.path.getmtime(p) < cut:
+                p, d = os.path.join(dirpath, f), f[:10]
+                if not (f.endswith(".jsonl.gz") and DAY.match(d)):
+                    continue
+                if (d in done and d <= settled) or d < floor:
                     os.remove(p)
                     n += 1
-    print(f"purged {n} day files older than {KEEP_DAYS} days", file=sys.stderr)
+                elif kind == "ticks":
+                    newest = max(newest, os.path.getmtime(p))
+    print(f"purged {n} day files", file=sys.stderr)
+    # the Pi records this: a cloud recorder that stopped writing shows as STALE in pipeline_status.sh
+    print(json.dumps({"purged": n, "newest_age_s": round(time.time() - newest) if newest else None}))
 
 
 def main():
-    if "purge" in sys.argv[1:] or os.environ.get("SSH_ORIGINAL_COMMAND", "").split()[-1:] == ["purge"]:
-        return purge()
+    words = (os.environ.get("SSH_ORIGINAL_COMMAND") or " ".join(sys.argv[1:])).split()
+    if words[:1] == ["purge"]:
+        return purge(words[1:])
     req = json.load(sys.stdin)
     day, wins = req["day"], req["windows"]
     if not DAY.match(day):

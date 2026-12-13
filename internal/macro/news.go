@@ -560,6 +560,9 @@ func (p *NewsPipeline) evaluate(now time.Time) NewsSentimentReport {
 
 	for _, item := range p.items {
 		dtSec := now.Sub(item.Timestamp).Seconds()
+		if dtSec < -maxNewsClockSkew.Seconds() {
+			continue // our clock is behind (Pi booted with an old date): an old headline must not count as new
+		}
 		if dtSec < 0 {
 			dtSec = 0
 		}

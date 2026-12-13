@@ -889,6 +889,8 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 	if err := e.loadCheckpoint(); err != nil {
 		// Secondary persistence fallback: reconstruct complete state from append-only trade journal
 		if recState, jErr := e.recoverStateFromJournal(); jErr == nil && recState != nil {
+			log.Printf("[DryRunEngine] WARNING state file and its backup unusable (%v): rebuilt from the trade journal; "+
+				"peak equity, the halt flag and the shutdown count start over", err)
 			e.state = *recState
 			e.mu.Lock()
 			e.restoreSymbolMicroStateLocked(time.Now())
@@ -4188,6 +4190,11 @@ type fillParams struct {
 // risk/TCA telemetry, and the trade journal for both maker and taker fills.
 // Caller must hold e.mu.
 func (e *DryRunEngine) applyFillLocked(p fillParams) {
+	// One NaN/Inf/<=0 fill would poison cash and equity, break every checkpoint and blind the drawdown stop.
+	if !(p.price > 0) || !(p.qty > 0) || math.IsInf(p.price, 0) || math.IsInf(p.qty, 0) || math.IsNaN(p.feeUSDT) || math.IsInf(p.feeUSDT, 0) {
+		log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v", p.symbol, p.side, p.price, p.qty, p.feeUSDT)
+		return
+	}
 	valUSDT := p.price * p.qty
 
 	if e.state.Positions == nil {
@@ -4362,7 +4369,7 @@ func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty flo
 
 // simulateTakerFillLocked simulates an aggressive taker order. Caller must hold e.mu.
 func (e *DryRunEngine) simulateTakerFillLocked(symbol string, midPrice float64, alphaBps float64) {
-	if midPrice <= 0 {
+	if !(midPrice > 0) || math.IsInf(midPrice, 0) {
 		return
 	}
 	side := "BUY"

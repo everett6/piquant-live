@@ -90,3 +90,14 @@ func TestStepWithMissingCoinChangesNothing(t *testing.T) {
 		t.Fatalf("failed step changed state: %+v", st)
 	}
 }
+
+func TestStepWithNaNChangesNothing(t *testing.T) {
+	st := New("2026-11-11", map[string]float64{"BTC": 100, "ETH": 10})
+	nan := math.NaN()
+	if err := st.Step("2026-11-12", map[string]DayInput{"BTC": {Close: nan, High: 300}, "ETH": {Close: 11, High: 12}}); err == nil {
+		t.Fatal("NaN close accepted")
+	}
+	if st.PrevClose["BTC"] != 100 || len(st.Days) != 0 {
+		t.Fatalf("failed step changed state: %+v", st)
+	}
+}

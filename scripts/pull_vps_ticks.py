@@ -5,7 +5,7 @@ For each finished UTC day the cloud copy still keeps and the Pi has not pulled y
 1-second book files (silence over HOLE_MS, plus the day's edges), asks the cloud copy for only those windows
 (scripts/vps_slice.py there), and merges them in with merge_desktop_ticks.py: trades by ID, books only into holes.
 Only the hole windows cross the network, which keeps transfer under the free 1 GB a month.
-Then it asks the cloud copy to delete day files older than KEEP_DAYS. No ~/.config/piquant/vps.env (VPS=user@host):
+Then it asks the cloud copy to delete the days merged here (and only those; the cloud caps itself at 25 days). No ~/.config/piquant/vps.env (VPS=user@host):
 nothing to do. scripts/deploy_vps.sh writes that file and the Pi's key (forced to vps_slice.py on the cloud server).
 Writes ~/piquant-collect/vps_pull.json with what was pulled; exits non-zero on any failure.
 """
@@ -33,7 +33,7 @@ ENV = os.path.expanduser("~/.config/piquant/vps.env")
 STATE = os.path.join(COL, "vps_pull.json")
 HOLE_MS = 2500  # the recorder writes one book row a second
 PAD_MS = 5000  # trades right around a disconnect; duplicates are dropped by trade ID
-KEEP_DAYS = 5  # must match vps_slice.KEEP_DAYS on the cloud server
+PULL_DAYS = 20  # below vps_slice.MAX_DAYS on the cloud server, so a Pi outage up to 20 nights loses nothing
 KEY = os.path.expanduser("~/.ssh/id_ed25519_vps")
 DAY_MS = 86_400_000
 FEED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")  # e.g. LTC-USD, kraken-LTC-USD, binanceus-LTCUSDT
@@ -108,7 +108,7 @@ def main():
     state = json.load(open(STATE)) if os.path.exists(STATE) else {"done": []}
     today = datetime.datetime.now(datetime.timezone.utc).date()
     failed = 0
-    for back in range(KEEP_DAYS, 0, -1):  # catch up after Pi outages, before the cloud purge removes a day
+    for back in range(PULL_DAYS, 0, -1):  # catch up after Pi outages, before the cloud's cap removes a day
         day = (today - datetime.timedelta(days=back)).isoformat()
         if day in state["done"]:
             continue
@@ -149,10 +149,12 @@ def main():
             shutil.rmtree(imp, ignore_errors=True)
     if not failed:
         state.pop("error", None)
-        try:
-            subprocess.run(ssh + ["purge"], timeout=120)
-        except subprocess.SubprocessError as e:
-            print(f"purge on the cloud copy failed: {e}")
+    try:  # merged days only, even after a failed day: one bad day must not stop the cloud disk from being freed
+        r = subprocess.run(ssh + ["purge " + " ".join(state["done"])], capture_output=True, timeout=120)
+        state["vm"] = {**json.loads(r.stdout.decode().strip().splitlines()[-1]),
+                       "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    except (subprocess.SubprocessError, ValueError, IndexError) as e:
+        print(f"purge on the cloud copy failed: {e}")
     save(state)
     return 1 if failed else 0
 

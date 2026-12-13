@@ -60,9 +60,10 @@ PUB=$(ssh -o BatchMode=yes "$PI" cat .ssh/id_ed25519_vps.pub)
 $SSH "bash -s -- '$PUB'" <<'REMOTE'  # quoted: ssh re-splits arguments on spaces
 set -euo pipefail
 PUB=$1; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys
-grep -qF "$PUB" ~/.ssh/authorized_keys || \
-  echo "restrict,command=\"python3 $HOME/piquant-vps/vps_slice.py\" $PUB" >> ~/.ssh/authorized_keys
-chmod 600 ~/.ssh/authorized_keys
+# rewrite the Pi key's line every run, so an old line with a looser or older forced command cannot survive
+{ grep -vF "$PUB" ~/.ssh/authorized_keys || true
+  echo "restrict,command=\"python3 $HOME/piquant-vps/vps_slice.py\" $PUB"; } > ~/.ssh/authorized_keys.new
+chmod 600 ~/.ssh/authorized_keys.new && mv -f ~/.ssh/authorized_keys.new ~/.ssh/authorized_keys
 REMOTE
 ssh -o BatchMode=yes "$PI" "mkdir -p ~/.config/piquant && printf 'VPS=%s\n' '$VPS' > ~/.config/piquant/vps.env"
 # A real fetch from the Pi: today's BTC trades so far (an empty tar alone is 10240 bytes).

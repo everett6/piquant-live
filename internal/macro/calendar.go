@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -112,6 +113,7 @@ func (g *MacroGuardian) Start(ctx context.Context) {
 	go func() {
 		defer g.wg.Done()
 		_ = g.Sync(subCtx)
+		g.warnIfRunningOut(time.Now())
 		ticker := time.NewTicker(12 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -122,9 +124,28 @@ func (g *MacroGuardian) Start(ctx context.Context) {
 				return
 			case <-ticker.C:
 				_ = g.Sync(subCtx)
+				g.warnIfRunningOut(time.Now())
 			}
 		}
 	}()
+}
+
+// warnIfRunningOut logs when no listed event is more than 14 days ahead: past the last embedded date an offline Pi
+// would quote through FOMC/CPI with no blackout and no sign of it.
+func (g *MacroGuardian) warnIfRunningOut(now time.Time) bool {
+	var last time.Time
+	g.mu.RLock()
+	for _, ev := range g.events {
+		if ev.DateTime.After(last) {
+			last = ev.DateTime
+		}
+	}
+	g.mu.RUnlock()
+	if last.After(now.Add(14 * 24 * time.Hour)) {
+		return false
+	}
+	log.Printf("[MACRO] no macro event listed after %s: blackouts stop then; add next year's FOMC/CPI dates to calendar.go", last.Format("2006-01-02"))
+	return true
 }
 
 // Stop cleanly terminates the guardian background tasks.

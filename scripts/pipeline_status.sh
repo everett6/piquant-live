@@ -8,6 +8,9 @@ ok() { printf '  %-28s %s\n' "$1" "$2"; }
 echo "Pi ($PI)"
 ssh -o ConnectTimeout=10 "$PI" 'bash -s' <<'REMOTE' || echo "  UNREACHABLE"
 for s in piquant piquant-collect; do printf "  %-28s %s\n" "service $s" "$(systemctl is-active $s)"; done
+for s in piquant-backfill piquant-discover; do  # nightly jobs: a failed night shows here, not only in the journal
+  r=$(systemctl show -p Result --value $s); printf "  %-28s %s\n" "last $s" "$r $(systemctl show -p ExecMainExitTimestamp --value $s)$([ "$r" = success ] || echo '  FAILED')"
+done
 printf "  %-28s %s\n" "network" "$(ip -br link | awk '$2=="UP"{printf "%s ",$1}')"
 printf "  %-28s %s\n" "disk free" "$(df -h ~ | awk 'NR==2{print $4" ("$5" used)"}')"
 printf "  %-28s %s\n" "temperature" "$(awk '{printf "%.0f C", $1/1000}' /sys/class/thermal/thermal_zone0/temp)"
@@ -30,6 +33,11 @@ vp = os.path.join(c, "vps_pull.json")
 if os.path.exists(vp):  # the nightly pull from the cloud recorder (scripts/pull_vps_ticks.py)
     v = json.load(open(vp))
     last = v.get("last", {})
+    vm = v.get("vm", {})  # written by the purge step: age of the cloud recorder's newest tick file
+    if vm:
+        age = vm.get("newest_age_s")
+        print(f"  {'cloud recorder':28s} newest file {age} s old at {vm.get('at', '-')[:16]}"
+              + ("  STALE" if age is None or age > 3600 else ""))
     print(f"  {'cloud pull':28s} last {last.get('day', '-')} ({last.get('bytes', 0) / 1e6:.1f} MB)"
           + (f"  ERROR {v['error']}" if v.get("error") else "")
           # a changed VM address or a dead timer stops the pull without an error line

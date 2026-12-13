@@ -925,3 +925,18 @@ def test_run_killed_after_charge_does_not_charge_again(tmp_path, monkeypatch):
     s = AD.run_discovery(**kw)
     assert s["n_trials_total"] == AD.INITIAL_TRIALS + 1
     assert s["results"][0]["reject_reason"].startswith("REPEAT_GATE")
+
+
+def test_lost_state_with_a_trial_log_stops_instead_of_resetting_the_count(tmp_path):
+    (tmp_path / "auto_discover_log.jsonl").write_text('{"expr": "x"}\n')
+    with pytest.raises(SystemExit):
+        AD._load_state(str(tmp_path / "auto_discover_state.json"))
+    (tmp_path / "auto_discover_state.json").write_text("{}")
+    with pytest.raises(SystemExit):
+        AD._load_state(str(tmp_path / "auto_discover_state.json"))
+
+
+def test_damaged_openrouter_budget_counts_the_day_as_spent(tmp_path):
+    b = tmp_path / "budget.json"
+    b.write_text('{"day": "20')
+    assert AD._or_spend(str(b)) is False and AD._or_spend(str(b)) is False

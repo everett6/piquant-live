@@ -167,3 +167,22 @@ func TestHandshakeNeedsTheRightAccept(t *testing.T) {
 		}
 	}
 }
+
+func TestBadFillIsRejected(t *testing.T) {
+	eng, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(64), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := eng.state.Cash
+	for _, p := range []fillParams{
+		{symbol: "BTCUSDT", price: math.NaN(), qty: 1, side: "BUY"},
+		{symbol: "BTCUSDT", price: math.Inf(1), qty: 1, side: "BUY"},
+		{symbol: "BTCUSDT", price: 100, qty: -1, side: "BUY"},
+		{symbol: "BTCUSDT", price: 0, qty: 1, side: "BUY"},
+	} {
+		eng.applyFillLocked(p)
+	}
+	if pos := eng.state.Positions["BTCUSDT"]; eng.state.Cash != before || pos != nil && pos.Size != 0 {
+		t.Fatalf("bad fill changed the book: cash %v -> %v", before, eng.state.Cash)
+	}
+}

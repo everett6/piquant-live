@@ -14,20 +14,25 @@ import (
 var ErrBackfillRunning = errors.New("another backfill-gaps run is writing to this directory")
 
 // lockBackfillDir takes an exclusive, non-blocking flock on <out>/.backfill.lock. Two runs at once would both
-// see the same gap and append the same trades (2026-11-27: 217,942 duplicate BTC rows). The kernel drops the
-// lock if the process dies, so a killed run never leaves a stale lock behind.
+// see the same gap and append the same trades (2026-11-27: 217,942 duplicate BTC rows).
 func lockBackfillDir(out string) (func(), error) {
-	if err := os.MkdirAll(out, 0o755); err != nil {
+	return LockDir(out, ".backfill.lock", ErrBackfillRunning)
+}
+
+// LockDir takes an exclusive, non-blocking flock on dir/name and returns busy if another process holds it.
+// The kernel drops the lock if the process dies, so a killed run never leaves a stale lock behind.
+func LockDir(dir, name string, busy error) (func(), error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(out, ".backfill.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrBackfillRunning
+			return nil, busy
 		}
 		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
 	}

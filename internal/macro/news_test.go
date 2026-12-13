@@ -148,6 +148,16 @@ func TestNewsPipeline_OnlyMassiveSellOffBlocksBuys(t *testing.T) {
 	}
 }
 
+// A Pi that boots with an old date must not read a cached sell-off as "just happened" and flatten.
+func TestSellOffFromOurFutureIsIgnored(t *testing.T) {
+	pipeline := NewNewsPipeline(t.TempDir(), "")
+	now := time.Now().UTC()
+	pipeline.IngestRawHeadline("Binance halts all withdrawals amid insolvency", "", "Wire", "", now.Add(-time.Hour))
+	if rep := pipeline.Evaluate(now.Add(-48 * time.Hour)); rep.SellOff != nil || len(rep.SymbolBidKills) != 0 {
+		t.Fatalf("headline from 47 h in our future counted: sellOff=%v", rep.SellOff)
+	}
+}
+
 func TestNewsPipeline_TimeDecay(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "news_decay_test_*")
 	if err != nil {

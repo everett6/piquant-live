@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,7 +128,9 @@ func (st *State) Step(date string, in map[string]DayInput) error {
 	}
 	// Check every coin before changing anything, so a failed day leaves the state untouched.
 	for _, c := range Coins {
-		if x, ok := in[c.Name]; !ok || x.Close <= 0 || st.PrevClose[c.Name] <= 0 {
+		x, ok := in[c.Name]
+		if !ok || !(x.Close > 0) || math.IsInf(x.Close, 0) || !(st.PrevClose[c.Name] > 0) || math.IsNaN(x.High) ||
+			math.IsInf(x.High, 0) || math.IsNaN(x.FundPos+x.FundNeg) || math.IsInf(x.FundPos+x.FundNeg, 0) {
 			return fmt.Errorf("carry: %s missing data on %s", c.Name, date)
 		}
 	}
@@ -239,9 +242,12 @@ func FundingURL(symbol, month string) string {
 // Load reads the state (os.ErrNotExist when there is none yet).
 // A main file that is empty or broken falls back to the previous good copy (path.bak).
 func Load(path string) (*State, error) {
-	b, _, err := durable.ReadJSON(path)
+	b, fromBackup, err := durable.ReadJSON(path)
 	if err != nil {
 		return nil, err
+	}
+	if fromBackup { // saved about monthly, so this copy can be weeks old: say so
+		fmt.Fprintf(os.Stderr, "[CARRY] %s was empty or broken; loaded the previous copy %s\n", path, durable.BackupPath(path))
 	}
 	var st State
 	if err := json.Unmarshal(b, &st); err != nil {

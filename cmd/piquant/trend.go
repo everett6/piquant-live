@@ -249,18 +249,30 @@ func newsMarks(dataDir string) []trend.NewsMark {
 
 func gridBars(rows []collect.CandleRow, now time.Time) []trend.Bar {
 	var out []trend.Bar
+	last := newestCandle(rows)
 	for _, r := range rows {
-		if !time.Unix(r.T, 0).Add(6 * time.Hour).After(now) {
+		if !time.Unix(r.T, 0).Add(6*time.Hour).After(now) && r.T+6*3600 <= last {
 			out = append(out, trend.Bar{T: r.T, Close: r.Close})
 		}
 	}
 	return out
 }
 
+// newestCandle is the exchange's newest candle start. A candle counts as closed only once the exchange has started
+// the next one, so a Pi clock that runs fast after boot (no RTC) can never save a half-finished bar for good.
+func newestCandle(rows []collect.CandleRow) int64 {
+	var last int64
+	for _, r := range rows {
+		last = max(last, r.T)
+	}
+	return last
+}
+
 // splitDays keeps completed daily candles and splits them at the registration date (seed vs forward days).
 func splitDays(rows []collect.CandleRow, now time.Time) (pre, post []trend.Day) {
+	last := newestCandle(rows)
 	for _, r := range rows {
-		if time.Unix(r.T, 0).Add(24 * time.Hour).After(now) {
+		if time.Unix(r.T, 0).Add(24*time.Hour).After(now) || r.T+86400 > last {
 			continue // today's candle is not complete
 		}
 		d := trend.Day{

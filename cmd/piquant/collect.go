@@ -49,9 +49,12 @@ func runCollect(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(*dir, 0o755); err != nil {
+	// two recorders on one folder append the same rows to the same day files with no warning
+	unlock, err := collect.LockDir(*dir, ".collect.lock", fmt.Errorf("another piquant collect is recording into %s", *dir))
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	collect.GDELTSpacing = *gdeltSpacing
 	// label alerts with the machine that sent them: the same binary records on the Pi and the desktop
 	host, _ := os.Hostname()

@@ -91,14 +91,19 @@ def test_damaged_pi_file_is_replaced_by_the_cloud_day(tmp_path, monkeypatch):
     assert len([f for f in os.listdir(bad.parent) if ".damaged-" in f]) == 1  # the Pi's copy is kept aside
 
 
-def test_purge_keeps_recent_days(tmp_path):
-    old, new = tmp_path / "book/LTC-USD/2026-11-01.jsonl.gz", tmp_path / "ticks/LTC-USD/2026-12-01.jsonl.gz"
-    for p in (old, new):
+def test_purge_deletes_only_merged_days_and_the_hard_cap(tmp_path):
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    day = lambda n: (today - datetime.timedelta(days=n)).isoformat()  # noqa: E731
+    f = {n: tmp_path / f"ticks/LTC-USD/{day(n)}.jsonl.gz" for n in (0, 1, 3, 8, 26)}
+    for p in f.values():
         write(p, [{"t": 1}])
-    os.utime(old, (0, 0))
-    subprocess.run([sys.executable, os.path.join(HERE, "vps_slice.py")], check=True, capture_output=True,
-                   env={**os.environ, "PIQUANT_COLLECT": str(tmp_path), "SSH_ORIGINAL_COMMAND": "purge"})
-    assert not old.exists() and new.exists()
+        os.utime(p, (0, 0))  # file age (a wrong clock) must not matter
+    r = subprocess.run([sys.executable, os.path.join(HERE, "vps_slice.py")], check=True, capture_output=True,
+                       env={**os.environ, "PIQUANT_COLLECT": str(tmp_path),
+                            "SSH_ORIGINAL_COMMAND": f"purge {day(0)} {day(1)} {day(3)} ../x"})
+    # merged day 3 and the 26-day-old file go; today, yesterday and the never-pulled day 8 stay
+    assert [n for n, p in f.items() if p.exists()] == [0, 1, 8]
+    assert json.loads(r.stdout)["purged"] == 2
 
 
 def test_nightly_run_end_to_end(tmp_path, monkeypatch):
@@ -115,7 +120,7 @@ def test_nightly_run_end_to_end(tmp_path, monkeypatch):
     real_run, calls = subprocess.run, []
 
     def fake_ssh(cmd, **kw):  # run the server side locally instead of over ssh
-        calls.append(cmd[-1])
+        calls.append(cmd[-1].split()[0])
         return real_run([sys.executable, os.path.join(HERE, "vps_slice.py"), cmd[-1]], **kw,
                         env={**os.environ, "PIQUANT_COLLECT": str(vps)})
     monkeypatch.setattr(pv.subprocess, "run", fake_ssh)
@@ -188,3 +193,23 @@ def test_stream_cut_between_members_is_not_marked_done(tmp_path, monkeypatch):
     pv.main()
     st = json.load(open(pi / "vps_pull.json"))
     assert day not in st["done"] and "cut short" in st["error"]
+
+
+def test_a_failed_day_does_not_stop_the_purge_of_merged_days(tmp_path, monkeypatch):
+    env = tmp_path / "vps.env"
+    env.write_text("VPS=me@cloud\n")
+    monkeypatch.setattr(pv, "COL", str(tmp_path))
+    monkeypatch.setattr(pv, "ENV", str(env))
+    monkeypatch.setattr(pv, "STATE", str(tmp_path / "vps_pull.json"))
+    sent = []
+
+    def fake_ssh(cmd, **kw):
+        sent.append(cmd[-1])
+        if cmd[-1] == "slice":
+            return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
+        return subprocess.CompletedProcess(cmd, 0, b'{"purged": 3, "newest_age_s": 20}\n', b"")
+    monkeypatch.setattr(pv.subprocess, "run", fake_ssh)
+    (tmp_path / "vps_pull.json").write_text('{"done": ["2026-01-01"]}')
+    assert pv.main() == 1
+    st = json.load(open(tmp_path / "vps_pull.json"))
+    assert sent[-1] == "purge 2026-01-01" and st["vm"]["purged"] == 3 and "error" in st
