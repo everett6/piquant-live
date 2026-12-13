@@ -1808,13 +1808,8 @@ func (s *Server) cachedTaxSummary(year int, fedRate, stateRate float64) *tax.Tax
 			return summary
 		}
 	}
-	return &tax.TaxSummary{
-		TaxYear:          year,
-		GeneratedAt:      time.Now().UTC(),
-		FederalRatePct:   fedRate,
-		StateRatePct:     stateRate,
-		EffectiveRatePct: fedRate + stateRate,
-	}
+	// No journal (fresh install, CI) still gets the full empty summary, quarterly schedule included.
+	return tax.NewCalculator(fedRate, stateRate).CalculateFromTrades(nil, year)
 }
 
 // handleTax returns the comprehensive IRS Form 8949 / Schedule D tax summary.
