@@ -3512,6 +3512,16 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if fairVal > 0 && !math.IsNaN(fairVal) && !math.IsInf(fairVal, 0) {
 		centerPrice = fairVal
 	}
+	if math.IsNaN(bidOffsetBps+askOffsetBps) || math.IsInf(bidOffsetBps+askOffsetBps, 0) {
+		// a NaN model input would make NaN quote prices and a resting order that breaks every state save
+		e.badFills++
+		if time.Since(e.badFillLogAt) >= time.Minute {
+			log.Printf("[QUOTE] %s skipped: non-finite offset bid=%v ask=%v (%d bad fills/quotes since last log)",
+				symbol, bidOffsetBps, askOffsetBps, e.badFills)
+			e.badFillLogAt, e.badFills = time.Now(), 0
+		}
+		return
+	}
 	targetBid := centerPrice - (bidOffsetBps * centerPrice * 1e-4)
 	targetAsk := centerPrice + (askOffsetBps * centerPrice * 1e-4)
 

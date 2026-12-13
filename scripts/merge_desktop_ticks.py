@@ -67,11 +67,13 @@ BOOK_GAP_MS = 2500  # the recorder writes one book snapshot a second; a longer s
 
 
 def merge_day(desk, pi):
-    """Return (bytes, n_before, n_inside, n_after): the merged file and the other host's rows added."""
+    """Return (bytes, n_before, n_inside, n_after): the merged file and the other host's rows added.
+
+    bytes is None when the Pi file is fine as it is (nothing to add, not damaged)."""
     pr, damaged = rows_and_damage(pi)  # a damaged Pi copy heals around its readable rows; a damaged import fails below
     dr = rows(desk)
     if not pr:
-        return open(desk, "rb").read(), len(dr), 0, 0
+        return (open(desk, "rb").read() if dr or damaged else None), len(dr), 0, 0
     pt = [json.loads(x)["t"] for x in pr]
     t0, t1 = min(pt), max(pt)
     dj = [(json.loads(x)["t"], x) for x in dr]

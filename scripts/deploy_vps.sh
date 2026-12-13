@@ -95,7 +95,8 @@ while time.time() < deadline:
         s = json.load(open(path))
         age = time.time() - calendar.timegm(time.strptime(s["updated_at"][:19], "%Y-%m-%dT%H:%M:%S"))
         conn, rows = s.get("connected") or {}, s.get("book_rows") or {}
-        up |= {v for v in venues if conn.get(v) is True} if age < 60 else set()  # best seen: a late stale read must not erase it
+        # a status file over 60 s old means the recorder stopped writing: nothing counts as streaming
+        up = {v for v in venues if conn.get(v) is True} if age < 60 else set()
         last = (f"status {age:.0f}s old, connected {conn}, level2 {s.get('level2')}, "
                 f"{sum(v > 0 for v in rows.values())}/{len(rows)} book streams recording")
         if age < 60 and all(conn.get(v) is True for v in venues) and all(rows.get(k, 0) > 0 for k in rows) and rows:

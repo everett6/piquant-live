@@ -305,6 +305,11 @@ def test_torn_single_member_file_warns_damaged(tmp_path, capsys):
     data, n = vps_slice.slice_file(str(p), [[5000, 6000]])
     assert n == 0 and "DAMAGED" not in capsys.readouterr().err
     data.close()
+    # a torn file holding only non-row lines has no readable row: still DAMAGED
+    p.write_bytes(gzip.compress(b"junk\n") + gzip.compress(b'{"t":2}\n')[:-15])
+    data, n = vps_slice.slice_file(str(p), None)
+    assert n == 0 and "DAMAGED" in capsys.readouterr().err
+    data.close()
 
 
 def test_corrupt_pull_state_starts_fresh_and_still_purges(tmp_path, monkeypatch):

@@ -263,3 +263,21 @@ func TestDefaultAuditPath(t *testing.T) {
 		t.Errorf("unexpected path %s", got)
 	}
 }
+
+// A NaN model input must skip the quote, never rest a NaN-priced order that breaks every state save.
+func TestNaNQuoteOffsetSkipsTheQuote(t *testing.T) {
+	e := auditEngine(t, "")
+	e.minHalfSpreadFloorBps = math.NaN() // math.Max(NaN, x) is NaN, so both offsets go NaN
+	e.evaluateQuotesAndGating("BTCUSDT", 90000, time.Now())
+	if e.badFillLogAt.IsZero() { // this test engine has no book, so the skip log is the visible sign
+		t.Fatal("NaN offsets were not caught before pricing the quote")
+	}
+	for _, o := range e.activeOrders["BTCUSDT"] {
+		if math.IsNaN(o.Price) || math.IsNaN(o.EdgeBps) {
+			t.Fatalf("NaN order rested: %+v", o)
+		}
+	}
+	if _, err := json.Marshal(e.state); err != nil {
+		t.Fatalf("state no longer saves: %v", err)
+	}
+}

@@ -126,3 +126,11 @@ def test_main_heals_a_damaged_pi_file_even_with_nothing_new(tmp_path, monkeypatc
     mdt.main()
     with gzip.open(dst, "rt") as f:  # whole file readable again, not left damaged on disk
         assert [json.loads(x)["id"] for x in f] == [1, 2, 3]
+
+
+def test_empty_pi_file_and_empty_import_are_left_alone(tmp_path):
+    d, p = tmp_path / "d.gz", tmp_path / "p.gz"
+    write(d, [])
+    write(p, [])
+    data, *_ = mdt.merge_day(str(d), str(p))
+    assert data is None  # a rewrite would bump the mtime and re-send the file to every backup

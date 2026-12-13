@@ -35,7 +35,8 @@ def test_collect_archive_syncs_before_deleting_originals():
 
 def test_sync_gdrive_refreshes_rewritten_days_and_excludes_junk():
     src = open(SYNC).read()
-    assert "--ignore-existing" not in src and "--backup" in src
+    assert "--ignore-existing" not in src and '"--backup-dir=$REPLACED/$(date -u +%Y-%m-%dT%H%M%S)"' in src
+    assert 'REPLACED="$ARCHIVE_DIR-replaced"' in src  # outside the archive, so never uploaded to Drive
     for pat in (".git/", "*.part", "*.merge"):
         assert pat in src, pat
 

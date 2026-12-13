@@ -50,9 +50,9 @@ def slice_file(path, windows):
     with gzip.open(path, "rb") as f, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as z:
         try:
             for line in f:
-                seen += 1
                 if not line.startswith(b'{"t":'):
                     continue
+                seen += 1
                 try:
                     t = row_t(line)
                 except ValueError:

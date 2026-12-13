@@ -35,8 +35,10 @@ if [ "$SKIP_PULL" -eq 0 ]; then
   . scripts/pi_host.sh
   PI=$(pi_host) || { echo "Pi not reachable; skipping pull" >&2; exit 1; }
   mkdir -p "$ARCHIVE_DIR"
-  # past days the Pi rewrites (gap fill, cloud merge) are refreshed; --backup keeps the replaced copy as name~
-  RSYNC_FLAGS=(-az --backup "--exclude=${TODAY_UTC}*")
+  # Past days the Pi rewrites (gap fill, cloud merge) are refreshed. Every replaced copy goes to a folder per run
+  # outside the archive (so not to Drive), kept 30 days: a later-damaged Pi file cannot erase the good copy.
+  REPLACED="$ARCHIVE_DIR-replaced"
+  RSYNC_FLAGS=(-az --backup "--backup-dir=$REPLACED/$(date -u +%Y-%m-%dT%H%M%S)" "--exclude=${TODAY_UTC}*")
   [ "$DRY" -eq 1 ] && RSYNC_FLAGS+=(--dry-run --itemize-changes)
   PULL_SOURCES=(
     "$PI:piquant-collect/prices"
@@ -49,6 +51,7 @@ if [ "$SKIP_PULL" -eq 0 ]; then
     PULL_SOURCES+=("$PI:piquant-collect/ticks_backfill")
   fi
   rsync "${RSYNC_FLAGS[@]}" "${PULL_SOURCES[@]}" "$ARCHIVE_DIR/"
+  [ "$DRY" -eq 1 ] || find "$REPLACED" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
 fi
 
 if command -v rclone >/dev/null 2>&1 && rclone listremotes 2>/dev/null | grep -qx 'gdrive:'; then
