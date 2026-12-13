@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -401,23 +403,8 @@ func (m *MarketStreamIngestor) dialAndStreamEndpoint(ctx context.Context, endpoi
 
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	br := bufio.NewReaderSize(conn, 64*1024)
-	respStatus, err := br.ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("handshake read status failed: %w", err)
-	}
-	if !strings.Contains(respStatus, "101") {
-		return fmt.Errorf("unexpected handshake response from %s: %s", host, strings.TrimSpace(respStatus))
-	}
-
-	// Consume remaining HTTP headers until \r\n\r\n
-	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			return fmt.Errorf("handshake read header failed: %w", err)
-		}
-		if line == "\r\n" || line == "\n" {
-			break
-		}
+	if err := readWSHandshake(br, keyB64); err != nil {
+		return fmt.Errorf("%s: %w", host, err)
 	}
 
 	_ = conn.SetWriteDeadline(time.Time{})
@@ -638,6 +625,36 @@ func (m *MarketStreamIngestor) fallbackWatchdog(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// readWSHandshake reads the server's upgrade reply: status 101 and the Sec-WebSocket-Accept that proves the
+// server read our key (RFC 6455 4.2.2). Anything else, such as a proxy that did not upgrade, is an error.
+func readWSHandshake(br *bufio.Reader, keyB64 string) error {
+	status, err := br.ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("handshake read status failed: %w", err)
+	}
+	if f := strings.Fields(status); len(f) < 2 || f[1] != "101" {
+		return fmt.Errorf("unexpected handshake response: %s", strings.TrimSpace(status))
+	}
+	sum := sha1.Sum([]byte(keyB64 + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	want, accepted := base64.StdEncoding.EncodeToString(sum[:]), false
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return fmt.Errorf("handshake read header failed: %w", err)
+		}
+		if line == "\r\n" || line == "\n" {
+			break
+		}
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Sec-WebSocket-Accept") {
+			accepted = strings.TrimSpace(v) == want
+		}
+	}
+	if !accepted {
+		return errors.New("handshake: missing or wrong Sec-WebSocket-Accept")
+	}
+	return nil
 }
 
 // sendWSPong replies to a WebSocket ping frame with bounded write timeout.

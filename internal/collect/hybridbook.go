@@ -254,6 +254,10 @@ func writeGzRows(path string, rows []HybridBookRow) error {
 		f.Close()
 		return err
 	}
+	if err := f.Sync(); err != nil { // else a power cut can leave an empty file that reads as "no gaps" and is never redone
+		f.Close()
+		return err
+	}
 	if err := f.Close(); err != nil {
 		return err
 	}

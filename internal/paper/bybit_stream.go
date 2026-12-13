@@ -275,23 +275,8 @@ func (b *BybitStreamIngestor) connectAndStream(ctx context.Context) error {
 	}
 
 	br := bufio.NewReaderSize(conn, 64*1024)
-	respStatus, err := br.ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("Bybit handshake read status failed: %w", err)
-	}
-	if !strings.Contains(respStatus, "101") {
-		return fmt.Errorf("unexpected Bybit handshake response: %s", strings.TrimSpace(respStatus))
-	}
-
-	// Consume remaining HTTP headers
-	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			return fmt.Errorf("Bybit handshake read header failed: %w", err)
-		}
-		if line == "\r\n" || line == "\n" {
-			break
-		}
+	if err := readWSHandshake(br, keyB64); err != nil {
+		return fmt.Errorf("Bybit: %w", err)
 	}
 
 	// Send Bybit V5 subscription frame

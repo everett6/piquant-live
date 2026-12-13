@@ -698,23 +698,8 @@ func (c *CoinbaseStreamIngestor) connectAndStream(ctx context.Context) error {
 	}
 
 	br := bufio.NewReaderSize(conn, 64*1024)
-	respStatus, err := br.ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("Coinbase handshake read status failed: %w", err)
-	}
-	if !strings.Contains(respStatus, "101") {
-		return fmt.Errorf("unexpected Coinbase handshake response: %s", strings.TrimSpace(respStatus))
-	}
-
-	// Consume HTTP headers
-	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			return fmt.Errorf("Coinbase handshake header read failed: %w", err)
-		}
-		if line == "\r\n" || line == "\n" {
-			break
-		}
+	if err := readWSHandshake(br, keyB64); err != nil {
+		return fmt.Errorf("Coinbase: %w", err)
 	}
 
 	// Subscribe to ticker and level2_batch channels for products (fall back to ticker-only if level2_batch is rejected)

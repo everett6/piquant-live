@@ -13,6 +13,7 @@ import (
 
 	"piquant-live/internal/config"
 	"piquant-live/internal/dataset"
+	"piquant-live/internal/durable"
 	"piquant-live/internal/models/common"
 	"piquant-live/internal/telemetry"
 )
@@ -149,29 +150,11 @@ func (m *Manager) loadPersisted() {
 }
 
 func (m *Manager) saveExperiment(exp *Experiment) error {
-	path := filepath.Join(m.dataDir, "experiments", fmt.Sprintf("%s.json", exp.ID))
-	tmpPath := path + ".tmp"
-	data, err := json.MarshalIndent(exp, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
+	return durable.WriteJSON(filepath.Join(m.dataDir, "experiments", fmt.Sprintf("%s.json", exp.ID)), exp, "  ") // fsynced: a power cut cannot empty it
 }
 
 func (m *Manager) saveSearch(ps *ParameterSearch) error {
-	path := filepath.Join(m.dataDir, "searches", fmt.Sprintf("%s.json", ps.ID))
-	tmpPath := path + ".tmp"
-	data, err := json.MarshalIndent(ps, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
+	return durable.WriteJSON(filepath.Join(m.dataDir, "searches", fmt.Sprintf("%s.json", ps.ID)), ps, "  ") // fsynced: a power cut cannot empty it
 }
 
 // ValidateFeasibility checks if an experiment can execute safely.

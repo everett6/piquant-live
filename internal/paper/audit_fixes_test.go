@@ -1,12 +1,14 @@
 package paper
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -146,5 +148,22 @@ func TestFrozenCoinLosesItsQuotesWhileTheOtherTicks(t *testing.T) {
 	eng.checkFeedLiveness()
 	if len(eng.activeOrders["BTCUSDT"]) != 0 || len(eng.activeOrders["ETHUSDT"]) != 1 {
 		t.Fatalf("BTC quotes %d (want 0), ETH quotes %d (want 1)", len(eng.activeOrders["BTCUSDT"]), len(eng.activeOrders["ETHUSDT"]))
+	}
+}
+
+func TestHandshakeNeedsTheRightAccept(t *testing.T) {
+	const key = "dGhlIHNhbXBsZSBub25jZQ==" // RFC 6455 example
+	ok := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+	if err := readWSHandshake(bufio.NewReader(strings.NewReader(ok)), key); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n",                    // no Accept
+		"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: AAAA\r\n\r\n",            // wrong Accept
+		"HTTP/1.1 200 OK 101\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n", // "101" not the status
+	} {
+		if readWSHandshake(bufio.NewReader(strings.NewReader(bad)), key) == nil {
+			t.Errorf("accepted %q", bad)
+		}
 	}
 }

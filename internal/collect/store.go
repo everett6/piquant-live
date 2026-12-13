@@ -169,10 +169,15 @@ func cutTornTail(path string) error {
 		return err
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Size() != int64(len(data)) {
+		os.Remove(torn.Name()) // the next flush retries: one copy per attempt would pile up
 		return fmt.Errorf("%s changed during the tail check (err %v)", path, err)
 	}
+	if err := os.Truncate(path, int64(end)); err != nil {
+		os.Remove(torn.Name())
+		return err
+	}
 	log.Printf("collect: %s: moved %d torn bytes to %s", path, len(data)-end, torn.Name())
-	return os.Truncate(path, int64(end))
+	return nil
 }
 
 func appendGzip(path string, data []byte) error {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
@@ -74,6 +75,7 @@ func dialWS(ctx context.Context, endpoint string) (*wsConn, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("websocket handshake: %q %v", strings.TrimSpace(status), err)
 	}
+	accepted := false
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
@@ -84,6 +86,14 @@ func dialWS(ctx context.Context, endpoint string) (*wsConn, error) {
 		if line == "\r\n" || line == "\n" {
 			break
 		}
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Sec-WebSocket-Accept") {
+			accepted = strings.TrimSpace(v) == wsAccept(base64.StdEncoding.EncodeToString(key))
+		}
+	}
+	if !accepted { // anything else answering "101" (a proxy that did not upgrade) is not a WebSocket
+		stopAfter()
+		_ = conn.Close()
+		return nil, errors.New("websocket handshake: missing or wrong Sec-WebSocket-Accept")
 	}
 	if !stopAfter() {
 		_ = conn.Close()
@@ -91,6 +101,12 @@ func dialWS(ctx context.Context, endpoint string) (*wsConn, error) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return &wsConn{conn: conn, br: br}, nil
+}
+
+// wsAccept is the server's proof that it read our key (RFC 6455 4.2.2).
+func wsAccept(key string) string {
+	h := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	return base64.StdEncoding.EncodeToString(h[:])
 }
 
 func (w *wsConn) Close() error { return w.conn.Close() }
@@ -126,11 +142,15 @@ func (w *wsConn) WriteText(s string) error { return w.writeFrame(0x1, []byte(s))
 // ReadMessage returns the next data message. Pings are answered, pongs skipped, close returns io.EOF.
 func (w *wsConn) ReadMessage(timeout time.Duration) ([]byte, error) {
 	var msg []byte
+	open := false // a data message has started and not finished
 	for {
 		_ = w.conn.SetReadDeadline(time.Now().Add(timeout))
 		fin, op, payload, err := readFrame(w.br)
 		if err != nil {
 			return nil, err
+		}
+		if op >= 0x8 && (!fin || len(payload) > 125) { // RFC 6455 5.5: control frames are whole and short
+			return nil, errors.New("websocket: bad control frame")
 		}
 		switch op {
 		case 0x8:
@@ -140,6 +160,12 @@ func (w *wsConn) ReadMessage(timeout time.Duration) ([]byte, error) {
 			continue
 		case 0xA:
 			continue
+		case 0x0:
+			if !open {
+				continue // a continuation with no message open: drop it, never splice it onto the next
+			}
+		default:
+			msg, open = msg[:0], true // a new data message replaces an unfinished one
 		}
 		if len(msg)+len(payload) > maxWSMessage {
 			return nil, errors.New("websocket message too large")
