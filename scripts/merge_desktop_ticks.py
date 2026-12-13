@@ -87,7 +87,7 @@ def merge_day(desk, pi):
 
         add = [(t, x) for t, x in dj if in_hole(t)]
     if not add:
-        return (member(pr) if damaged else open(pi, "rb").read()), 0, 0, 0
+        return (member(pr) if damaged else None), 0, 0, 0  # None: the Pi file is fine as it is
     add.sort(key=lambda r: r[0])
     nb = sum(t < t0 for t, _ in add)
     na = sum(t > t1 for t, _ in add)
@@ -124,7 +124,7 @@ def main():
                     print(f"{kind}/{feed}/{name}: SKIPPED, {e}")
                     failed += 1
                     continue
-                if nb + ni + na == 0:
+                if data is None:
                     continue  # nothing new: leave the file and its mtime alone
                 tmp = dst + ".merge"
                 with open(tmp, "wb") as f:

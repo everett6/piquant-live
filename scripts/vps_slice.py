@@ -46,10 +46,11 @@ def slice_file(path, windows):
     n = 0
     if windows is not None:
         starts, ends = merge_windows(windows)
-    torn = False
+    torn, seen = False, 0
     with gzip.open(path, "rb") as f, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as z:
         try:
             for line in f:
+                seen += 1
                 if not line.startswith(b'{"t":'):
                     continue
                 try:
@@ -64,7 +65,7 @@ def slice_file(path, windows):
             torn = True  # torn last write (the live file, or a crash): only the final flush is missing
         except (zlib.error, OSError, ValueError) as e:  # damage mid-file: the rest of the day is unreadable
             print(f"{path}: DAMAGED ({e}); {n} rows kept", file=sys.stderr)
-    if torn and n == 0 and os.path.getsize(path) > 0:
+    if torn and seen == 0 and os.path.getsize(path) > 0:  # rows outside the asked windows still count as readable
         # a finished day whose only member is torn would otherwise look like an empty slice and be marked done
         print(f"{path}: DAMAGED (torn file, 0 rows kept)", file=sys.stderr)
     out.seek(0)

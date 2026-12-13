@@ -47,7 +47,7 @@ def test_nothing_new_keeps_the_pi_file_byte_for_byte(tmp_path):
     write(d, recs)
     write(p, recs)
     data, *_ = mdt.merge_day(str(d), str(p))
-    assert data == p.read_bytes()
+    assert data is None  # main() leaves the Pi file untouched
 
 
 def test_main_skips_today_temp_files_and_bad_files(tmp_path, monkeypatch, capsys):
@@ -110,3 +110,19 @@ def test_damaged_pi_file_keeps_its_readable_rows(tmp_path, capsys):
     data, *_ = mdt.merge_day(str(d), str(p))  # nothing new to add: still rewritten clean, not left damaged
     out.write_bytes(data)
     assert [json.loads(x)["id"] for x in mdt.rows(str(out))] == [1, 2, 3]
+
+
+def test_main_heals_a_damaged_pi_file_even_with_nothing_new(tmp_path, monkeypatch):
+    imp, col = tmp_path / "imp", tmp_path / "col"
+    for x in (imp / "ticks" / "F", imp / "book", col / "ticks" / "F"):
+        x.mkdir(parents=True)
+    write(imp / "ticks" / "F" / "2020-01-02.jsonl.gz", [{"t": 2, "id": 2}])
+    good = gzip.compress(b"".join(json.dumps({"t": t, "id": t}).encode() + b"\n" for t in (1, 2, 3)))
+    bad = bytearray(gzip.compress(b'{"t": 4, "id": 4}\n' * 50))
+    bad[12:28] = bytes(16)
+    dst = col / "ticks" / "F" / "2020-01-02.jsonl.gz"
+    dst.write_bytes(good + bytes(bad))
+    monkeypatch.setattr("sys.argv", ["x", str(imp), str(col)])
+    mdt.main()
+    with gzip.open(dst, "rt") as f:  # whole file readable again, not left damaged on disk
+        assert [json.loads(x)["id"] for x in f] == [1, 2, 3]

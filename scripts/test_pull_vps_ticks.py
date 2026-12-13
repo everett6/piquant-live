@@ -301,6 +301,10 @@ def test_torn_single_member_file_warns_damaged(tmp_path, capsys):
     data, n = vps_slice.slice_file(str(p), None)
     assert n == 1 and "DAMAGED" not in capsys.readouterr().err
     data.close()
+    # readable rows that fall outside the asked window (a Pi hole later in the day) are not damage either
+    data, n = vps_slice.slice_file(str(p), [[5000, 6000]])
+    assert n == 0 and "DAMAGED" not in capsys.readouterr().err
+    data.close()
 
 
 def test_corrupt_pull_state_starts_fresh_and_still_purges(tmp_path, monkeypatch):

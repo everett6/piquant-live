@@ -4201,13 +4201,19 @@ type fillParams struct {
 // Caller must hold e.mu.
 func (e *DryRunEngine) applyFillLocked(p fillParams) {
 	// One NaN/Inf/<=0 fill would poison cash and equity, break every checkpoint and blind the drawdown stop.
-	// A negative feeUSDT is a maker rebate and stays valid; NaN edge/slippage would journal NaN telemetry.
-	if !(p.price > 0) || !(p.qty > 0) || math.IsInf(p.price, 0) || math.IsInf(p.qty, 0) || math.IsNaN(p.feeUSDT) || math.IsInf(p.feeUSDT, 0) ||
-		math.IsNaN(p.edgeBps) || math.IsInf(p.edgeBps, 0) || math.IsNaN(p.slippageBps) || math.IsInf(p.slippageBps, 0) {
+	// A negative feeUSDT is a maker rebate and stays valid. Edge/slippage are telemetry only: zero a bad one,
+	// never drop the fill (a NaN model edge on a stop-loss exit would otherwise keep the position open).
+	if math.IsNaN(p.edgeBps) || math.IsInf(p.edgeBps, 0) {
+		p.edgeBps = 0
+	}
+	if math.IsNaN(p.slippageBps) || math.IsInf(p.slippageBps, 0) {
+		p.slippageBps = 0
+	}
+	if !(p.price > 0) || !(p.qty > 0) || math.IsInf(p.price, 0) || math.IsInf(p.qty, 0) || math.IsNaN(p.feeUSDT) || math.IsInf(p.feeUSDT, 0) {
 		e.badFills++
 		if time.Since(e.badFillLogAt) >= time.Minute { // a stuck bad quote would otherwise log every tick
-			log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v edgeBps=%v slippageBps=%v (%d rejected since last log)",
-				p.symbol, p.side, p.price, p.qty, p.feeUSDT, p.edgeBps, p.slippageBps, e.badFills)
+			log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v (%d rejected since last log)",
+				p.symbol, p.side, p.price, p.qty, p.feeUSDT, e.badFills)
 			e.badFillLogAt, e.badFills = time.Now(), 0
 		}
 		return

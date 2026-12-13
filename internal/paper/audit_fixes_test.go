@@ -190,8 +190,9 @@ func TestBadFillIsRejected(t *testing.T) {
 	}
 }
 
-// A NaN edge/slippage must not journal NaN telemetry; a negative fee (maker rebate) stays valid.
-func TestFillWithNaNEdgeOrSlippageIsRejectedButRebateIsKept(t *testing.T) {
+// A NaN edge/slippage (telemetry only) is zeroed and the fill still applies: dropping it would leave a
+// stop-loss exit unfilled. Nothing NaN may reach the saved state; a negative fee (maker rebate) stays valid.
+func TestFillWithNaNEdgeOrSlippageStillFillsWithZeroedTelemetry(t *testing.T) {
 	eng, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(64), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -203,12 +204,19 @@ func TestFillWithNaNEdgeOrSlippageIsRejectedButRebateIsKept(t *testing.T) {
 	} {
 		eng.applyFillLocked(p)
 	}
-	if pos := eng.state.Positions["BTCUSDT"]; pos != nil && pos.Size != 0 {
-		t.Fatalf("NaN/Inf edge fill opened a position: %+v", pos)
+	if pos := eng.state.Positions["BTCUSDT"]; pos == nil || pos.Size != 3 {
+		t.Fatalf("fills with NaN/Inf telemetry were dropped: %+v", pos)
+	}
+	if _, err := json.Marshal(eng.state); err != nil {
+		t.Fatalf("NaN reached the saved state: %v", err)
+	}
+	eng.applyFillLocked(fillParams{symbol: "BTCUSDT", price: 100, qty: 1, side: "SELL", edgeBps: math.NaN()})
+	if pos := eng.state.Positions["BTCUSDT"]; pos == nil || pos.Size != 2 {
+		t.Fatalf("exit with NaN edge did not reduce the position: %+v", pos)
 	}
 	// Maker rebate: negative fee is legitimate and must still fill.
 	eng.applyFillLocked(fillParams{symbol: "BTCUSDT", price: 100, qty: 1, side: "BUY", feeUSDT: -0.5, edgeBps: 2, slippageBps: 0})
-	if pos := eng.state.Positions["BTCUSDT"]; pos == nil || pos.Size != 1 {
+	if pos := eng.state.Positions["BTCUSDT"]; pos == nil || pos.Size != 3 {
 		t.Fatalf("rebate fill rejected or wrong size: %+v", pos)
 	}
 }

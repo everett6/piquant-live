@@ -95,7 +95,7 @@ while time.time() < deadline:
         s = json.load(open(path))
         age = time.time() - calendar.timegm(time.strptime(s["updated_at"][:19], "%Y-%m-%dT%H:%M:%S"))
         conn, rows = s.get("connected") or {}, s.get("book_rows") or {}
-        up = {v for v in venues if conn.get(v) is True} if age < 60 else set()
+        up |= {v for v in venues if conn.get(v) is True} if age < 60 else set()  # best seen: a late stale read must not erase it
         last = (f"status {age:.0f}s old, connected {conn}, level2 {s.get('level2')}, "
                 f"{sum(v > 0 for v in rows.values())}/{len(rows)} book streams recording")
         if age < 60 and all(conn.get(v) is True for v in venues) and all(rows.get(k, 0) > 0 for k in rows) and rows:
@@ -152,7 +152,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now -q piquant-vps-pull.
 REMOTE
 # A real fetch from the Pi: today's BTC trades so far (an empty tar alone is 10240 bytes).
 DAY=$($SSH date -u +%F)  # the VM's day, so a run near midnight asks for the file it is writing
-N=$(ssh -o BatchMode=yes "$PI" "echo '{\"day\":\"$DAY\",\"windows\":{\"ticks/BTC-USD\":[[0,9e15]]}}' | ssh -i \
+N=$(ssh -o BatchMode=yes "$PI" "echo '{\"day\":\"$DAY\",\"live\":true,\"windows\":{\"ticks/BTC-USD\":[[0,9e15]]}}' | ssh -i \
   ~/.ssh/id_ed25519_vps -o BatchMode=yes -o StrictHostKeyChecking=accept-new $VPS slice | tar -t | grep -c '^ticks/BTC-USD/' || true")
 [ "$N" = 1 ] || { echo "FAILED: the Pi cannot fetch today's BTC-USD trades from the VM with its key" >&2; exit 1; }
 HM=$($SSH 'TZ=America/Los_Angeles date +%H%M')

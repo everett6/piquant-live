@@ -1,5 +1,5 @@
 """Both-ways tests for Bucket A shell fixes: fsync-before-delete in collect_archive.sh,
---ignore-existing/excludes in sync_gdrive_logs.sh, and restore_pi.sh dry-run validation."""
+--backup/excludes in sync_gdrive_logs.sh, and restore_pi.sh dry-run validation."""
 import gzip
 import io
 import json
@@ -33,9 +33,9 @@ def test_collect_archive_syncs_before_deleting_originals():
     assert 'sync "$(dirname "$arc")"' in pack[mv:rm]
 
 
-def test_sync_gdrive_ignores_existing_and_excludes_junk():
+def test_sync_gdrive_refreshes_rewritten_days_and_excludes_junk():
     src = open(SYNC).read()
-    assert "--ignore-existing" in src
+    assert "--ignore-existing" not in src and "--backup" in src
     for pat in (".git/", "*.part", "*.merge"):
         assert pat in src, pat
 

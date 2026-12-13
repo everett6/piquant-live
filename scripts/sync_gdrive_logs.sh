@@ -35,7 +35,8 @@ if [ "$SKIP_PULL" -eq 0 ]; then
   . scripts/pi_host.sh
   PI=$(pi_host) || { echo "Pi not reachable; skipping pull" >&2; exit 1; }
   mkdir -p "$ARCHIVE_DIR"
-  RSYNC_FLAGS=(-az --ignore-existing "--exclude=${TODAY_UTC}*")
+  # past days the Pi rewrites (gap fill, cloud merge) are refreshed; --backup keeps the replaced copy as name~
+  RSYNC_FLAGS=(-az --backup "--exclude=${TODAY_UTC}*")
   [ "$DRY" -eq 1 ] && RSYNC_FLAGS+=(--dry-run --itemize-changes)
   PULL_SOURCES=(
     "$PI:piquant-collect/prices"

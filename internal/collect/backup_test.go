@@ -142,7 +142,7 @@ func TestMirrorCommandArgs(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02") + ".jsonl.gz"
 	if !strings.Contains(got, "pi:piquant-collect/ticks pi:piquant-collect/book /x/") ||
 		!strings.Contains(got, "BatchMode=yes") || !strings.Contains(got, "--ignore-missing-args") ||
-		!strings.Contains(got, "--ignore-existing") || !strings.Contains(got, "--exclude="+today) ||
+		!strings.Contains(got, "--backup") || strings.Contains(got, "--ignore-existing") || !strings.Contains(got, "--exclude="+today) ||
 		strings.Contains(got, "--delete") {
 		t.Fatalf("args %q", got)
 	}

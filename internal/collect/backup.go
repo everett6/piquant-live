@@ -150,8 +150,9 @@ func (b *backupRunner) mirrorCmd(ctx context.Context) *exec.Cmd {
 	if b.cfg.mirrorCommand != nil {
 		return b.cfg.mirrorCommand(ctx)
 	}
-	args := []string{"-a", "--partial", "--ignore-missing-args", "--ignore-existing", "--timeout=60", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"}
+	args := []string{"-a", "--partial", "--ignore-missing-args", "--backup", "--timeout=60", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"}
 	// Today's still-being-written day files are excluded: a torn live file must never reach the mirror.
+	// Past days the Pi rewrites (gap fill, cloud merge) are refreshed; --backup keeps the replaced copy as name~.
 	args = append(args, "--exclude="+time.Now().UTC().Format("2006-01-02")+".jsonl.gz")
 	for _, p := range b.cfg.MirrorPaths {
 		args = append(args, b.cfg.Host+":"+filepath.Join(b.cfg.MirrorRemote, p))
