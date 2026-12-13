@@ -3512,15 +3512,12 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if fairVal > 0 && !math.IsNaN(fairVal) && !math.IsInf(fairVal, 0) {
 		centerPrice = fairVal
 	}
-	if math.IsNaN(bidOffsetBps+askOffsetBps) || math.IsInf(bidOffsetBps+askOffsetBps, 0) {
-		// a NaN model input would make NaN quote prices and a resting order that breaks every state save
-		e.badFills++
-		if time.Since(e.badFillLogAt) >= time.Minute {
-			log.Printf("[QUOTE] %s skipped: non-finite offset bid=%v ask=%v (%d bad fills/quotes since last log)",
-				symbol, bidOffsetBps, askOffsetBps, e.badFills)
-			e.badFillLogAt, e.badFills = time.Now(), 0
-		}
-		return
+	// A NaN/Inf model input: no new quotes this tick (NaN prices/sizes would rest and break every state save),
+	// but exits and cancels below still run. Every NaN comparison is false, hence the !(x > 0) forms in the gates.
+	badOffset := math.IsNaN(bidOffsetBps+askOffsetBps) || math.IsInf(bidOffsetBps+askOffsetBps, 0)
+	if badOffset && time.Since(e.badFillLogAt) >= time.Minute {
+		log.Printf("[QUOTE] %s: non-finite offset bid=%v ask=%v, no new quotes", symbol, bidOffsetBps, askOffsetBps)
+		e.badFillLogAt = time.Now()
 	}
 	targetBid := centerPrice - (bidOffsetBps * centerPrice * 1e-4)
 	targetAsk := centerPrice + (askOffsetBps * centerPrice * 1e-4)
@@ -3921,7 +3918,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			allowBuy = false
 		}
 	}
-	if targetBid <= 0 || targetBid >= targetAsk || buySize <= 0 {
+	if badOffset || !(targetBid > 0) || !(targetBid < targetAsk) || !(buySize > 0) || math.IsInf(buySize, 0) {
 		allowBuy = false
 	}
 	if allowBuy {
@@ -4008,7 +4005,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			}
 		}
 	}
-	if targetAsk <= 0 || targetBid >= targetAsk || sellSize <= 0 {
+	if badOffset || !(targetAsk > 0) || !(targetBid < targetAsk) || math.IsInf(targetAsk, 0) || !(sellSize > 0) || math.IsInf(sellSize, 0) {
 		allowSell = false
 	}
 	if allowSell {

@@ -190,3 +190,19 @@ func TestFundingAccrualChargesOpenNotional(t *testing.T) {
 		t.Fatalf("funding charged %v, want 0.05 ($500 x 1 bps)", got)
 	}
 }
+
+// A NaN model input blocks new quotes only: the stop-loss must still close the position.
+func TestStopLossStillFiresWhenQuoteOffsetIsNaN(t *testing.T) {
+	eng := newExitTestEngine(t, nil)
+	eng.minHalfSpreadFloorBps = math.NaN()
+	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	eng.mu.Lock()
+	eng.executeMakerFillLocked("BTCUSDT", 50000, 0.01, "BUY", 0, "t")
+	eng.mu.Unlock()
+	eng.evaluateQuotesAndGating("BTCUSDT", 49600, now) // -80 bps, beyond the 60 bps stop
+	eng.mu.RLock()
+	defer eng.mu.RUnlock()
+	if eng.state.Positions["BTCUSDT"].Size != 0 {
+		t.Fatalf("NaN offset blocked the stop: %+v", eng.state.Positions["BTCUSDT"])
+	}
+}

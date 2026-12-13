@@ -150,7 +150,7 @@ func (b *backupRunner) mirrorCmd(ctx context.Context) *exec.Cmd {
 	if b.cfg.mirrorCommand != nil {
 		return b.cfg.mirrorCommand(ctx)
 	}
-	args := []string{"-a", "--partial", "--ignore-missing-args", "--backup", "--backup-dir=" + b.cfg.MirrorDest + "-replaced/" + time.Now().UTC().Format("2006-01-02T150405"), "--timeout=60", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"}
+	args := []string{"-a", "--partial", "--ignore-missing-args", "--backup", "--backup-dir=" + replacedDir(b.cfg.MirrorDest) + "/" + time.Now().UTC().Format("2006-01-02T150405"), "--timeout=60", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"}
 	// Today's still-being-written day files are excluded: a torn live file must never reach the mirror.
 	// Past days the Pi rewrites (gap fill, cloud merge) are refreshed. Every replaced copy goes to a folder per run
 	// beside the mirror (a retry the same day must not overwrite the first copy), so a later-damaged Pi file can never erase the good one.
@@ -343,4 +343,12 @@ func quoteAll(ss []string) []string {
 		out[i] = shellQuote(s)
 	}
 	return out
+}
+
+// replacedDir is beside the mirror, never inside it: rsync reads a relative --backup-dir from the destination.
+func replacedDir(dest string) string {
+	if abs, err := filepath.Abs(dest); err == nil {
+		dest = abs // Abs also drops a trailing slash
+	}
+	return dest + "-replaced"
 }

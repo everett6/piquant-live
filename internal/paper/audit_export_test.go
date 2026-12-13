@@ -265,19 +265,36 @@ func TestDefaultAuditPath(t *testing.T) {
 }
 
 // A NaN model input must skip the quote, never rest a NaN-priced order that breaks every state save.
+// Same setup as TestUSDCMarketMakingAndVolatilityAdaptiveQuoting, which does place real orders.
 func TestNaNQuoteOffsetSkipsTheQuote(t *testing.T) {
-	e := auditEngine(t, "")
-	e.minHalfSpreadFloorBps = math.NaN() // math.Max(NaN, x) is NaN, so both offsets go NaN
-	e.evaluateQuotesAndGating("BTCUSDT", 90000, time.Now())
-	if e.badFillLogAt.IsZero() { // this test engine has no book, so the skip log is the visible sign
-		t.Fatal("NaN offsets were not caught before pricing the quote")
+	quote := func(floor float64) *DryRunEngine {
+		cfg := testDryRunConfig(t.TempDir())
+		cfg.BuyThreshold, cfg.SellThreshold = 0.40, 0.60
+		cfg.Symbols = []string{"BTCUSDC"}
+		cfg.EntryOffsetBps = 7.5
+		ring := engine.NewSPSCRing(1024)
+		e, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cb := NewCoinbaseSignalOracle([]string{"BTCUSDC"})
+		e.SetCoinbaseOracle(cb)
+		now := time.Now()
+		cb.UpdateTick("BTCUSDT", 75000, 74999, 75001, 1, true, now)
+		e.minHalfSpreadFloorBps = floor // NaN: math.Max(NaN, x) is NaN, so both offsets go NaN
+		e.evaluateQuotesAndGating("BTCUSDC", 75000, now)
+		return e
 	}
-	for _, o := range e.activeOrders["BTCUSDT"] {
-		if math.IsNaN(o.Price) || math.IsNaN(o.EdgeBps) {
+	if n := len(quote(0).State().ActiveOrders["BTCUSDC"]); n == 0 {
+		t.Fatal("control: a normal tick places no orders, so this test proves nothing")
+	}
+	e := quote(math.NaN())
+	for _, o := range e.State().ActiveOrders["BTCUSDC"] {
+		if math.IsNaN(o.Price) || math.IsNaN(o.EdgeBps) || math.IsInf(o.Price, 0) {
 			t.Fatalf("NaN order rested: %+v", o)
 		}
 	}
-	if _, err := json.Marshal(e.state); err != nil {
+	if _, err := json.Marshal(e.State()); err != nil {
 		t.Fatalf("state no longer saves: %v", err)
 	}
 }

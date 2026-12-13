@@ -355,3 +355,12 @@ func TestPushLedgersIncludesAuditAndHWM(t *testing.T) {
 		}
 	}
 }
+
+func TestMirrorReplacedDirIsBesideTheMirror(t *testing.T) {
+	wd, _ := os.Getwd()
+	for dest, want := range map[string]string{"/x/": "/x-replaced", "/x": "/x-replaced", "m": filepath.Join(wd, "m") + "-replaced"} {
+		if got := replacedDir(dest); got != want {
+			t.Errorf("replacedDir(%q) = %q, want %q", dest, got, want)
+		}
+	}
+}

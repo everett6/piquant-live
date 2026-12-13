@@ -77,3 +77,39 @@ def test_collect_archive_pack_roundtrip(tmp_path):
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert gzip.decompress(day.read_bytes()) == b'{"t":1}\n{"t":2}\n'
+
+
+def test_sync_refreshes_rewritten_day_and_keeps_every_replaced_copy(tmp_path):
+    # real script + real rsync; a stand-in ssh runs the "Pi" side locally in a fake HOME (no Drive remote there)
+    home, bin_ = tmp_path / "home", tmp_path / "bin"
+    day = home / "piquant-collect" / "ticks" / "F" / "2020-01-01.jsonl.gz"
+    day.parent.mkdir(parents=True)
+    for d in ("prices", "book", "news"):  # every folder the real Pi has
+        (home / "piquant-collect" / d).mkdir()
+    log = home / "PiQuant/piquant-live/research/quant_lab/results/auto_discover_log.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("{}\n")
+    bin_.mkdir()
+    (bin_ / "ssh").write_text('#!/bin/bash\nwhile [ $# -gt 0 ]; do case "$1" in -o|-i|-p|-l) shift 2;; -*) shift;; *) break;; esac; done\n'
+                              'shift; cd "$HOME" && exec bash -c "$*"\n')
+    (bin_ / "ssh").chmod(0o755)
+    env = dict(os.environ, HOME=str(home), PI="fake@pi", PATH=f"{bin_}:/usr/bin:/bin")
+    arc = tmp_path / "arc"
+    old = tmp_path / "arc-replaced" / "2000-01-01T000000"  # a run folder past the 30 days
+    old.mkdir(parents=True)
+    os.utime(old, (0, 0))
+
+    def run():
+        r = subprocess.run(["bash", SYNC, "--archive-dir", str(arc) + "/"], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+
+    day.write_bytes(b"good copy" * 100)
+    run()
+    day.write_bytes(b"cut")  # the Pi rewrites the day (here: damaged)
+    os.utime(day, (2e9, 2e9))
+    run()
+    assert (arc / "ticks" / "F" / day.name).read_bytes() == b"cut"
+    kept = [p for p in (tmp_path / "arc-replaced").rglob(day.name)]
+    assert [p.read_bytes() for p in kept] == [b"good copy" * 100]  # good copy kept, outside the archive
+    assert not old.exists()  # pruned
+    assert not (arc / "-replaced").exists() and not list(arc.rglob("*~"))

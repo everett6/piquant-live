@@ -29,6 +29,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)
 cd "$ROOT"
 
+ARCHIVE_DIR="${ARCHIVE_DIR%/}"  # "dir/" would put dir/-replaced inside the archive, and so on Drive
 TODAY_UTC=$(date -u +%Y-%m-%d)
 
 if [ "$SKIP_PULL" -eq 0 ]; then
