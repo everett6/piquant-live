@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -127,7 +128,10 @@ func readRowsTolerant(path string, fn func(line []byte)) (damaged int, err error
 				continue
 			}
 			if err == io.ErrUnexpectedEOF && br.Len() == 0 {
-				return damaged, nil // truncated final member (crash mid-write)
+				// Truncated final member (crash mid-write): rows before it are good, but the tail is
+				// missing, so count it as damaged — FindTradeGaps then warns instead of staying silent.
+				log.Printf("[COLLECT] WARNING: %s: truncated final gzip member (crash mid-write); rows after it are missing", path)
+				return damaged + 1, nil
 			}
 		}
 		damaged++

@@ -135,7 +135,8 @@ def _extract_ohlcv_from_price_row(row: dict[str, Any]) -> tuple[float, float, fl
             v = float(row.get("v", row.get("vol", 0.0)) or 0.0)
         except (ValueError, TypeError):
             return None
-        if all(math.isfinite(x) for x in (o, h, l, c, v)) and o > 0 and c > 0 and h >= l and v >= 0:
+        if all(math.isfinite(x) for x in (o, h, l, c, v)) and o > 0 and c > 0 and h >= l and v >= 0 \
+                and o < 1e7 and h < 1e7 and l < 1e7 and c < 1e7:
             return o, h, l, c, v
         return None
 
@@ -152,7 +153,7 @@ def _extract_ohlcv_from_price_row(row: dict[str, Any]) -> tuple[float, float, fl
                 px_raw = fval
                 used_cb = key == "cb"
                 break
-    if px_raw is None:
+    if px_raw is None or px_raw >= 1e7:  # absurd price (damaged row): never let it become the day's high/close
         return None
 
     v = 0.0
@@ -174,7 +175,7 @@ def _extract_ohlcv_from_price_row(row: dict[str, Any]) -> tuple[float, float, fl
     return px_raw, px_raw, px_raw, px_raw, v
 
 
-def _iter_price_rows_gz(gz_path: str):
+def _iter_price_rows_gz(gz_path: str, damaged: list[str] | None = None):
     """Yield decoded JSON dict rows from a `.jsonl.gz` snapshot, tolerating truncated tails.
 
     Rows the collector marked `"stale": true` are skipped: during a network outage it keeps writing the last
@@ -193,9 +194,13 @@ def _iter_price_rows_gz(gz_path: str):
                         continue
                     if isinstance(row, dict) and row.get("stale") is not True:
                         yield row
-            except (EOFError, OSError, gzip.BadGzipFile, zlib.error):
-                # Preserve rows decoded before a truncated trailing gzip member
-                pass
+            except EOFError:
+                pass  # torn last write (crash or live file): only the final flush is lost, the rows read are the day
+            except (OSError, gzip.BadGzipFile, zlib.error) as e:
+                # damage mid-file: everything after it is unreadable, so the rows read are only part of the day
+                print(f"{gz_path}: damaged ({e}); the rest of the file is unreadable", file=sys.stderr)
+                if damaged is not None:
+                    damaged.append(gz_path)
     except OSError:
         return
 
@@ -234,7 +239,8 @@ def _rollup_prices_dir(
                 if file_day >= today_utc or file_day in skip_set:
                     continue
 
-        for row in _iter_price_rows_gz(path):
+        bad: list[str] = []
+        for row in _iter_price_rows_gz(path, bad):
             sym = str(row.get("sym") or row.get("product") or "").upper()
             if sym and sym not in accepted_syms:
                 continue
@@ -265,6 +271,8 @@ def _rollup_prices_dir(
                     cur[4] = key
                     cur[5] = c
                 cur[6] += v
+        if bad and m and file_day is not None:  # a part day would be a wrong bar (close mid-day): leave a gap
+            day_agg.pop(file_day, None)
 
     if not day_agg:
         return empty
@@ -496,7 +504,8 @@ def _rollup_prices_1m_for_days(
         eth_1m: dict[int, list[Any]] = {}
         seq = 0
 
-        for row in _iter_price_rows_gz(gz_path):
+        bad: list[str] = []
+        for row in _iter_price_rows_gz(gz_path, bad):
             sym = str(row.get("sym") or row.get("product") or "").upper()
             if sym in btc_syms:
                 target = btc_1m
@@ -523,6 +532,8 @@ def _rollup_prices_1m_for_days(
                     cur[1] = c
                 cur[2] += v
 
+        if bad:  # mid-file damage: the rows read are only part of the day, so its 1m features would be wrong
+            continue
         day_vals: dict[str, float] = {}
         btc_metrics = _compute_1m_series_metrics(btc_1m)
         if btc_metrics is not None:

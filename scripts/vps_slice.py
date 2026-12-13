@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import tarfile
+import tempfile
 import time
 import zlib
 
@@ -41,10 +42,11 @@ def merge_windows(windows):
 
 
 def slice_file(path, windows):
-    out = io.BytesIO()
+    out = tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024)
     n = 0
     if windows is not None:
         starts, ends = merge_windows(windows)
+    torn = False
     with gzip.open(path, "rb") as f, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as z:
         try:
             for line in f:
@@ -58,9 +60,15 @@ def slice_file(path, windows):
                 if windows is None or (i >= 0 and t <= ends[i]):
                     z.write(line if line.endswith(b"\n") else line + b"\n")
                     n += 1
-        except (EOFError, zlib.error, OSError, ValueError) as e:  # torn or damaged member: keep what was read
-            print(f"{path}: stopped reading at a damaged part ({e}); {n} rows kept", file=sys.stderr)
-    return out.getvalue(), n
+        except EOFError:
+            torn = True  # torn last write (the live file, or a crash): only the final flush is missing
+        except (zlib.error, OSError, ValueError) as e:  # damage mid-file: the rest of the day is unreadable
+            print(f"{path}: DAMAGED ({e}); {n} rows kept", file=sys.stderr)
+    if torn and n == 0 and os.path.getsize(path) > 0:
+        # a finished day whose only member is torn would otherwise look like an empty slice and be marked done
+        print(f"{path}: DAMAGED (torn file, 0 rows kept)", file=sys.stderr)
+    out.seek(0)
+    return out, n
 
 
 def purge(done):
@@ -85,14 +93,46 @@ def purge(done):
     print(json.dumps({"purged": n, "newest_age_s": round(time.time() - newest) if newest else None}))
 
 
+def _valid_windows(wins):
+    """Request windows must be {feed: None | [[a, b], ...]} with numeric bounds; anything else is refused
+    before the tar is opened, so a malformed request cannot leave a half-written stream."""
+    if not isinstance(wins, dict):
+        return False
+    for w in wins.values():
+        if w is None:
+            continue
+        if not isinstance(w, list):
+            return False
+        for pair in w:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                return False
+            if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in pair):
+                return False
+    return True
+
+
 def main():
-    words = (os.environ.get("SSH_ORIGINAL_COMMAND") or " ".join(sys.argv[1:])).split()
+    orig = os.environ.get("SSH_ORIGINAL_COMMAND")
+    words = orig.split() if orig else " ".join(sys.argv[1:]).split()
     if words[:1] == ["purge"]:
         return purge(words[1:])
-    req = json.load(sys.stdin)
-    day, wins = req["day"], req["windows"]
-    if not DAY.match(day):
-        sys.exit("bad day")
+    if words not in ([], ["slice"]):
+        sys.exit("bad command")  # forced-command key: slice (or nothing) and purge only
+    try:
+        raw = sys.stdin.buffer.read(1_000_001)  # a real request is a few KB; a huge one must not exhaust 1 GB of RAM
+        if len(raw) > 1_000_000:
+            sys.exit("bad request")
+        req = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        sys.exit("bad request")
+    if not isinstance(req, dict):
+        sys.exit("bad request")
+    day, wins = req.get("day"), req.get("windows")
+    if not isinstance(day, str) or not DAY.match(day) or not _valid_windows(wins):
+        sys.exit("bad request")
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    if day > today or (day == today and req.get("live") is not True):  # a Pi clock ahead must not take a part day as done
+        sys.exit(f"{day} is not finished on the cloud copy yet (cloud date {today})")
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         for kind in ("ticks", "book"):
             base = os.path.join(ROOT, kind)
@@ -103,11 +143,14 @@ def main():
                 key = f"{kind}/{feed}"
                 data, n = slice_file(path, wins.get(key))
                 if n == 0:
+                    data.close()
                     continue
                 info = tarfile.TarInfo(f"{key}/{day}.jsonl.gz")
-                info.size = len(data)
+                info.size = data.seek(0, os.SEEK_END)
+                data.seek(0)
                 info.mtime = int(time.time())
-                tar.addfile(info, io.BytesIO(data))
+                tar.addfile(info, data)
+                data.close()
                 print(f"{key}: {n} rows", file=sys.stderr)
 
 

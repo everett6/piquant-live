@@ -1,0 +1,12 @@
+[Unit]
+Description=Stop PiQuant cloud recorder nightly at 02:10 America/Los_Angeles (03:10 backstop for DST spring-forward)
+Documentation=https://github.com/everett6/piquant-live
+
+[Timer]
+OnCalendar=*-*-* 02:10:00 America/Los_Angeles
+OnCalendar=*-*-* 03:10:00 America/Los_Angeles
+Persistent=false
+Unit=piquant-collect-stop.service
+
+[Install]
+WantedBy=timers.target

@@ -26,6 +26,12 @@ export PATH="$HOME/.local/go/bin:$PATH"
 case "$(ssh -o BatchMode=yes "$PI" systemctl show -p ActiveState --value piquant-discover)" in
   active|activating|deactivating|reloading) echo "piquant-discover is running on the Pi; deploy after it ends" >&2; exit 1 ;;
 esac
+# piquant-backfill / piquant-vps-pull run pull_vps_ticks.py + merge/gapfill; swapping their scripts mid-run is the same hazard.
+for svc in piquant-backfill piquant-vps-pull; do
+  case "$(ssh -o BatchMode=yes "$PI" systemctl show -p ActiveState --value "$svc")" in
+    active|activating|deactivating|reloading) echo "$svc is running on the Pi; deploy after it ends" >&2; exit 1 ;;
+  esac
+done
 # The deploy takes a few minutes; one started just before the timer would still be copying files when the job starts.
 left=$(ssh -o BatchMode=yes "$PI" 'echo $(( $(date -d "$(systemctl show -p NextElapseUSecRealtime --value piquant-discover.timer)" +%s) - $(date +%s) ))' || echo 99999)
 if [ "${left:-99999}" -lt 900 ] 2>/dev/null; then
@@ -167,17 +173,19 @@ for m in sorted(seen):
     print(f"research/quant_lab/{m}.py")
 PY
 )
-scp -q -o BatchMode=yes "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
+# rsync --delay-updates: every file lands under a temp name and all are renamed at the end, so a dropped link or full
+# disk never leaves a truncated .py for the 00:35 job
+rsync -q --delay-updates -e "ssh -o BatchMode=yes" "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
 # The nightly cloud-recorder pull (piquant-backfill ExecStartPre) and the merge it uses.
 $SSH "mkdir -p ~/PiQuant/piquant-live/scripts"
-scp -q -o BatchMode=yes "$WORK/scripts/pull_vps_ticks.py" "$WORK/scripts/merge_desktop_ticks.py" "$PI:PiQuant/piquant-live/scripts/"
+rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/scripts/pull_vps_ticks.py" "$WORK/scripts/merge_desktop_ticks.py" "$PI:PiQuant/piquant-live/scripts/"
 # PREREG87's paper step: the program sandbox and the two rules it records (subfolders the import walk cannot see).
 $SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/oe_engine ~/PiQuant/piquant-live/research/quant_lab/oe_engine87"
-scp -q -o BatchMode=yes "$WORK/research/quant_lab/oe_engine/sandbox.py" "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine/"
-scp -q -o BatchMode=yes "$WORK"/research/quant_lab/oe_engine87/*_program.py "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine87/"
+rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/oe_engine/sandbox.py" "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine/"
+rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK"/research/quant_lab/oe_engine87/*_program.py "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine87/"
 # Frozen pre-holdout candles of coins the owner does not trade (auto_discover Gate 5).
-scp -q -o BatchMode=yes "$WORK"/research/quant_lab/data/*_1D.csv "$PI:PiQuant/piquant-live/research/quant_lab/data/"
-[ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && scp -q -o BatchMode=yes "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
+rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK"/research/quant_lab/data/*_1D.csv "$PI:PiQuant/piquant-live/research/quant_lab/data/"
+[ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
 # The nightly piquant-discover job runs these five: if they don't import, fail here, not at 16:35.
 PYBIN='~/prereg22-env/bin/python3'
 QL='~/PiQuant/piquant-live/research/quant_lab'

@@ -13,6 +13,8 @@ import itertools
 import json
 import math
 import os
+import sys
+import zlib
 from dataclasses import dataclass
 
 import numpy as np
@@ -50,19 +52,26 @@ def load_candles(collect_dir: str = "~/piquant-collect", product: str = "BTC-USD
         if "n_files" in df and len(files) == int(df["n_files"].iloc[0]):
             return _window(df.drop(columns=["n_files"]), since, until)
     rows = []
+    damaged = False
     for p in files:
+        file_rows = []
         try:  # a torn tail (power cut) ends the file early: keep the rows before it, not lose the day
             with gzip.open(p, "rt") as f:
                 for line in f:
                     if line.strip():
-                        rows.append(json.loads(line))
-        except (EOFError, OSError, ValueError):
-            pass
+                        file_rows.append(json.loads(line))
+        except EOFError:
+            pass  # torn last write: only the final flush is missing, the rows read are the day
+        except (OSError, ValueError, zlib.error) as e:  # mid-file damage: the rest of this file is unreadable, drop it whole
+            print(f"load_candles: DAMAGED {p} ({e}); dropping its {len(file_rows)} rows read so far", file=sys.stderr)
+            damaged = True
+            continue
+        rows.extend(file_rows)
     df = pd.DataFrame(rows).drop_duplicates("t").sort_values("t")
     df.index = pd.to_datetime(df["t"], unit="s", utc=True)
     df = df[["o", "h", "l", "c", "v"]].astype("float64")
     df = df[(df["c"] > 0) & (df["h"] >= df["l"])]
-    if cache:
+    if cache and not damaged:  # never cache a frame built from a damaged day: the cache is keyed by file count only
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         out = df.copy()
         out["n_files"] = len(files)

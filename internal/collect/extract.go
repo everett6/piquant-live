@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -199,19 +200,21 @@ func loadPending(dir string, done map[string]bool) []pendingHeadline {
 	var live, hist []pendingHeadline
 	files, _ := filepath.Glob(filepath.Join(dir, "news", "*.jsonl.gz"))
 	for _, f := range files {
-		_ = ReadRows(f, func(b []byte) error {
+		if err := ReadRows(f, func(b []byte) error {
 			var r NewsRow
 			if json.Unmarshal(b, &r) == nil && r.Title != "" && !done[r.ID] {
 				done[r.ID] = true // dedup within this pass too
 				live = append(live, pendingHeadline{r.ID, "news", r.Title, r.ObservedAt})
 			}
 			return nil
-		})
+		}); err != nil {
+			log.Printf("[COLLECT] WARNING: reading %s: %v (rows before the damage kept)", f, err)
+		}
 	}
 	gfiles, _ := filepath.Glob(filepath.Join(dir, "gdelt", "*", "*.jsonl.gz"))
 	for _, f := range gfiles {
 		src := "gdelt/" + filepath.Base(filepath.Dir(f))
-		_ = ReadRows(f, func(b []byte) error {
+		if err := ReadRows(f, func(b []byte) error {
 			var r GDELTRow
 			if json.Unmarshal(b, &r) != nil || r.Title == "" {
 				return nil
@@ -222,7 +225,9 @@ func loadPending(dir string, done map[string]bool) []pendingHeadline {
 				hist = append(hist, pendingHeadline{id, src, r.Title, r.SeenAt})
 			}
 			return nil
-		})
+		}); err != nil {
+			log.Printf("[COLLECT] WARNING: reading %s: %v (rows before the damage kept)", f, err)
+		}
 	}
 	sort.Slice(live, func(a, b int) bool { return live[a].at.After(live[b].at) })
 	sort.Slice(hist, func(a, b int) bool { return hist[a].at.After(hist[b].at) })
@@ -233,7 +238,7 @@ func loadDone(outDir string) map[string]bool {
 	done := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(outDir, "*.jsonl.gz"))
 	for _, f := range files {
-		_ = ReadRows(f, func(b []byte) error {
+		if err := ReadRows(f, func(b []byte) error {
 			var r struct {
 				ID     string `json:"id"`
 				Prompt string `json:"prompt_ver"`
@@ -242,7 +247,9 @@ func loadDone(outDir string) map[string]bool {
 				done[r.ID] = true
 			}
 			return nil
-		})
+		}); err != nil {
+			log.Printf("[COLLECT] WARNING: reading %s: %v (rows before the damage kept; damaged headlines may be re-extracted)", f, err)
+		}
 	}
 	return done
 }

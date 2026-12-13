@@ -64,7 +64,30 @@ def test_main_skips_today_temp_files_and_bad_files(tmp_path, monkeypatch, capsys
     write(imp / "ticks" / "F" / "2020-01-03.jsonl.gz", [{"t": 1, "id": 1}, {"t": 2, "id": 2}])
     write(col / "ticks" / "F" / "2020-01-03.jsonl.gz", [{"t": 1, "id": 1}])
     monkeypatch.setattr("sys.argv", ["x", str(imp), str(col)])
-    with pytest.raises(SystemExit):
-        mdt.main()
+    mdt.main()  # damaged Pi copy heals from the import (no SystemExit); today/temp files skipped
     assert sorted(os.listdir(col / "ticks" / "F")) == ["2020-01-02.jsonl.gz", "2020-01-03.jsonl.gz"]
+    assert [json.loads(x)["id"] for x in mdt.rows(str(col / "ticks" / "F" / "2020-01-02.jsonl.gz"))] == [1]
     assert [json.loads(x)["id"] for x in mdt.rows(str(col / "ticks" / "F" / "2020-01-03.jsonl.gz"))] == [1, 2]
+    assert "DAMAGED" in capsys.readouterr().err
+
+
+def test_damaged_pi_file_is_replaced_by_the_good_import(tmp_path, capsys):
+    d, p = tmp_path / "d.gz", tmp_path / "p.gz"
+    write(d, [{"t": t, "id": t} for t in range(1, 6)])
+    p.write_bytes(b"\x1f\x8b\x08\x00garbage-not-deflate")  # mid-file damage on the Pi copy
+    data, nb, ni, na = mdt.merge_day(str(d), str(p))
+    out = tmp_path / "o.gz"
+    out.write_bytes(data)
+    assert [json.loads(x)["id"] for x in mdt.rows(str(out))] == [1, 2, 3, 4, 5]
+    assert (nb, ni, na) == (5, 0, 0)
+    assert "DAMAGED" in capsys.readouterr().err
+
+
+def test_damaged_import_still_fails(tmp_path):
+    import pytest
+    import zlib
+    d, p = tmp_path / "d.gz", tmp_path / "p.gz"
+    write(p, [{"t": 1, "id": 1}])
+    d.write_bytes(b"\x1f\x8b\x08\x00garbage-not-deflate")  # damage in the import must not heal silently
+    with pytest.raises((OSError, ValueError, zlib.error)):
+        mdt.merge_day(str(d), str(p))

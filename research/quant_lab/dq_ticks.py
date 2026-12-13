@@ -16,6 +16,9 @@ def rows(kind, p):
 for p in sorted(os.listdir(os.path.join(C, "ticks"))):
     r = [x for x in rows("ticks", p)]
     bad = sum(x is None for x in r); r = [x for x in r if x]
+    if not r:
+        print(f"TICKS {p:20s} n=0 DAMAGED/EMPTY")
+        continue
     t = np.array([x["t"] for x in r], np.int64); ids = np.array([x["id"] for x in r], np.int64)
     o = np.argsort(ids, kind="stable"); ids_s = np.unique(ids)
     d = np.diff(ids_s)
@@ -27,6 +30,9 @@ for p in sorted(os.listdir(os.path.join(C, "ticks"))):
           f"gaps>60s={int((tg>60000).sum())} out_of_order_t={int((np.diff(t)<0).sum())}")
 for p in sorted(os.listdir(os.path.join(C, "book"))):
     r = [x for x in rows("book", p) if x]
+    if not r:
+        print(f"BOOK  {p:20s} n=0 DAMAGED/EMPTY")
+        continue
     t = np.sort(np.array([x["t"] for x in r], np.int64))
     empty = sum(1 for x in r if not x.get("b") or not x.get("a"))
     crossed = sum(1 for x in r if x.get("b") and x.get("a") and x["b"][0][0] >= x["a"][0][0])

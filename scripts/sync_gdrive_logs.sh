@@ -35,7 +35,7 @@ if [ "$SKIP_PULL" -eq 0 ]; then
   . scripts/pi_host.sh
   PI=$(pi_host) || { echo "Pi not reachable; skipping pull" >&2; exit 1; }
   mkdir -p "$ARCHIVE_DIR"
-  RSYNC_FLAGS=(-az "--exclude=${TODAY_UTC}*")
+  RSYNC_FLAGS=(-az --ignore-existing "--exclude=${TODAY_UTC}*")
   [ "$DRY" -eq 1 ] && RSYNC_FLAGS+=(--dry-run --itemize-changes)
   PULL_SOURCES=(
     "$PI:piquant-collect/prices"
@@ -65,7 +65,7 @@ if command -v rclone >/dev/null 2>&1 && rclone listremotes 2>/dev/null | grep -q
       names=$(tar -tzf "$a") || { echo "sync_gdrive_logs: $a is unreadable, not uploaded" >&2; names=.config/piquant; }
       grep -q '^\.config/piquant' <<<"$names" && SECRET_FLAGS+=(--exclude "/$(basename "$a")*")
     done
-    rclone "${RCLONE_FLAGS[@]}" "${SECRET_FLAGS[@]}" "$HOME/piquant-backups" "gdrive:PiQuant/Backups"
+    rclone "${RCLONE_FLAGS[@]}" "${SECRET_FLAGS[@]}" --exclude '.git/' --exclude '*.part' --exclude '*.merge' "$HOME/piquant-backups" "gdrive:PiQuant/Backups"
   fi
   if [ -d "$HOME/piquant-collect/daily_csv" ]; then
     CSV_FLAGS=(copy --update)

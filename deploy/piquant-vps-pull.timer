@@ -1,0 +1,15 @@
+[Unit]
+Description=Nightly cloud-to-Pi data transfer (02:15 America/Los_Angeles, with outage/DST retries)
+Documentation=https://github.com/everett6/piquant-live
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 America/Los_Angeles
+OnCalendar=*-*-* 02:45:00 America/Los_Angeles
+OnCalendar=*-*-* 03:15:00 America/Los_Angeles
+OnCalendar=*-*-* 05:00:00 America/Los_Angeles
+OnCalendar=*-*-* 08:00:00 America/Los_Angeles
+Persistent=true
+Unit=piquant-vps-pull.service
+
+[Install]
+WantedBy=timers.target

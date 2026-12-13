@@ -239,9 +239,19 @@ func applyTrend(f trendFetch, st *trend.State, path string, trendCache *trendcac
 // newsMarks reads the engine's scored headline cache (<dataDir>/macro/news_cache.json) for PREREG88. No network;
 // no cache means no headlines, so the news score is 0.
 func newsMarks(dataDir string) []trend.NewsMark {
+	return newsMarksAt(dataDir, time.Now().UTC())
+}
+
+// newsMarksAt is newsMarks with an explicit now (tests). Headlines dated more than 5 minutes in our
+// future are dropped, matching the macro evaluate-side skew guard: a Pi clock that jumped backwards
+// must not let cached future headlines score the grid.
+func newsMarksAt(dataDir string, now time.Time) []trend.NewsMark {
 	items := macro.NewNewsPipeline(dataDir, "").GetRecentNews(0)
 	out := make([]trend.NewsMark, 0, len(items))
 	for _, it := range items {
+		if it.Timestamp.After(now.Add(5 * time.Minute)) {
+			continue
+		}
 		out = append(out, trend.NewsMark{T: it.Timestamp.Unix(), Score: it.SentimentScore, SellOff: it.MassiveSellOff})
 	}
 	return out

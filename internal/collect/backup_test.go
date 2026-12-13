@@ -1,6 +1,8 @@
 package collect
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"os"
 	"os/exec"
@@ -137,8 +139,10 @@ func TestMirrorCommandArgs(t *testing.T) {
 	b := &backupRunner{cfg: BackupConfig{Host: "pi", MirrorRemote: "piquant-collect",
 		MirrorPaths: []string{"ticks", "book"}, MirrorDest: "/x"}}
 	got := strings.Join(b.mirrorCmd(context.Background()).Args, " ")
+	today := time.Now().UTC().Format("2006-01-02") + ".jsonl.gz"
 	if !strings.Contains(got, "pi:piquant-collect/ticks pi:piquant-collect/book /x/") ||
 		!strings.Contains(got, "BatchMode=yes") || !strings.Contains(got, "--ignore-missing-args") ||
+		!strings.Contains(got, "--ignore-existing") || !strings.Contains(got, "--exclude="+today) ||
 		strings.Contains(got, "--delete") {
 		t.Fatalf("args %q", got)
 	}
@@ -215,5 +219,139 @@ func TestPushLedgersRetriesAFailedPush(t *testing.T) {
 	}
 	if out, err := exec.Command("git", "-C", bare, "log", "--oneline").CombinedOutput(); err != nil || !strings.Contains(string(out), "Pi ledgers") {
 		t.Fatalf("remote has no ledger commit: %v %s", err, out)
+	}
+}
+
+// checkGzip must fully decompress: a header-only/truncated stream is not a good archive.
+func TestCheckGzipRejectsTruncated(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write([]byte("hello world hello world"))
+	_ = gz.Close()
+	full := buf.Bytes()
+	if err := checkGzip(writeTmp(t, dir, "ok.gz", full)); err != nil {
+		t.Fatalf("valid gzip rejected: %v", err)
+	}
+	if err := checkGzip(writeTmp(t, dir, "cut.gz", full[:len(full)/2])); err == nil {
+		t.Fatal("truncated gzip accepted")
+	}
+	if err := checkGzip(writeTmp(t, dir, "hdr.gz", []byte{0x1f, 0x8b})); err == nil {
+		t.Fatal("header-only gzip accepted")
+	}
+	var empty bytes.Buffer
+	egz := gzip.NewWriter(&empty)
+	_ = egz.Close()
+	if err := checkGzip(writeTmp(t, dir, "empty.gz", empty.Bytes())); err == nil {
+		t.Fatal("empty-content gzip accepted")
+	}
+	var et bytes.Buffer // what tar writes when every path is missing
+	etz := gzip.NewWriter(&et)
+	_, _ = etz.Write(make([]byte, 10240))
+	_ = etz.Close()
+	if err := checkGzip(writeTmp(t, dir, "emptytar.gz", et.Bytes())); err == nil {
+		t.Fatal("empty tar accepted")
+	}
+}
+
+func writeTmp(t *testing.T, dir, name string, b []byte) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Remote tar exit 1 ("file changed while reading") must not fail the fetch; exit >=2 must.
+func TestFetchToleratesTarExit1(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "paper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "paper", "dryrun_state.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(src, "a.tar.gz")
+	if out, err := exec.Command("tar", "czf", archive, "-C", src, "paper").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	script := "cat \"$1\"; rc=$2; [ $rc -le 1 ]"
+	b := &backupRunner{cfg: BackupConfig{Dest: t.TempDir(), command: func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", script, "sh", archive, "1")
+	}}}
+	if _, err := b.fetch(context.Background(), time.Now()); err != nil {
+		t.Fatalf("tar exit 1 rejected: %v", err)
+	}
+	b.cfg.command = func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", script, "sh", archive, "2")
+	}
+	b.cfg.Dest = t.TempDir()
+	if _, err := b.fetch(context.Background(), time.Now()); err == nil {
+		t.Fatal("tar exit 2 accepted")
+	}
+	// The real remote command must carry the tolerance.
+	b2 := &backupRunner{cfg: BackupConfig{RemoteDir: "piquant-data", Paths: []string{"paper"}}}
+	remote := strings.Join(b2.cmd(context.Background()).Args, " ")
+	if !strings.Contains(remote, "[ $rc -le 1 ]") {
+		t.Fatalf("remote tar lacks exit-1 tolerance: %q", remote)
+	}
+}
+
+// pushLedgers must refuse when only the PUSH url points at the public repo.
+func TestPushLedgersRefusesPublicPushURL(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", args, out)
+		}
+	}
+	run("init", "-q")
+	run("remote", "add", "origin", filepath.Join(dir, "private.git"))
+	run("remote", "set-url", "--push", "origin", "git@github.com:x/piquant-live.git")
+	b := &backupRunner{cfg: BackupConfig{GitDir: dir}}
+	err := b.pushLedgers(context.Background(), "none.tar.gz", time.Now())
+	if err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Fatalf("err = %v, want refusal via push URL", err)
+	}
+}
+
+// trade_audit.jsonl and exec_hwm.json must be extracted into the ledger repo.
+func TestPushLedgersIncludesAuditAndHWM(t *testing.T) {
+	root := t.TempDir()
+	bare, work, src := filepath.Join(root, "remote.git"), filepath.Join(root, "work"), filepath.Join(root, "src")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", args, out)
+		}
+	}
+	run("git", "init", "-q", "--bare", "-b", "main", bare)
+	run("git", "init", "-q", "-b", "main", work)
+	for _, kv := range [][2]string{{"user.email", "t@t"}, {"user.name", "t"}} {
+		run("git", "-C", work, "config", kv[0], kv[1])
+	}
+	run("git", "-C", work, "remote", "add", "origin", bare)
+	run("git", "-C", work, "config", "push.default", "current")
+	for _, f := range []string{"paper/dryrun_journal.jsonl", "paper/trade_audit.jsonl", "paper/exec_hwm.json", "trend/state.json"} {
+		p := filepath.Join(src, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(root, "a.tar.gz")
+	run("tar", "czf", archive, "-C", src, "paper", "trend")
+	b := &backupRunner{cfg: BackupConfig{GitDir: work}}
+	if err := b.pushLedgers(context.Background(), archive, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"paper/trade_audit.jsonl", "paper/exec_hwm.json"} {
+		if _, err := os.Stat(filepath.Join(work, "pi", f)); err != nil {
+			t.Fatalf("%s not in ledger repo: %v", f, err)
+		}
 	}
 }

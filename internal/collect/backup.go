@@ -2,6 +2,7 @@ package collect
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -134,7 +135,7 @@ func (b *backupRunner) cmd(ctx context.Context) *exec.Cmd {
 	if b.cfg.command != nil {
 		return b.cfg.command(ctx)
 	}
-	remote := fmt.Sprintf("cd %s && tar czf - --ignore-failed-read %s", shellQuote(b.cfg.RemoteDir),
+	remote := fmt.Sprintf("cd %s && tar czf - --ignore-failed-read %s; rc=$?; [ $rc -le 1 ]", shellQuote(b.cfg.RemoteDir),
 		strings.Join(quoteAll(b.cfg.Paths), " "))
 	return exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", b.cfg.Host, remote)
@@ -149,7 +150,9 @@ func (b *backupRunner) mirrorCmd(ctx context.Context) *exec.Cmd {
 	if b.cfg.mirrorCommand != nil {
 		return b.cfg.mirrorCommand(ctx)
 	}
-	args := []string{"-a", "--partial", "--ignore-missing-args", "--timeout=60", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"}
+	args := []string{"-a", "--partial", "--ignore-missing-args", "--ignore-existing", "--timeout=60", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"}
+	// Today's still-being-written day files are excluded: a torn live file must never reach the mirror.
+	args = append(args, "--exclude="+time.Now().UTC().Format("2006-01-02")+".jsonl.gz")
 	for _, p := range b.cfg.MirrorPaths {
 		args = append(args, b.cfg.Host+":"+filepath.Join(b.cfg.MirrorRemote, p))
 	}
@@ -224,14 +227,29 @@ func checkGzip(path string) error {
 		return err
 	}
 	defer f.Close()
-	var hdr [2]byte
-	if _, err := io.ReadFull(f, hdr[:]); err != nil {
-		return fmt.Errorf("archive empty or short: %w", err)
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("archive empty or not gzip: %w", err)
 	}
-	if hdr != [2]byte{0x1f, 0x8b} {
-		return errors.New("archive is not gzip")
+	defer gz.Close()
+	var data anyNonZero
+	if _, err := io.Copy(&data, gz); err != nil {
+		return fmt.Errorf("archive truncated or corrupt: %w", err)
+	}
+	if !data { // an empty tar is all zeros: every path missing, yet tar exits 0
+		return errors.New("archive empty")
 	}
 	return nil
+}
+
+// anyNonZero records whether any non-zero byte was written.
+type anyNonZero bool
+
+func (z *anyNonZero) Write(p []byte) (int, error) {
+	if !*z && len(bytes.Trim(p, "\x00")) > 0 {
+		*z = true
+	}
+	return len(p), nil
 }
 
 // pruneArchives keeps the newest keep YYYY-MM-DD.tar.gz files in dir.
@@ -263,21 +281,25 @@ func (b *backupRunner) pushLedgers(ctx context.Context, archive string, now time
 	git := func(args ...string) (string, error) {
 		return gitCtx(ctx, args...)
 	}
-	remote, err := git("remote", "get-url", "origin")
-	if err != nil {
-		return err
-	}
-	if strings.Contains(remote, "piquant-live") {
-		return fmt.Errorf("refusing to push ledgers to %s (public code repo)", strings.TrimSpace(remote))
+	for _, urlArgs := range [][]string{{"remote", "get-url", "origin"}, {"remote", "get-url", "--push", "origin"}} {
+		remote, err := git(urlArgs...)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(remote, "piquant-live") {
+			return fmt.Errorf("refusing to push ledgers to %s (public code repo)", strings.TrimSpace(remote))
+		}
 	}
 	out := filepath.Join(b.cfg.GitDir, "pi")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
 	tar := exec.CommandContext(ctx, "tar", "xzf", archive, "-C", out, "--wildcards",
-		"paper/dryrun_journal.jsonl", "paper/dryrun_state.json", "trend/*")
-	if o, err := tar.CombinedOutput(); err != nil {
+		"paper/dryrun_journal.jsonl", "paper/dryrun_state.json", "paper/trade_audit.jsonl", "paper/exec_hwm.json", "trend/*")
+	if o, err := tar.CombinedOutput(); err != nil && !strings.Contains(string(o), "Not found in archive") {
 		return fmt.Errorf("tar: %v: %s", err, strings.TrimSpace(string(o)))
+	} else if err != nil && b.logf != nil {
+		b.logf("[BACKUP] ledger extract skipped missing optional files: %s", strings.TrimSpace(string(o)))
 	}
 	for _, f := range b.cfg.ExtraFiles {
 		data, err := os.ReadFile(f)
@@ -306,7 +328,7 @@ func (b *backupRunner) pushLedgers(ctx context.Context, archive string, now time
 	} // push even when nothing is new: an earlier commit may still be waiting after a failed push
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	_, err = gitCtx(pctx, "push", "-q")
+	_, err := gitCtx(pctx, "push", "-q")
 	return err
 }
 

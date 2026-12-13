@@ -667,3 +667,38 @@ def test_ret21_carries_a_close_over_a_weekend_but_not_a_dead_feed():
     r = RDC._ret21(closes, [sat, dead])
     assert r[sat] == pytest.approx(closes.iloc[-1] / closes[pd.Timestamp("2026-10-23", tz="UTC")] - 1)
     assert np.isnan(r[dead])  # 5 days without a close: no return against a frozen price
+
+
+def test_damaged_price_day_is_left_out_not_rolled_into_a_part_bar(tmp_path):
+    t0 = 1767312000000  # 2026-01-02 00:00 UTC
+    good = tmp_path / "2026-01-02.jsonl.gz"
+    _write_gz_rows(good, [{"t": t0 + i * 60000, "sym": "BTCUSDT", "cb": 100.0 + i} for i in range(10)])
+    bad = tmp_path / "2026-01-03.jsonl.gz"
+    parts = []  # the recorder appends one gzip member per flush
+    for k in range(3):
+        _write_gz_rows(bad, [{"t": t0 + 86400000 + (k * 500 + i) * 60, "sym": "BTCUSDT", "cb": 200.0 + k}
+                             for i in range(500)])
+        parts.append(bytearray(bad.read_bytes()))
+    parts[1][len(parts[1]) // 2: len(parts[1]) // 2 + 16] = bytes(16)  # bad sector in the middle member
+    bad.write_bytes(b"".join(parts))
+    df = RDC._rollup_prices_dir("BTC-USD", str(tmp_path), today_utc=pd.Timestamp("2026-01-05", tz="UTC"))
+    assert [d.strftime("%Y-%m-%d") for d in df.index] == ["2026-01-02"]
+
+
+def test_absurd_price_is_rejected_and_damaged_1m_day_skipped(tmp_path):
+    # 1e30 price must never become a bar/close; a normal price still passes
+    assert RDC._extract_ohlcv_from_price_row({"cb": 1e30, "cb_vol": 0}) is None
+    assert RDC._extract_ohlcv_from_price_row({"o": 1e30, "h": 1e30, "l": 1, "c": 1e30, "v": 1}) is None
+    assert RDC._extract_ohlcv_from_price_row({"cb": 100.0, "cb_vol": 0}) == (100.0, 100.0, 100.0, 100.0, 0.0)
+    # mid-file damaged prices day: no 1m features for that day (part-day would be wrong)
+    t0 = 1767312000000  # 2026-01-02 00:00 UTC
+    bad = tmp_path / "2026-01-02.jsonl.gz"
+    parts = []
+    for k in range(2):
+        _write_gz_rows(bad, [{"t": t0 + (k * 500 + i) * 60000, "sym": "BTCUSDT", "cb": 100.0 + k}
+                             for i in range(500)])
+        parts.append(bytearray(bad.read_bytes()))
+    parts[0][len(parts[0]) // 2: len(parts[0]) // 2 + 16] = bytes(16)
+    bad.write_bytes(b"".join(parts))
+    out = RDC._rollup_prices_1m_for_days(str(tmp_path), [pd.Timestamp("2026-01-02", tz="UTC")])
+    assert out == {}

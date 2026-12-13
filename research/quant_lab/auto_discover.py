@@ -575,13 +575,33 @@ def distinct_paper_ideas(shadow_path: str, features: pd.DataFrame | None, venue:
     return len(groups)
 
 
-def _or_used(path: str) -> int:
+def _or_read(path: str) -> dict[str, Any] | None:
+    """Read today's OpenRouter budget dict, or None when it cannot be trusted.
+
+    None covers a missing/unreadable file, non-JSON, a non-dict payload, and a
+    `used` that is not a plain int (bool counts as damaged, not as 0/1). Callers
+    fail closed on None: a damaged budget counts the day spent, so the owner's
+    free-request cap is never overrun by a torn write."""
     try:
         with open(path, "r", encoding="utf-8") as fh:
             b = json.load(fh)
-    except (OSError, json.JSONDecodeError):
-        return 0
-    return int(b.get("used", 0)) if b.get("day") == dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d") else 0
+    except FileNotFoundError:
+        return {}  # no budget file yet: nothing spent (first run of the day ever)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(b, dict):
+        return None
+    used = b.get("used", 0)
+    if isinstance(used, bool) or not isinstance(used, int):
+        return None
+    return b
+
+
+def _or_used(path: str) -> int:
+    b = _or_read(path)
+    if b is None:  # damaged budget: count today as spent (see _or_read)
+        return OR_DAILY_CAP
+    return b.get("used", 0) if b.get("day") == dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d") else 0
 
 
 def run_loop(target: int = LOOP_TARGET, n_candidates: int = 6, seed: int = 42, venue: str = "spot",
@@ -1149,16 +1169,13 @@ def _or_spend(path: str | None, all_left: bool = False) -> bool:
         return True
     day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            b = json.load(fh)
-    except FileNotFoundError:
-        b = {}
-    except (OSError, ValueError):
+        b = _or_read(path)
+    except Exception:  # _or_read already handles OSError/ValueError; never let spend crash the loop
         b = None
-    if not isinstance(b, dict):  # damaged: count today as spent, so the owner's 1000 free requests are never overrun
+    if b is None:  # damaged: count today as spent, so the owner's 1000 free requests are never overrun
         _save_json(path, {"day": day, "used": OR_DAILY_CAP, "last": time.time()})
         return False
-    used = int(b.get("used", 0)) if b.get("day") == day else 0
+    used = b.get("used", 0) if b.get("day") == day else 0
     if used >= OR_DAILY_CAP:
         return False
     time.sleep(max(0.0, OR_MIN_GAP_S - (time.time() - float(b.get("last", 0.0)))))
@@ -1315,8 +1332,11 @@ def generate_symbolic_candidates(n_candidates: int, seed: int = 42) -> list[str]
 
 def _load_state(state_path: str) -> dict[str, Any]:
     if os.path.exists(state_path):
-        with open(state_path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
+        try:
+            with open(state_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = None  # truncated/torn state: fall through to the log guard below, not a traceback
         if isinstance(data, dict) and isinstance(data.get("n_trials"), int):
             data["n_trials"] += max(0, INITIAL_TRIALS - data.get("registered_trials", 810))  # 810: the old seed
             data["registered_trials"] = INITIAL_TRIALS

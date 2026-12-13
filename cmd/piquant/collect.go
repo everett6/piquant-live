@@ -32,7 +32,7 @@ func runCollect(ctx context.Context, args []string) error {
 	tickBases := fs.String("tick-bases", "BTC,ETH,SOL,LTC,LINK,BCH,ETC", "coins for tick recording on every venue (LTC/LINK/BCH/ETC: Gate 5 validation coins)")
 	backupHost := fs.String("backup-host", "", "ssh target for the nightly Pi state backup (empty = off)")
 	backupRemote := fs.String("backup-remote-dir", "piquant-data", "Pi data dir, relative to its home")
-	backupPaths := fs.String("backup-paths", "paper,trend,config,reports,macro", "Pi subdirs to back up")
+	backupPaths := fs.String("backup-paths", "paper,trend,config,reports,macro,carry", "Pi subdirs to back up")
 	backupDest := fs.String("backup-dest", filepath.Join(home, "piquant-backups", "pi"), "local backup folder")
 	backupKeep := fs.Int("backup-keep", 30, "nightly archives to keep")
 	mirrorRemote := fs.String("mirror-remote-dir", "piquant-collect",

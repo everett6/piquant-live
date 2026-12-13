@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -164,13 +165,15 @@ type newsTracker struct {
 func newNewsTracker(newsDir string) *newsTracker {
 	t := &newsTracker{seen: map[string]time.Time{}}
 	for _, f := range recentDayFiles(newsDir, 7) {
-		_ = ReadRows(f, func(line []byte) error {
+		if err := ReadRows(f, func(line []byte) error {
 			var r NewsRow
 			if json.Unmarshal(line, &r) == nil && r.ID != "" {
 				t.seen[r.ID] = r.ObservedAt
 			}
 			return nil
-		})
+		}); err != nil {
+			log.Printf("[COLLECT] WARNING: reading %s: %v (rows before the damage kept; later headlines may re-alert)", f, err)
+		}
 	}
 	return t
 }

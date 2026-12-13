@@ -940,3 +940,38 @@ def test_damaged_openrouter_budget_counts_the_day_as_spent(tmp_path):
     b = tmp_path / "budget.json"
     b.write_text('{"day": "20')
     assert AD._or_spend(str(b)) is False and AD._or_spend(str(b)) is False
+
+
+def test_or_budget_non_dict_and_bad_used_fail_closed(tmp_path, monkeypatch):
+    """R10-5 MUST-1: _or_used must not crash (or return 0) on a damaged budget file."""
+    monkeypatch.setattr(AD, "OR_MIN_GAP_S", 0.0)
+    today = AD.dt.datetime.now(AD.dt.timezone.utc).strftime("%Y-%m-%d")
+    for payload in ("123", '"x"', "[1,2]", "true",
+                    json.dumps({"day": today, "used": "abc"}),
+                    json.dumps({"day": today, "used": True}),
+                    json.dumps({"day": today, "used": 1.5}),
+                    json.dumps({"day": today, "used": None})):
+        b = tmp_path / "budget.json"
+        b.write_text(payload)
+        assert AD._or_used(str(b)) == AD.OR_DAILY_CAP, payload  # fail closed: day counted spent
+        assert AD._or_spend(str(b)) is False, payload
+    # a well-formed budget still reads and spends normally
+    b = tmp_path / "budget.json"
+    b.write_text(json.dumps({"day": today, "used": 2, "last": 0.0}))
+    assert AD._or_used(str(b)) == 2
+    assert AD._or_spend(str(b)) is True and AD._or_used(str(b)) == 3
+    # missing file: nothing spent yet (first run), spend creates it
+    missing = str(tmp_path / "nope.json")
+    assert AD._or_used(missing) == 0 and AD._or_spend(missing) is True
+
+
+def test_truncated_state_hits_the_log_guard_not_a_traceback(tmp_path):
+    """R10-5 MUST-2: truncated JSON state must reach the SystemExit guard."""
+    (tmp_path / "auto_discover_log.jsonl").write_text('{"expr": "x"}\n')
+    (tmp_path / "auto_discover_state.json").write_text('{"n_trials":')
+    with pytest.raises(SystemExit, match="restore the"):
+        AD._load_state(str(tmp_path / "auto_discover_state.json"))
+    # truncated state with no trial log reseeds cleanly instead of crashing
+    (tmp_path / "auto_discover_log.jsonl").write_text("")
+    st = AD._load_state(str(tmp_path / "auto_discover_state.json"))
+    assert st["n_trials"] == AD.INITIAL_TRIALS

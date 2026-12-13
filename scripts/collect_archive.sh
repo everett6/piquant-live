@@ -40,6 +40,8 @@ pack)
   got=$(for f in "${files[@]}"; do printf '%s %s\n' "$(md5sum < "$chk/${f%.gz}" | cut -d' ' -f1)" "${f%.gz}"; done)
   [[ $want == "$got" ]] || { echo "verify FAILED, originals kept" >&2; rm -f "$arc.part"; exit 1; }
   mv "$arc.part" "$arc"
+  sync "$arc" 2>/dev/null || sync  # the archive and its name must be on disk before the originals go (power cut)
+  sync "$(dirname "$arc")" 2>/dev/null || sync
   before=$(du -cb "${files[@]}" | tail -1 | cut -f1)
   rm -f "${files[@]}"
   echo "packed ${#files[@]} files: $before -> $(stat -c %s "$arc") bytes ($arc)"

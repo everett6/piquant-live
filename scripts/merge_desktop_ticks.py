@@ -35,6 +35,20 @@ def rows(path):
     return out
 
 
+def rows_or_empty_if_damaged(path):
+    """Rows of a destination (Pi) file; [] when it is mid-file damaged (OSError/zlib/BadGzipFile).
+
+    A torn final member (EOFError) still yields its prefix via rows(). Mid-file
+    damage means the rest is unreadable, so the caller treats the Pi copy as
+    empty and lets a good import replace it whole instead of skipping forever."""
+    try:
+        return rows(path)
+    except (OSError, zlib.error, ValueError) as e:
+        print(f"{path}: DAMAGED destination copy ({e}); treating Pi copy as empty so the import replaces it",
+              file=sys.stderr)
+        return []
+
+
 def member(lines):
     buf = io.BytesIO()
     with gzip.GzipFile(fileobj=buf, mode="wb") as z:
@@ -47,7 +61,7 @@ BOOK_GAP_MS = 2500  # the recorder writes one book snapshot a second; a longer s
 
 def merge_day(desk, pi):
     """Return (bytes, n_before, n_inside, n_after): the merged file and the other host's rows added."""
-    pr = rows(pi)
+    pr = rows_or_empty_if_damaged(pi)  # damaged Pi copy heals from the import; a damaged import still fails below
     dr = rows(desk)
     if not pr:
         return open(desk, "rb").read(), len(dr), 0, 0

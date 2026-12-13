@@ -1,0 +1,12 @@
+[Unit]
+Description=Resume PiQuant cloud recorder on VM boot only if inside the 22:50-02:10 America/Los_Angeles window
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+Documentation=https://github.com/everett6/piquant-live
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'hm=$(TZ=America/Los_Angeles date +%%H%%M); if [ "$((10#$hm))" -ge 2250 ] || [ "$((10#$hm))" -lt 210 ]; then /usr/bin/systemctl start --no-block piquant-collect.service; fi'
+
+[Install]
+WantedBy=multi-user.target

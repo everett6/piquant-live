@@ -1,0 +1,16 @@
+[Unit]
+Description=Transfer PiQuant cloud recorder data back to Pi after 02:10 PT stop
+After=network-online.target
+Wants=network-online.target
+Documentation=https://github.com/everett6/piquant-live
+
+[Service]
+NoNewPrivileges=true
+Type=oneshot
+User=everett
+CPUAffinity=0 1
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=1200M
+TimeoutStartSec=660
+ExecStart=/usr/bin/timeout --kill-after=30 600 /usr/bin/python3 /home/everett/PiQuant/piquant-live/scripts/pull_vps_ticks.py --stage-today

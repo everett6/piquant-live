@@ -22,5 +22,5 @@ TimeoutStartSec=1500
 # First fill the night's holes from the cloud recorder (no-op without ~/.config/piquant/vps.env), so the gap backfill
 # below re-fetches less and the estimated books are rebuilt from the filled days. Failure never blocks the backfill;
 # the result is in ~/piquant-collect/vps_pull.json (scripts/pipeline_status.sh shows it).
-ExecStartPre=-/usr/bin/timeout 600 /usr/bin/python3 /home/everett/PiQuant/piquant-live/scripts/pull_vps_ticks.py
+ExecStartPre=-/usr/bin/timeout --kill-after=30 600 /usr/bin/python3 /home/everett/PiQuant/piquant-live/scripts/pull_vps_ticks.py
 ExecStart=/bin/bash -lc 'exec timeout 720 /usr/local/bin/piquant backfill-gaps --dir /home/everett/piquant-collect --from "$(date -u -d "7 days ago" +%%Y-%%m-%%d)" --to "$(date -u -d yesterday +%%Y-%%m-%%d)"'

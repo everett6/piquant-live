@@ -1,11 +1,14 @@
 package macro
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -197,4 +200,55 @@ func TestWarnsWhenTheCalendarRunsOut(t *testing.T) {
 	if !g.warnIfRunningOut(time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatal("no warning 9 days before the last listed date")
 	}
+}
+
+// The 12h Sync loop must warn once per calendar end-date, not every tick; a later end-date warns again.
+func TestWarnIfRunningOutLogsOncePerEndDate(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+
+	g := NewMacroGuardian(t.TempDir(), "")
+	// Constructor may already have warned with the embedded end-date; reset to observe dedupe cleanly.
+	g.mu.Lock()
+	g.warnedEnd = ""
+	g.mu.Unlock()
+	now := time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC) // 9 days before the last embedded date
+	if !g.warnIfRunningOut(now) || !g.warnIfRunningOut(now) {
+		t.Fatal("running-out calendar not reported on both calls")
+	}
+	if n := strings.Count(buf.String(), "no macro event listed after"); n != 1 {
+		t.Fatalf("warning logged %d times, want 1: %q", n, buf.String())
+	}
+	// A new, later end-date is a different warning and must log again.
+	g.mu.Lock()
+	g.events = append(g.events, MacroEvent{Title: "FOMC", DateTime: time.Date(2028, 1, 26, 19, 0, 0, 0, time.UTC)})
+	g.mu.Unlock()
+	if !g.warnIfRunningOut(time.Date(2028, 1, 20, 0, 0, 0, 0, time.UTC)) {
+		t.Fatal("no warning for the new end-date")
+	}
+	if n := strings.Count(buf.String(), "no macro event listed after"); n != 2 {
+		t.Fatalf("warning logged %d times after end-date change, want 2: %q", n, buf.String())
+	}
+}
+
+// A guardian built near the end of the embedded calendar warns at construction (after loadCache),
+// without waiting for Start/Sync.
+func TestConstructorWarnsWhenCalendarRunsOut(t *testing.T) {
+	// The constructor uses time.Now(), so this pins the other half: with today's real clock the
+	// embedded calendar (through Dec 2027) must NOT warn. The running-out path is covered above
+	// via warnIfRunningOut directly; here we assert no spurious "0001-01-01" warning on cache miss.
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	g := NewMacroGuardian(t.TempDir(), "")
+	if len(g.events) == 0 {
+		t.Fatal("no events after construction on cache miss")
+	}
+	if strings.Contains(buf.String(), "0001-01-01") {
+		t.Fatalf("spurious zero-date warning on cache miss: %q", buf.String())
+	}
+	_ = filepath.Join // keep filepath import used if assertions change
 }

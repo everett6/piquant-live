@@ -76,6 +76,9 @@ type MacroGuardian struct {
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
 	lastSource string
+	// warnedEnd is the last calendar end-date warnIfRunningOut already logged ("" = none this process);
+	// the 12h Sync loop must not repeat the same warning forever.
+	warnedEnd string
 }
 
 // DefaultSyncURL is the free, unauthenticated weekly economic calendar feed from ForexFactory.
@@ -99,6 +102,7 @@ func NewMacroGuardian(dataDir string, syncURL string) *MacroGuardian {
 
 	// Attempt to restore from local disk cache first
 	_ = g.loadCache()
+	g.warnIfRunningOut(time.Now())
 	return g
 }
 
@@ -130,8 +134,9 @@ func (g *MacroGuardian) Start(ctx context.Context) {
 	}()
 }
 
-// warnIfRunningOut logs when no listed event is more than 14 days ahead: past the last embedded date an offline Pi
-// would quote through FOMC/CPI with no blackout and no sign of it.
+// warnIfRunningOut logs (once per end-date per process) when no listed event is more than 14 days
+// ahead: past the last embedded date an offline Pi would quote through FOMC/CPI with no blackout
+// and no sign of it. Returns true when the calendar is running out (whether or not it logged).
 func (g *MacroGuardian) warnIfRunningOut(now time.Time) bool {
 	var last time.Time
 	g.mu.RLock()
@@ -144,7 +149,16 @@ func (g *MacroGuardian) warnIfRunningOut(now time.Time) bool {
 	if last.After(now.Add(14 * 24 * time.Hour)) {
 		return false
 	}
-	log.Printf("[MACRO] no macro event listed after %s: blackouts stop then; add next year's FOMC/CPI dates to calendar.go", last.Format("2006-01-02"))
+	end := last.Format("2006-01-02")
+	g.mu.Lock()
+	already := g.warnedEnd == end
+	if !already {
+		g.warnedEnd = end
+	}
+	g.mu.Unlock()
+	if !already {
+		log.Printf("[MACRO] no macro event listed after %s: blackouts stop then; add next year's FOMC/CPI dates to calendar.go", end)
+	}
 	return true
 }
 

@@ -186,3 +186,26 @@ func TestBadFillIsRejected(t *testing.T) {
 		t.Fatalf("bad fill changed the book: cash %v -> %v", before, eng.state.Cash)
 	}
 }
+
+// A NaN edge/slippage must not journal NaN telemetry; a negative fee (maker rebate) stays valid.
+func TestFillWithNaNEdgeOrSlippageIsRejectedButRebateIsKept(t *testing.T) {
+	eng, err := NewDryRunEngine(testDryRunConfig(t.TempDir()), engine.NewSPSCRing(64), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []fillParams{
+		{symbol: "BTCUSDT", price: 100, qty: 1, side: "BUY", edgeBps: math.NaN()},
+		{symbol: "BTCUSDT", price: 100, qty: 1, side: "BUY", slippageBps: math.Inf(1)},
+		{symbol: "BTCUSDT", price: 100, qty: 1, side: "BUY", edgeBps: math.Inf(-1)},
+	} {
+		eng.applyFillLocked(p)
+	}
+	if pos := eng.state.Positions["BTCUSDT"]; pos != nil && pos.Size != 0 {
+		t.Fatalf("NaN/Inf edge fill opened a position: %+v", pos)
+	}
+	// Maker rebate: negative fee is legitimate and must still fill.
+	eng.applyFillLocked(fillParams{symbol: "BTCUSDT", price: 100, qty: 1, side: "BUY", feeUSDT: -0.5, edgeBps: 2, slippageBps: 0})
+	if pos := eng.state.Positions["BTCUSDT"]; pos == nil || pos.Size != 1 {
+		t.Fatalf("rebate fill rejected or wrong size: %+v", pos)
+	}
+}

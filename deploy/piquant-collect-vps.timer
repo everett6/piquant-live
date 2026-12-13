@@ -1,0 +1,11 @@
+[Unit]
+Description=Start PiQuant cloud recorder nightly at 22:50 America/Los_Angeles (before ~23:00 WiFi off)
+Documentation=https://github.com/everett6/piquant-live
+
+[Timer]
+OnCalendar=*-*-* 22:50:00 America/Los_Angeles
+Persistent=false
+Unit=piquant-collect.service
+
+[Install]
+WantedBy=timers.target

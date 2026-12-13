@@ -1,0 +1,7 @@
+[Unit]
+Description=Stop PiQuant cloud recorder cleanly after the nightly WiFi-off window
+Documentation=https://github.com/everett6/piquant-live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop piquant-collect.service

@@ -112,6 +112,23 @@ def test_torn_candle_file_keeps_rows_before_the_cut():
         n = len(lab.load_candles(d, cache=False, since=None, until=None))
         assert 0 < n < 300, n
 
+def test_damaged_candle_file_is_dropped_and_not_cached(tmp_path, capsys):
+    import gzip
+    import json
+    import os
+    d = tmp_path / "candles" / "BTC-USD"
+    d.mkdir(parents=True)
+    good = d / "2024-01-01.jsonl.gz"
+    with gzip.open(good, "wt") as f:
+        for i in range(3):
+            f.write(json.dumps({"t": 1_700_000_000 + 60 * i, "o": 1, "h": 2, "l": 1, "c": 1.5, "v": 1}) + "\n")
+    (d / "2024-01-02.jsonl.gz").write_bytes(b"\x1f\x8b\x08\x00garbage-not-deflate")
+    df = lab.load_candles(str(tmp_path), cache=True, since=None, until=None)
+    assert len(df) == 3  # only the good day's rows; the damaged file contributes nothing
+    assert "DAMAGED" in capsys.readouterr().err
+    assert not (tmp_path / "train" / "BTC-USD_1m.parquet").exists()  # cache not poisoned by a damaged day
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

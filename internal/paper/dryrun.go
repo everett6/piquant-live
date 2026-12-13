@@ -899,7 +899,15 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 				log.Printf("[DryRunEngine] saveCheckpoint after journal recovery failed: %v", saveErr)
 			}
 		} else {
-			// Initialize fresh state if neither checkpoint nor journal exists
+			// Initialize fresh state if neither checkpoint nor journal exists. If a checkpoint file was
+			// there but broken (and the journal unusable too), say so: starting over silently would
+			// reset peak equity, the halt flag and the shutdown count without a trace.
+			if cfg.StateFile != "" {
+				if _, serr := os.Stat(cfg.StateFile); serr == nil {
+					log.Printf("[DryRunEngine] WARNING state file %s unusable (%v) and journal recovery failed (%v): starting FRESH; "+
+						"peak equity, the halt flag and the shutdown count start over", cfg.StateFile, err, jErr)
+				}
+			}
 			now := time.Now()
 			targetDays := int(cfg.TargetDuration.Hours() / 24.0)
 			if targetDays <= 0 {
@@ -4191,8 +4199,10 @@ type fillParams struct {
 // Caller must hold e.mu.
 func (e *DryRunEngine) applyFillLocked(p fillParams) {
 	// One NaN/Inf/<=0 fill would poison cash and equity, break every checkpoint and blind the drawdown stop.
-	if !(p.price > 0) || !(p.qty > 0) || math.IsInf(p.price, 0) || math.IsInf(p.qty, 0) || math.IsNaN(p.feeUSDT) || math.IsInf(p.feeUSDT, 0) {
-		log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v", p.symbol, p.side, p.price, p.qty, p.feeUSDT)
+	// A negative feeUSDT is a maker rebate and stays valid; NaN edge/slippage would journal NaN telemetry.
+	if !(p.price > 0) || !(p.qty > 0) || math.IsInf(p.price, 0) || math.IsInf(p.qty, 0) || math.IsNaN(p.feeUSDT) || math.IsInf(p.feeUSDT, 0) ||
+		math.IsNaN(p.edgeBps) || math.IsInf(p.edgeBps, 0) || math.IsNaN(p.slippageBps) || math.IsInf(p.slippageBps, 0) {
+		log.Printf("[FILL] rejected bad fill %s %s price=%v qty=%v fee=%v edgeBps=%v slippageBps=%v", p.symbol, p.side, p.price, p.qty, p.feeUSDT, p.edgeBps, p.slippageBps)
 		return
 	}
 	valUSDT := p.price * p.qty

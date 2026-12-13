@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -421,5 +422,48 @@ func TestKrakenRateLimitInBodyIsRetried(t *testing.T) {
 	err := fetchKrakenGap(context.Background(), g, "XBTUSD", TradeGap{After: 1, Before: 5, AfterT: gfBase, BeforeT: gfBase + 5000}, func([]TradeRow) error { return nil })
 	if err != nil || atomic.LoadInt64(&calls) < 3 {
 		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
+// A truncated final gzip member (crash mid-write) counts as damaged and warns by name, while the
+// rows before it are kept. The old code returned damaged unchanged and logged nothing.
+func TestReadRowsTolerantCountsTruncatedTail(t *testing.T) {
+	dir := t.TempDir()
+	writeLive(t, dir, "BTC-USD", idRange(1000, 1009))
+	path := filepath.Join(dir, "ticks", "BTC-USD", "2026-11-19.jsonl.gz")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 20 {
+		t.Fatalf("fixture too small: %d bytes", len(data))
+	}
+	// Cut the final member in half: valid header, truncated body/trailer.
+	if err := os.WriteFile(path, data[:len(data)-5], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ids, damaged, err := readDayIDs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if damaged != 1 {
+		t.Fatalf("damaged = %d, want 1 for a truncated final member", damaged)
+	}
+	if len(ids) == 0 {
+		t.Fatal("rows before the truncation were lost")
+	}
+	// FindTradeGaps surfaces it as a named warning (the operator-visible signal).
+	_, warnings, err := FindTradeGaps(filepath.Join(dir, "ticks"), filepath.Join(dir, "ticks_backfill"), "BTC-USD", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "BTC-USD") && strings.Contains(w, "damaged") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no damaged warning for truncated tail: %v", warnings)
 	}
 }
