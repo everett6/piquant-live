@@ -124,6 +124,17 @@ func runTrend(args []string) error {
 }
 
 func advanceTrend(ctx context.Context, client *http.Client, st *trend.State, path string, trendCache *trendcache.TrendCache) (*trend.State, error) {
+	return applyTrend(fetchTrend(ctx, client), st, path, trendCache)
+}
+
+// trendFetch holds one pass's network results, fetched without trendMu so the emergency watch never waits on it.
+type trendFetch struct {
+	now                               time.Time
+	rows, ethRows, solRows, gb, ge    []collect.CandleRow
+	err, ethErr, solErr, gbErr, geErr error
+}
+
+func fetchTrend(ctx context.Context, client *http.Client) trendFetch {
 	now := time.Now().UTC()
 	dailyStart := now.AddDate(0, 0, -299)
 	g0 := now.Add(-299 * 6 * time.Hour)
@@ -155,7 +166,25 @@ func advanceTrend(ctx context.Context, client *http.Client, st *trend.State, pat
 		ge, geErr = collect.FetchCoinbase6hCandles(ctx, client, "ETH-USD", g0, now)
 	}()
 	wg.Wait()
+	// Non-fatal daily equities/macro refresh when ~/piquant-data/equities is present (its own files, not the state).
+	if eqDir := trend.DefaultEquitiesDir(); eqDir != "" {
+		if info, serr := os.Stat(eqDir); serr == nil && info.IsDir() {
+			rctx, rcancel := context.WithTimeout(ctx, 15*time.Second)
+			if added, rerr := collect.RefreshEquitiesCSVs(rctx, client, eqDir, trend.MacroEquityTickers); rerr != nil {
+				fmt.Fprintln(os.Stderr, "[TREND] refresh equities:", rerr)
+			} else if added > 0 {
+				fmt.Printf("[TREND] refreshed %d daily macro/equities bar(s) in %s\n", added, eqDir)
+			}
+			rcancel()
+		}
+	}
+	return trendFetch{now, rows, ethRows, solRows, gb, ge, err, ethErr, solErr, gbErr, geErr}
+}
 
+// applyTrend steps and saves the ledger from one fetch. Caller holds trendMu when the emergency watch runs.
+func applyTrend(f trendFetch, st *trend.State, path string, trendCache *trendcache.TrendCache) (*trend.State, error) {
+	now, rows, ethRows, solRows, gb, ge := f.now, f.rows, f.ethRows, f.solRows, f.gb, f.ge
+	err, ethErr, solErr, gbErr, geErr := f.err, f.ethErr, f.solErr, f.gbErr, f.geErr
 	if err != nil {
 		return st, fmt.Errorf("fetch daily candles: %w", err)
 	}
@@ -189,18 +218,6 @@ func advanceTrend(ctx context.Context, client *http.Client, st *trend.State, pat
 		}
 	} else {
 		fmt.Fprintln(os.Stderr, "[TREND] fetch 6h candles:", gbErr, geErr)
-	}
-	// Non-fatal daily equities/macro refresh when ~/piquant-data/equities is present.
-	if eqDir := trend.DefaultEquitiesDir(); eqDir != "" {
-		if info, serr := os.Stat(eqDir); serr == nil && info.IsDir() {
-			rctx, rcancel := context.WithTimeout(ctx, 15*time.Second)
-			if added, rerr := collect.RefreshEquitiesCSVs(rctx, client, eqDir, trend.MacroEquityTickers); rerr != nil {
-				fmt.Fprintln(os.Stderr, "[TREND] refresh equities:", rerr)
-			} else if added > 0 {
-				fmt.Printf("[TREND] refreshed %d daily macro/equities bar(s) in %s\n", added, eqDir)
-			}
-			rcancel()
-		}
 	}
 	// Label pending regime gate observations with forward returns (30-day horizon)
 	trend.RegimeMetrics.LabelPending(st.History, st.ETHHistory, st.SOLHistory, 30)
@@ -273,16 +290,22 @@ func runTrendCore(ctx context.Context, dir string, gate *paper.TrendGate) {
 		fmt.Fprintln(os.Stderr, "[TREND] load regime metrics:", merr)
 	}
 	for {
-		trendMu.Lock() // the emergency watch writes the same file
 		// An unreadable file is left alone (runEmergencyWatch alerts): saving would replace the forward record.
-		fresh, err := trend.Load(path)
-		if err == nil {
-			if fresh != nil {
-				st = fresh // pick up manual edits such as `piquant trend --reset`
-			}
-			st, err = advanceTrend(ctx, client, st, path, trendCache)
-		}
+		trendMu.Lock() // the emergency watch writes the same file
+		_, err := trend.Load(path)
 		trendMu.Unlock()
+		if err == nil {
+			f := fetchTrend(ctx, client) // network outside the lock, so the emergency watch never waits on it
+			trendMu.Lock()
+			var fresh *trend.State
+			if fresh, err = trend.Load(path); err == nil {
+				if fresh != nil {
+					st = fresh // pick up manual edits such as `piquant trend --reset`
+				}
+				st, err = applyTrend(f, st, path, trendCache)
+			}
+			trendMu.Unlock()
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "[TREND]", err)
 		}

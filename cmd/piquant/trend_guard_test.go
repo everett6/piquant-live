@@ -125,3 +125,31 @@ func TestTrendGateUsesSavedRegimeWhenOffline(t *testing.T) {
 		t.Fatal("the saved regime must age from its candle's close, not from now")
 	}
 }
+
+// The hourly pass must not hold trendMu while it waits on the network, or the emergency watch is held up.
+func TestTrendFetchDoesNotHoldTheEmergencyLock(t *testing.T) {
+	hit, release := make(chan struct{}, 8), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit <- struct{}{}
+		<-release
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	defer close(release)
+	old := collect.CoinbaseCandlesBase
+	collect.CoinbaseCandlesBase = srv.URL
+	defer func() { collect.CoinbaseCandlesBase = old }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go runTrendCore(ctx, t.TempDir(), nil)
+	select {
+	case <-hit:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no fetch")
+	}
+	if !trendMu.TryLock() {
+		t.Fatal("trendMu held during the network fetch")
+	}
+	trendMu.Unlock()
+}
