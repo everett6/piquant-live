@@ -214,3 +214,48 @@ func TestCoherenceShareRampsWithTrendAgeAndResets(t *testing.T) {
 		t.Fatalf("long trend: got %v", got)
 	}
 }
+
+func TestNewsScoreReadsOnlyTheSixHoursBeforeTheClose(t *testing.T) {
+	tc := int64(1_000_000)
+	news := []NewsMark{{T: tc - gridSec, Score: 1}, {T: tc - 1, Score: 1}, {T: tc, Score: 1}, {T: tc + 1, Score: -1}}
+	if n, s := newsScore(news, tc); s || math.Abs(n-math.Tanh(2.0/3)) > 1e-12 {
+		t.Fatalf("want tanh(2/3) from the two headlines inside (tc-6h, tc], got %v %v", n, s)
+	}
+	if n, s := newsScore(append(news, NewsMark{T: tc - 60, SellOff: true}), tc); !s || n != -1 {
+		t.Fatalf("a sell-off inside the window must give -1, got %v %v", n, s)
+	}
+	if n, s := newsScore([]NewsMark{{T: tc + 60, SellOff: true}}, tc); s || n != 0 {
+		t.Fatal("a sell-off after the close must not be read")
+	}
+}
+
+// PREREG88: positive news on top of an uptrend levers up to 2x, the plain uptrend holds 1x, a sell-off headline
+// pulls back to 0, all at different clocks of one UTC day; a downtrend stays at 0 even with good news.
+func TestBullBearLeversUpPullsBackAndDecidesFourTimesADay(t *testing.T) {
+	st := gridState()
+	b := gbars(gridRise(304, 0.001))
+	st.AdvanceGrid(b[:300], b[:300])
+	good := []NewsMark{{T: b[300].T + 3600, Score: 1}, {T: b[300].T + 3700, Score: 1}, {T: b[300].T + 3800, Score: 1}}
+	crash := NewsMark{T: b[302].T + 3600, SellOff: true}
+	if n := st.AdvanceGrid(b, b, append(good, crash)...); n != 4 {
+		t.Fatalf("want 4 steps, got %d", n)
+	}
+	px, e4 := st.Ledgers["PX88_btc_eth_bullbear_4clock"], st.Ledgers["E4_btc_eth_4clock_2x"]
+	want := []float64{2, 1, 0, 1}
+	for i, d := range px.Days {
+		if d.PosB != want[i] || d.PosE != want[i] || d.Date[:10] != "2024-01-29" {
+			t.Fatalf("step %d (%s): pos %v/%v, want %v", i, d.Date, d.PosB, d.PosE, want[i])
+		}
+		if e4.Days[i].PosB != 2 {
+			t.Fatalf("news must not move E4: %+v", e4.Days[i])
+		}
+	}
+	if px.Days[0].News != math.Tanh(1) || px.Days[1].News != 0 || px.Days[2].News != -1 || e4.Days[0].News != 0 {
+		t.Fatalf("news not recorded as used: %v %v %v", px.Days[0].News, px.Days[1].News, px.Days[2].News)
+	}
+
+	down := gbars(gridRise(304, -0.001))
+	if got := bullBearTarget(down[:301], 2, 50, math.Tanh(1), false); got != 0 {
+		t.Fatalf("downtrend with good news: want 0, got %v", got)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"piquant-live/internal/carry"
 	"piquant-live/internal/collect"
 	"piquant-live/internal/execution"
+	"piquant-live/internal/macro"
 	"piquant-live/internal/paper"
 	"piquant-live/internal/trend"
 	"piquant-live/internal/trendcache"
@@ -183,7 +184,7 @@ func advanceTrend(ctx context.Context, client *http.Client, st *trend.State, pat
 	}
 	// PREREG30 E4: four clocks on 6-hour bars. A failed fetch is retried on the next pass; bars are never skipped.
 	if gbErr == nil && geErr == nil {
-		if k := st.AdvanceGrid(gridBars(gb, now), gridBars(ge, now)); k > 0 {
+		if k := st.AdvanceGrid(gridBars(gb, now), gridBars(ge, now), newsMarks(filepath.Dir(filepath.Dir(path)))...); k > 0 {
 			fmt.Printf("[TREND] four-clock ledger advanced %d six-hour bar(s)\n", k)
 		}
 	} else {
@@ -218,6 +219,17 @@ func advanceTrend(ctx context.Context, client *http.Client, st *trend.State, pat
 }
 
 // gridBars keeps completed 6-hour candles.
+// newsMarks reads the engine's scored headline cache (<dataDir>/macro/news_cache.json) for PREREG88. No network;
+// no cache means no headlines, so the news score is 0.
+func newsMarks(dataDir string) []trend.NewsMark {
+	items := macro.NewNewsPipeline(dataDir, "").GetRecentNews(0)
+	out := make([]trend.NewsMark, 0, len(items))
+	for _, it := range items {
+		out = append(out, trend.NewsMark{T: it.Timestamp.Unix(), Score: it.SentimentScore, SellOff: it.MassiveSellOff})
+	}
+	return out
+}
+
 func gridBars(rows []collect.CandleRow, now time.Time) []trend.Bar {
 	var out []trend.Bar
 	for _, r := range rows {

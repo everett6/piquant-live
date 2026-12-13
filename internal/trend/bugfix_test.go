@@ -89,7 +89,7 @@ func TestPeakZeroGuardsAndGridETHFundingHours(t *testing.T) {
 		func(l *Ledger) { l.stepPair("2026-01-02", 0, 0, hist, hist) },
 		func(l *Ledger) { l.stepTri("2026-01-02", 0, 0, 0, hist, hist, hist) },
 		func(l *Ledger) {
-			l.stepGrid("2026-01-02T00", 6, 6, 0, 0, []Bar{{T: 0, Close: 100}}, []Bar{{T: 0, Close: 10}})
+			l.stepGrid("2026-01-02T00", 6, 6, 0, 0, []Bar{{T: 0, Close: 100}}, []Bar{{T: 0, Close: 10}}, 0, false)
 		},
 	} {
 		l := &Ledger{Variant: Variant{Name: "test", Lev: 1, Pair: true, TriAsset: true}}

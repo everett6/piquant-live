@@ -44,6 +44,7 @@ type Variant struct {
 	HRPWeights    bool    `json:"hrp_weights,omitempty"`    // PREREG57: López de Prado (2016) hierarchical risk parity
 	ConformalGate bool    `json:"conformal_gate,omitempty"` // PREREG57: Pre-2024 frozen split-conformal Hurst/Entropy conviction gate
 	RebalBuffer   float64 `json:"rebal_buffer,omitempty"`   // Institutional LFT/MFT no-trade rebalance buffer
+	BullBear      bool    `json:"bull_bear,omitempty"`      // PREREG88: 0/1/2x from a trend + momentum + news score (Clocks only)
 }
 
 // Variants are frozen by PREREG6.
@@ -75,6 +76,9 @@ var Variants = []Variant{
 	// PREREG35 QD coherence time (passed 2026-11-13: +8.45%/mo, drawdown -76.5%, Sharpe 1.525, bear months -5.3
 	// against P1's +8.50, -83.9%, 1.489, -8.0; worse than P1 since 2023): P1's rule, ramped in with the trend's age.
 	{Name: "QD_btc_eth_coherence_2x", Lev: 2, FeeBps: 6, SlipBps: 1, FundingBpsH: 0.1, SMA: 50, Pair: true, Coherence: true},
+	// PREREG88 (owner goal 2026-12-12, forward paper only, judged against E4 at 90 active days): on E4's four clocks,
+	// score = (trend + 7-day momentum + 6-hour news) / 3 per coin; >= 0.5 -> 2x, > 0 -> 1x, else 0; a sell-off headline -> 0.
+	{Name: "PX88_btc_eth_bullbear_4clock", Lev: 2, FeeBps: 6, SlipBps: 1, FundingBpsH: 0.1, SMA: 50, Pair: true, Clocks: true, BullBear: true},
 	// PREREG36 (PASS 5/5 on 70/30 carry blend): 1x Safe-QD (coherence trend with 10%->28% non-locking soft DD
 	// taper to 0.40 floor) tracked on both US spot (0 funding, 3 bps/side; standalone +3.20%/mo, DD -32.7%,
 	// Sharpe 1.224) and US futures (6+1 bps, 0.1 bp/h), and combined with 30% C1 carry + DTB3 in S36_qd_carry_blend.
@@ -119,6 +123,7 @@ type DayRec struct {
 	CloseB float64 `json:"close_b,omitempty"`
 	CloseE float64 `json:"close_e,omitempty"`
 	CloseS float64 `json:"close_s,omitempty"`
+	News   float64 `json:"news,omitempty"` // PREREG88: the news score N used at this step
 }
 
 // Ledger tracks one variant.
