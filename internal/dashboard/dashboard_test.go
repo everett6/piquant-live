@@ -177,6 +177,14 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 	}
 }
 
+// A token in the URL lands in tunnel and browser logs, so it must not authorize a write.
+func TestPeerTokenInQueryRejected(t *testing.T) {
+	h := newTestServer(t, nil).Handler()
+	if rec := get(t, h, http.MethodPost, "/api/news/ingest?token="+url.QueryEscape(peerToken), nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("query token accepted: %d", rec.Code)
+	}
+}
+
 func TestLoginRateLimited(t *testing.T) {
 	s := newTestServer(t, nil)
 	h := s.Handler()

@@ -43,3 +43,15 @@ func TestCheckTicks(t *testing.T) {
 		t.Fatalf("gap msg %s", p[3].Msg)
 	}
 }
+
+func TestCheckTicksFlagsFlatBookStream(t *testing.T) {
+	now := time.Date(2026, 12, 13, 7, 0, 0, 0, time.UTC)
+	prev := TickStatus{UpdatedAt: now, Level2: true, Connected: map[string]bool{"coinbase": true, "kraken": false},
+		BookRows: map[string]int64{"LTC-USD": 900, "BTC-USD": 900, "kraken-ETH-USD": 50}}
+	cur := prev
+	cur.BookRows = map[string]int64{"LTC-USD": 900, "BTC-USD": 1200, "kraken-ETH-USD": 50}
+	p := CheckTicks(&prev, cur, now)
+	if len(p) != 2 || p[0].Key != "venue-kraken" || p[1].Key != "book-LTC-USD" { // no book alert for a down venue
+		t.Fatalf("flat book: %+v", p)
+	}
+}

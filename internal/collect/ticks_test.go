@@ -102,6 +102,14 @@ func TestLevel2ErrorFallsBackToTrades(t *testing.T) {
 	}
 }
 
+func TestLevel2LimitErrorKeepsBooks(t *testing.T) {
+	r := newTestRecorder(t)
+	err := r.HandleMessage([]byte(`{"type":"error","message":"Failed to subscribe","reason":"subscription limit reached for channel: level2_50, id: BTC-USD"}`), time.Now())
+	if err == nil || r.noLevel {
+		t.Fatalf("a rate limit must reconnect and keep books: err=%v noLevel=%v", err, r.noLevel)
+	}
+}
+
 func frame(fin bool, op byte, payload []byte) []byte {
 	h := op
 	if fin {

@@ -120,6 +120,17 @@ func TestAuditCircuitStateFollowsSafeguard(t *testing.T) {
 	}
 }
 
+// After an unlock the all-time worst drawdown is still on record; a tripped safeguard alone must not re-halt.
+func TestTrippedSafeguardUsesCurrentDrawdown(t *testing.T) {
+	e := auditEngine(t, "")
+	e.state.PeakEquity, e.state.MaxDrawdownPct = e.state.Equity, 99
+	e.riskSafeguard.State, e.riskSafeguard.CooldownEnd = StateTripped, time.Now().Add(time.Hour) // e.g. a spread blowout
+	e.evaluateQuotesAndGating("BTCUSDT", 90000, time.Now())
+	if e.riskSafeguard.State != StateTripped || e.state.CircuitHalted {
+		t.Fatalf("safeguard %v, halted %v (%s)", e.riskSafeguard.State, e.state.CircuitHalted, e.state.CircuitHaltReason)
+	}
+}
+
 func TestAppendAuditRecordSurvivesTornTail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new", auditFileName)
 	if err := appendAuditRecord(path, AuditRecord{TotalTrades: 1}); err != nil {

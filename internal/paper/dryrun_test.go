@@ -837,8 +837,8 @@ func TestCleanResetPurgesLegacyStats(t *testing.T) {
 	if st.TotalTrades != 0 || st.WinningTrades != 0 || st.LosingTrades != 0 {
 		t.Errorf("expected trade counts to be 0, got Total=%d, Win=%d, Loss=%d", st.TotalTrades, st.WinningTrades, st.LosingTrades)
 	}
-	if st.WinRate != 100.0 {
-		t.Errorf("expected WinRate 100.0, got %f", st.WinRate)
+	if st.WinRate != 0 { // no closed trades: 0, not a 100% claim on the tearsheet
+		t.Errorf("expected WinRate 0, got %f", st.WinRate)
 	}
 	if st.RealizedPnL != 0.0 {
 		t.Errorf("expected RealizedPnL 0.0, got %f", st.RealizedPnL)

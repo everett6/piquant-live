@@ -218,11 +218,7 @@ func (s *Server) authenticate(r *http.Request) authKind {
 			return authSession
 		}
 	}
-	// The health endpoint is also readable with the peer token in a query
-	// string, so a shell one-liner can check a board without a header.
-	if secrets.Equal(s.opts.PeerToken, r.URL.Query().Get("token")) {
-		return authPeer
-	}
+	// No token in the query string: URLs end up in tunnel and browser logs. /health needs no auth.
 	return authNone
 }
 

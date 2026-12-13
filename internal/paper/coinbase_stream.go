@@ -858,6 +858,9 @@ func (c *CoinbaseStreamIngestor) handleStreamPayload(payload []byte) error {
 	if bytes.Contains(payload, cbErrorTypeKey) {
 		c.invalidateBooks()
 		lower := strings.ToLower(string(payload))
+		if strings.Contains(lower, "level2") && strings.Contains(lower, "limit") {
+			return fmt.Errorf("coinbase level2 subscription limit; reconnecting to retry the books")
+		}
 		if !c.noLevel2.Load() && strings.Contains(lower, "level2") {
 			c.noLevel2.Store(true)
 			return fmt.Errorf("coinbase level2_batch rejected; falling back to ticker-only")

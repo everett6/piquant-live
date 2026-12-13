@@ -415,7 +415,8 @@ func (r *TickRecorder) HandleMessage(raw []byte, now time.Time) error {
 	case "error":
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if !r.noLevel && strings.Contains(strings.ToLower(m.Message+m.Reason), "level2") {
+		// "subscription limit reached" after a reconnect storm is temporary: reconnect and retry the books
+		if msg := strings.ToLower(m.Message + m.Reason); !r.noLevel && strings.Contains(msg, "level2") && !strings.Contains(msg, "limit") {
 			r.noLevel = true
 		}
 		return fmt.Errorf("feed error: %s %s", m.Message, m.Reason)

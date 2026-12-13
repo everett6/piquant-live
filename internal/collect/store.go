@@ -212,7 +212,11 @@ func appendGzip(path string, data []byte) error {
 	if fi, err := f.Stat(); err == nil {
 		before = fi.Size()
 	}
-	if _, err := f.Write(mem.Bytes()); err != nil {
+	_, err = f.Write(mem.Bytes())
+	if err == nil {
+		err = f.Sync() // a power cut must not lose rows the caller has already dropped from its buffer
+	}
+	if err != nil {
 		if before >= 0 {
 			_ = f.Truncate(before)
 		}

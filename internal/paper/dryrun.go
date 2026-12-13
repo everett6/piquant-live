@@ -947,7 +947,7 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 		e.state.WinningTrades = 0
 		e.state.LosingTrades = 0
 		e.state.TotalTrades = 0
-		e.state.WinRate = 100.0
+		e.state.WinRate = 0 // no closed trades yet
 		e.state.RealizedPnL = 0.0
 		e.state.InitialCapital = cfg.InitialCapital
 		e.state.Equity = cfg.InitialCapital
@@ -2902,7 +2902,10 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	if e.riskSafeguard != nil {
 		e.mu.RLock()
 		currEq := e.state.Equity
-		currDD := e.state.MaxDrawdownPct
+		currDD := 0.0 // drawdown now, not the all-time worst: that one survives an unlock
+		if e.state.PeakEquity > 0 {
+			currDD = (e.state.PeakEquity - currEq) / e.state.PeakEquity * 100.0
+		}
 		e.mu.RUnlock()
 		rState, rReason := e.riskSafeguard.OnTick(currEq, spreadBps, liveVpin, now)
 		e.riskState.Store(int32(rState))

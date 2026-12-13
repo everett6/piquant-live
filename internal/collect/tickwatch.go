@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -63,6 +64,18 @@ func CheckTicks(prev *TickStatus, cur TickStatus, now time.Time) []TickProblem {
 			}
 		}
 	}
+	if prev != nil { // books are sampled every second, so a count that did not move in ~5 min is a dead stream
+		bk := make([]string, 0, len(cur.BookRows))
+		for k := range cur.BookRows {
+			bk = append(bk, k)
+		}
+		sort.Strings(bk)
+		for _, k := range bk {
+			if n, ok := prev.BookRows[k]; ok && n == cur.BookRows[k] && cur.Connected[bookVenue(k)] {
+				out = append(out, TickProblem{"book-" + k, k + ": no new order-book rows for 5+ minutes"})
+			}
+		}
+	}
 	if prev != nil {
 		gk := make([]string, 0, len(cur.TradeGaps))
 		for k := range cur.TradeGaps {
@@ -104,4 +117,12 @@ func WatchTicks(ctx context.Context, dir string, report func(TickProblem)) {
 		}
 		prev = &cur
 	}
+}
+
+// bookVenue maps a store key (BTC-USD, binanceus-BTCUSDT, kraken-BTC-USD) to its Connected key.
+func bookVenue(k string) string {
+	if v, _, ok := strings.Cut(k, "-"); ok && (v == "binanceus" || v == "kraken") {
+		return v
+	}
+	return "coinbase"
 }

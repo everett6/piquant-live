@@ -250,3 +250,11 @@ func BenchmarkCoinbaseSignalOracleUpdateTick(b *testing.B) {
 		oracle.UpdateTick("BTC-USD", 75005, 75004, 75006, 0.2, true, baseTime.Add(time.Duration(i+1)*time.Millisecond))
 	}
 }
+
+func TestCoinbaseStreamLevel2LimitIsTemporary(t *testing.T) {
+	ingestor := NewCoinbaseStreamIngestor(DefaultCoinbaseStreamConfig(), nil, nil)
+	err := ingestor.handleStreamPayload([]byte(`{"type":"error","message":"Failed to subscribe","reason":"subscription limit reached for channel: level2_50, id: BTC-USD"}`))
+	if err == nil || ingestor.noLevel2.Load() {
+		t.Fatalf("a rate limit must reconnect and keep books: err=%v noLevel2=%v", err, ingestor.noLevel2.Load())
+	}
+}
