@@ -86,10 +86,11 @@ type TickRecorder struct {
 	trades map[string]*dailyStore
 	books  map[string]*dailyStore
 
-	mu      sync.Mutex
-	book    map[string]*l2Book
-	lastID  map[string]int64
-	status  TickStatus
+	mu            sync.Mutex
+	book          map[string]*l2Book
+	lastID        map[string]int64
+	idUnconfirmed map[string]bool // first trade_id seen on a stream; reset if next id jumps > 1e9 either way
+	status        TickStatus
 	paused  bool
 	noLevel bool // Coinbase level2_batch refused by the server: record its trades only
 }
@@ -121,7 +122,7 @@ func NewTickRecorder(cfg TickConfig) (*TickRecorder, error) {
 		cfg.MinFreeGB = 20
 	}
 	r := &TickRecorder{cfg: cfg, trades: map[string]*dailyStore{}, books: map[string]*dailyStore{},
-		book: map[string]*l2Book{}, lastID: map[string]int64{},
+		book: map[string]*l2Book{}, lastID: map[string]int64{}, idUnconfirmed: map[string]bool{},
 		status: TickStatus{Connected: map[string]bool{}, Reconnects: map[string]int{}, Trades: map[string]int64{},
 			BookRows: map[string]int64{}, TradeGaps: map[string]int64{}, LastTrade: map[string]int64{},
 			LastError: map[string]string{}}}
@@ -270,10 +271,23 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 	}
 	r.mu.Lock()
 	// A replayed id (venues resend recent trades on reconnect) is already stored; a jump of 1e9+ ids is a
-	// corrupt message that would otherwise hide every later gap.
-	if last := r.lastID[key]; id > 0 && last > 0 && (id <= last || id-last > 1e9) {
-		r.mu.Unlock()
-		return nil
+	// corrupt message that would otherwise hide every later gap. If the very first id seen on a stream is
+	// corrupt, the second trade jumping >1e9 in either direction resets lastID without counting a fake gap.
+	if last := r.lastID[key]; id > 0 && last > 0 {
+		diff := id - last
+		if r.idUnconfirmed[key] {
+			if diff > 1e9 || diff < -1e9 {
+				r.lastID[key] = id
+				r.status.LastTrade[key] = t.UnixMilli()
+				r.mu.Unlock()
+				return nil
+			}
+			delete(r.idUnconfirmed, key)
+		}
+		if id <= last || diff > 1e9 {
+			r.mu.Unlock()
+			return nil
+		}
 	}
 	paused := r.paused
 	if !paused { // ids still move while paused, so the first trade after a pause shows the hole as a gap
@@ -281,6 +295,9 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 			r.status.TradeGaps[key] += id - last - 1
 		}
 		if id > r.lastID[key] {
+			if r.lastID[key] == 0 {
+				r.idUnconfirmed[key] = true
+			}
 			r.lastID[key] = id
 		}
 		r.status.Trades[key]++

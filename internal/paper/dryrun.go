@@ -2983,11 +2983,13 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 
 	// If per-symbol microstructure gate detects a transient book anomaly (e.g. 500ms depth flicker or wide spread),
 	// temporarily pull resting quotes on this symbol without permanently bricking the engine.
+	// Keep running through the per-position defensive exit check below so open inventory stays protected.
+	blockNewEntries := false
 	if softGatePaused {
 		e.mu.Lock()
 		e.activeOrders[symbol] = nil
 		e.mu.Unlock()
-		return
+		blockNewEntries = true
 	}
 
 	// Negative-expectancy breaker (opt-in): when flat, stop opening new trades once the run's own closed
@@ -3017,13 +3019,15 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		e.state.Macro = macroSt
 		if !macroSt.AllowQuoting {
 			// PhaseEventHalt: High-impact release (CPI, FOMC, NFP) occurring right now.
-			// Pull resting maker quotes immediately to avoid severe adverse selection / toxic fill slippage.
+			// Pull resting maker quotes immediately to avoid severe adverse selection / toxic fill slippage,
+			// but still allow reduce-only defensive exits below to protect open inventory.
 			e.activeOrders[symbol] = nil
 			e.state.QuotingPaused = true
 			e.mu.Unlock()
-			return
+			blockNewEntries = true
+		} else {
+			e.mu.Unlock()
 		}
-		e.mu.Unlock()
 	} else {
 		macroSt.SpreadMultiplier = 1.0
 		macroSt.LeverageMultiplier = 1.0
@@ -3737,6 +3741,9 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 			e.takerExitLocked(symbol, bestBid, bestAsk, midPrice, forceExitReason)
 			return
 		}
+	}
+	if blockNewEntries {
+		return
 	}
 
 	// Loss-streak cooldown: after a quiet period flat, clear the streak so the
@@ -4503,7 +4510,7 @@ func (e *DryRunEngine) simulateTakerFillLocked(symbol string, midPrice float64, 
 				posMap[s] = p.Size
 				if p.MarkPrice > 0 {
 					markMap[s] = p.MarkPrice
-				} else {
+				} else if s == symbol {
 					markMap[s] = midPrice
 				}
 			}

@@ -120,13 +120,16 @@ PI=$(pi_host) || { echo "VM installed and recording; Pi not reachable, so rerun 
 ssh -o BatchMode=yes "$PI" '[ -f ~/.ssh/id_ed25519_vps ] || ssh-keygen -q -t ed25519 -N "" -C piquant-pi-pull -f ~/.ssh/id_ed25519_vps'
 PUB=$(ssh -o BatchMode=yes "$PI" cat .ssh/id_ed25519_vps.pub)
 # An empty or garbled fetch must abort here: `grep -vF ""` below would delete every line of authorized_keys.
-[[ $PUB =~ ^ssh-(ed25519|rsa|ecdsa-sha2-nistp256)[[:space:]][A-Za-z0-9+/=]+([[:space:]].*)?$ ]] \
+# Restrict comment characters so PUB cannot break out of single-quote shell interpolation.
+[[ $PUB =~ ^ssh-(ed25519|rsa|ecdsa-sha2-nistp256)[[:space:]][A-Za-z0-9+/=]+([[:space:]][A-Za-z0-9._@:+-]+)?$ ]] \
   || { echo "refusing: unexpected Pi public key: $PUB" >&2; exit 1; }
-$SSH "bash -s -- '$PUB'" <<'REMOTE'  # quoted: ssh re-splits arguments on spaces
+KEYBODY=$(printf '%s\n' "$PUB" | awk '{print $2}')
+[ -n "$KEYBODY" ] || { echo "refusing: empty key body in Pi public key" >&2; exit 1; }
+$SSH "bash -s -- '$PUB' '$KEYBODY'" <<'REMOTE'  # quoted: ssh re-splits arguments on spaces
 set -euo pipefail
-PUB=$1; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys
-# rewrite the Pi key's line every run, so an old line with a looser or older forced command cannot survive
-{ grep -vF "$PUB" ~/.ssh/authorized_keys || true
+PUB=$1; KEYBODY=$2; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys
+# rewrite the Pi key's line every run (matching key body), so an old line with a looser or older forced command cannot survive
+{ grep -vF "$KEYBODY" ~/.ssh/authorized_keys || true
   echo "restrict,command=\"python3 $HOME/piquant-vps/vps_slice.py\" $PUB"; } > ~/.ssh/authorized_keys.new
 chmod 600 ~/.ssh/authorized_keys.new && mv -f ~/.ssh/authorized_keys.new ~/.ssh/authorized_keys
 REMOTE

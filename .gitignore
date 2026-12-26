@@ -37,6 +37,7 @@ __pycache__/
 chiplab_experiments.db*
 /piquant
 internal/dashboard/data/
+Retrieval-based-Voice-Conversion-WebUI/
 
 # Secrets
 .env

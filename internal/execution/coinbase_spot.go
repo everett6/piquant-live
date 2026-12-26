@@ -796,20 +796,20 @@ func parseCoinbaseHistoricalOrder(ord coinbaseHistoricalOrder, fallbackOrderID s
 	if receipt.OrderID == "" {
 		receipt.OrderID = fallbackOrderID
 	}
-	if v, err := strconv.ParseFloat(strings.TrimSpace(ord.FilledSize), 64); err == nil && !math.IsNaN(v) {
+	if v, err := strconv.ParseFloat(strings.TrimSpace(ord.FilledSize), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
 		receipt.FilledQty = v
 	}
 	if cfg := ord.OrderConfiguration.LimitLimitGTC; cfg != nil {
 		receipt.PostOnly = cfg.PostOnly
-		if v, err := strconv.ParseFloat(strings.TrimSpace(cfg.LimitPrice), 64); err == nil && !math.IsNaN(v) {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(cfg.LimitPrice), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
 			receipt.Price = v
 		}
-		if v, err := strconv.ParseFloat(strings.TrimSpace(cfg.BaseSize), 64); err == nil && !math.IsNaN(v) {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(cfg.BaseSize), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
 			receipt.Quantity = v
 		}
 	}
 	if receipt.Price == 0 {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(ord.AverageFilledPrice), 64); err == nil && !math.IsNaN(v) {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(ord.AverageFilledPrice), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
 			receipt.Price = v
 		}
 	}

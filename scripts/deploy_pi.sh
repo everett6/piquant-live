@@ -185,7 +185,9 @@ rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/oe_
 rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK"/research/quant_lab/oe_engine87/*_program.py "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine87/"
 # Frozen pre-holdout candles of coins the owner does not trade (auto_discover Gate 5).
 rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK"/research/quant_lab/data/*_1D.csv "$PI:PiQuant/piquant-live/research/quant_lab/data/"
-[ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ] && rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
+if [ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ]; then
+  rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
+fi
 # The nightly piquant-discover job runs these five: if they don't import, fail here, not at 16:35.
 PYBIN='~/prereg22-env/bin/python3'
 QL='~/PiQuant/piquant-live/research/quant_lab'

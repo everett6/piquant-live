@@ -13,6 +13,7 @@ import datetime
 import gzip
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -107,7 +108,7 @@ def _valid_windows(wins):
         for pair in w:
             if not isinstance(pair, (list, tuple)) or len(pair) != 2:
                 return False
-            if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in pair):
+            if any(isinstance(x, bool) or not isinstance(x, (int, float)) or (isinstance(x, float) and not math.isfinite(x)) for x in pair):
                 return False
     return True
 

@@ -2,7 +2,13 @@
 # One-screen health check of the data pipeline: Pi services, today's recording, clock, disk, desktop mirror.
 #   scripts/pipeline_status.sh     (PI defaults to raspberrypi.local)
 set -uo pipefail
-PI=${PI:-everett@raspberrypi.local}
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ -z "${PI:-}" ] && [ -f "$SCRIPT_DIR/pi_host.sh" ]; then
+  . "$SCRIPT_DIR/pi_host.sh"
+  PI=$(pi_host 2>/dev/null || echo everett@raspberrypi.local)
+else
+  PI=${PI:-everett@raspberrypi.local}
+fi
 ok() { printf '  %-28s %s\n' "$1" "$2"; }
 
 echo "Pi ($PI)"

@@ -216,7 +216,7 @@ func NewLiveRouter(cfg RouterConfig, guard *guardrails.PreTradeGuard, venue Venu
 	if cfg.MaxQuoteAge <= 0 {
 		cfg.MaxQuoteAge = 120 * time.Second
 	}
-	if cfg.MinOrderUSD <= 0 {
+	if math.IsNaN(cfg.MinOrderUSD) || math.IsInf(cfg.MinOrderUSD, 0) || cfg.MinOrderUSD <= 0 {
 		cfg.MinOrderUSD = 10.0
 	}
 	if cfg.ReconcileTolerance <= 0 {
@@ -1022,7 +1022,9 @@ func (r *LiveRouter) recordEntry(entry JournalEntry) error {
 		r.dailyNotional -= prev.NotionalUSD
 	}
 	r.seenOrders[key] = entry
-	r.dailyNotional += entry.NotionalUSD
+	if !math.IsNaN(entry.NotionalUSD) && !math.IsInf(entry.NotionalUSD, 0) && entry.NotionalUSD >= 0 {
+		r.dailyNotional += entry.NotionalUSD
+	}
 	return nil
 }
 

@@ -356,7 +356,11 @@ func skipJSONValue(data []byte, i int) int {
 		i++
 		for i < len(data) {
 			if data[i] == '\\' {
-				i += 2
+				if i+1 < len(data) {
+					i += 2
+				} else {
+					i++
+				}
 				continue
 			}
 			if data[i] == '"' {
@@ -374,7 +378,11 @@ func skipJSONValue(data []byte, i int) int {
 			c := data[i]
 			if inStr {
 				if c == '\\' {
-					i += 2
+					if i+1 < len(data) {
+						i += 2
+					} else {
+						i++
+					}
 					continue
 				}
 				if c == '"' {
@@ -400,7 +408,11 @@ func skipJSONValue(data []byte, i int) int {
 			c := data[i]
 			if inStr {
 				if c == '\\' {
-					i += 2
+					if i+1 < len(data) {
+						i += 2
+					} else {
+						i++
+					}
 					continue
 				}
 				if c == '"' {

@@ -143,8 +143,8 @@ func (w *wsConn) WriteText(s string) error { return w.writeFrame(0x1, []byte(s))
 func (w *wsConn) ReadMessage(timeout time.Duration) ([]byte, error) {
 	var msg []byte
 	open := false // a data message has started and not finished
+	_ = w.conn.SetReadDeadline(time.Now().Add(timeout))
 	for {
-		_ = w.conn.SetReadDeadline(time.Now().Add(timeout))
 		fin, op, payload, err := readFrame(w.br)
 		if err != nil {
 			return nil, err
