@@ -28,7 +28,7 @@ llm:
   api_base: "https://openrouter.ai/api/v1"
   api_key: "${OPENROUTER_API_KEY}"
   models:
-    - name: "meta/muse-ember-1.1:free"
+    - name: "nvidia/nemotron-3-ultra-550b-a55b:free"
       weight: 1.0
   temperature: 0.6
   max_tokens: 16000

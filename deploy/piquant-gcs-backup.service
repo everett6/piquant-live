@@ -1,0 +1,11 @@
+[Unit]
+Description=PiQuant Opt-In Google Cloud Storage Backup (runs only if ~/.config/piquant/gcs.env is configured)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+ExecStart=__REPO__/scripts/backup_gcs.sh --if-configured
+Nice=15
+IOSchedulingClass=idle

@@ -2571,6 +2571,12 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 	// A resting maker order fills only when observed trades at or through its price
 	// consume the queue ahead (hftbacktest fill realism).
 	if ev.Kind == 0 {
+		if math.IsNaN(ev.Size) || math.IsInf(ev.Size, 0) || ev.Size <= 0 || (ev.Side != 1 && ev.Side != 2) {
+			e.mu.Lock()
+			e.state.RejectedTicks++
+			e.mu.Unlock()
+			return
+		}
 		isBuyerMaker := (ev.Side == 2)
 		notionalK := vpinNotionalK(price, ev.Size)
 		// Update per-symbol microstructure estimators (prevents BTC/ETH price cross-contamination)
@@ -2580,7 +2586,7 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 		if sm.KyleEst != nil {
 			sm.KyleEst.UpdateTrade(price, ev.Size, isBuyerMaker)
 		}
-		if sm.HawkesEst != nil {
+		if sm.HawkesEst != nil && ev.Timestamp > 0 {
 			sm.HawkesEst.Update(ev.Timestamp, !isBuyerMaker, ev.Size)
 		}
 		// Maintain rolling trade flow imbalance & arrival rate
@@ -2602,7 +2608,7 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 		if e.kyleEst != nil {
 			e.kyleEst.UpdateTrade(price, ev.Size, isBuyerMaker)
 		}
-		if e.hawkesEst != nil {
+		if e.hawkesEst != nil && ev.Timestamp > 0 {
 			e.hawkesEst.Update(ev.Timestamp, !isBuyerMaker, ev.Size)
 		}
 		e.matchMakerOrders(symbol, price, ev.Size, ev.Side, now)
@@ -2748,10 +2754,16 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 
 	if e.stream != nil {
 		if book := &sm.bookBuf; e.stream.CopyL2Book(symbol, book) && book.NumBids > 0 && book.NumAsks > 0 {
-			hasLiveBook = true
-			isL1Only = book.NumBids <= 1 && book.NumAsks <= 1
 			b0 := book.Bids[0]
 			a0 := book.Asks[0]
+			if a0.Price <= b0.Price {
+				e.mu.Lock()
+				e.state.RejectedTicks++
+				e.mu.Unlock()
+				return
+			}
+			hasLiveBook = true
+			isL1Only = book.NumBids <= 1 && book.NumAsks <= 1
 			bestBid = b0.Price
 			bestAsk = a0.Price
 			bidSize = b0.Size

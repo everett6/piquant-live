@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -48,5 +49,50 @@ func TestEngineIgnoresBadPrintForMarksAndKill(t *testing.T) {
 	st := eng.State()
 	if st.CircuitHalted || st.Positions["BTCUSDT"].MarkPrice != 70000 || st.RejectedTicks != 1 {
 		t.Fatalf("halted=%v mark=%v rejected=%d", st.CircuitHalted, st.Positions["BTCUSDT"].MarkPrice, st.RejectedTicks)
+	}
+}
+
+func TestEngineRejectsInvalidTradeSizeAndSide(t *testing.T) {
+	cfg := testDryRunConfig(t.TempDir())
+	cfg.Symbols = []string{"BTCUSDT"}
+	eng, err := NewDryRunEngine(cfg, engine.NewSPSCRing(1024), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Stop)
+
+	// Seed valid baseline trade so TradeBuy5s is non-zero and TradeSell5s is finite.
+	eng.processMarketEvent(&engine.MarketEvent{SymbolID: 0, Kind: 0, Price: 70000, Size: 1.0, Side: 1, Timestamp: 1})
+	eng.mu.Lock()
+	sm := eng.getOrCreateSymbolMicro("BTCUSDT")
+	baseBuy, baseSell := sm.TradeBuy5s, sm.TradeSell5s
+	eng.mu.Unlock()
+	if baseBuy <= 0 {
+		t.Fatalf("expected positive baseline TradeBuy5s, got %v", baseBuy)
+	}
+
+	badSizes := []float64{math.NaN(), math.Inf(1), 0, -0.5}
+	for _, sz := range badSizes {
+		eng.processMarketEvent(&engine.MarketEvent{SymbolID: 0, Kind: 0, Price: 70000, Size: sz, Side: 1, Timestamp: 2})
+	}
+	// Invalid side (0, 3) with valid size
+	badSides := []uint8{0, 3}
+	for _, side := range badSides {
+		eng.processMarketEvent(&engine.MarketEvent{SymbolID: 0, Kind: 0, Price: 70000, Size: 0.5, Side: side, Timestamp: 3})
+	}
+
+	st := eng.State()
+	wantRejected := int64(len(badSizes) + len(badSides))
+	if st.RejectedTicks != wantRejected {
+		t.Fatalf("RejectedTicks=%d, want %d", st.RejectedTicks, wantRejected)
+	}
+	eng.mu.Lock()
+	gotBuy, gotSell := sm.TradeBuy5s, sm.TradeSell5s
+	eng.mu.Unlock()
+	if math.IsNaN(gotBuy) || math.IsInf(gotBuy, 0) || gotBuy != baseBuy {
+		t.Fatalf("TradeBuy5s poisoned/changed: got %v, want %v", gotBuy, baseBuy)
+	}
+	if math.IsNaN(gotSell) || math.IsInf(gotSell, 0) || gotSell != baseSell {
+		t.Fatalf("TradeSell5s poisoned/changed: got %v, want %v", gotSell, baseSell)
 	}
 }

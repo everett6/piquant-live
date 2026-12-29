@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -354,5 +355,94 @@ func TestCrossedRecorderBookIsDroppedAndResubscribed(t *testing.T) {
 	r.snapshotBooks(now)
 	if r.status.BookRows["BTC-USD"] != 1 {
 		t.Fatal("fresh snapshot not written")
+	}
+}
+
+func TestCleaningValidationAndCounters(t *testing.T) {
+	r := newTestRecorder(t)
+	now := time.Unix(1700000000, 0)
+	cb := "BTC-USD"
+
+	// Invalid side strings on Coinbase match and l2update are dropped and counted.
+	_ = r.HandleMessage([]byte(`{"type":"match","product_id":"BTC-USD","trade_id":1,"time":"2023-11-14T22:13:20Z","price":"100","size":"1","side":"unknown"}`), now)
+	_ = r.HandleMessage([]byte(`{"type":"snapshot","product_id":"BTC-USD","bids":[["100","2"]],"asks":[["101","3"]]}`), now)
+	_ = r.HandleMessage([]byte(`{"type":"l2update","product_id":"BTC-USD","changes":[["bid","99","1"],["buy","100","-1"]]}`), now)
+	if r.status.Trades[cb] != 0 || r.status.BadTrades[cb] != 1 {
+		t.Fatalf("coinbase bad side trade: trades=%d bad=%d", r.status.Trades[cb], r.status.BadTrades[cb])
+	}
+	if r.status.BadLevels[cb] != 2 {
+		t.Fatalf("expected 2 bad levels (bad side + negative size), got %d", r.status.BadLevels[cb])
+	}
+	if got := r.book[cb].bids[100]; got != 2 {
+		t.Fatalf("negative delta size modified/deleted existing level: got %v want 2", got)
+	}
+
+	// Crossed full snapshot in setBook is rejected, clears ready, sets crossed, and increments CrossedBooks.
+	r.setBook(cb, map[float64]float64{102: 1}, map[float64]float64{101: 1}, false)
+	b := r.book[cb]
+	if b.ready || !b.crossed || r.status.CrossedBooks[cb] != 1 {
+		t.Fatalf("crossed snapshot not rejected: ready=%v crossed=%v count=%d", b.ready, b.crossed, r.status.CrossedBooks[cb])
+	}
+
+	// Kraken invalid side, bad price/size/id, replay, corrupt jump, and clamped timestamp counters.
+	rm := newMultiRecorder(t)
+	kk := "kraken-BTC-USD"
+	tr := `{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","side":"%s","price":%s,"qty":%s,"trade_id":%d,"timestamp":"%s"}]}`
+	for _, m := range []string{
+		fmt.Sprintf(tr, "bogus", "100", "1", 1, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "buy", "100", "1", 10, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "sell", "-5", "1", 11, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "buy", "100", "0", 12, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "buy", "100", "1", -1, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "buy", "100", "1", 10, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "buy", "100", "1", 9000000000000000000, "2023-11-14T22:13:20Z"),
+		fmt.Sprintf(tr, "buy", "101", "1", 13, "1970-01-01T00:00:00Z"),
+	} {
+		if err := rm.handleKraken([]byte(m), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rm.status.Trades[kk] != 2 {
+		t.Fatalf("kraken trades=%d want 2", rm.status.Trades[kk])
+	}
+	if rm.status.BadTrades[kk] != 4 {
+		t.Fatalf("kraken bad_trades=%d want 4", rm.status.BadTrades[kk])
+	}
+	if rm.status.DupTrades[kk] != 2 {
+		t.Fatalf("kraken dup_trades=%d want 2", rm.status.DupTrades[kk])
+	}
+	if rm.status.BadTime[kk] != 1 {
+		t.Fatalf("kraken bad_time=%d want 1", rm.status.BadTime[kk])
+	}
+}
+
+func TestTradeRowLocalReceiveTimestamp(t *testing.T) {
+	r := newTestRecorder(t)
+	exchTime := time.Unix(1700000000, 0)
+	if err := r.addTrade("BTC-USD", exchTime, 100.5, 0.25, "b", 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.flush(); err != nil {
+		t.Fatal(err)
+	}
+	var lines [][]byte
+	if err := ReadRows(filepath.Join(r.cfg.Dir, "ticks", "BTC-USD", "2023-11-14.jsonl.gz"), func(line []byte) error {
+		lines = append(lines, append([]byte(nil), line...))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("got %d rows, want 1", len(lines))
+	}
+	if !bytes.HasPrefix(lines[0], []byte(`{"t":`)) {
+		t.Fatalf("marshaled TradeRow must start with {\"t\":, got %s", lines[0])
+	}
+	var row TradeRow
+	if err := json.Unmarshal(lines[0], &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Lt <= 0 {
+		t.Fatalf("expected Lt > 0, got %d", row.Lt)
 	}
 }

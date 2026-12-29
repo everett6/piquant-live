@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily PiQuant Opt-In Google Cloud Storage Backup Timer (03:30 PT)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 America/Los_Angeles
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

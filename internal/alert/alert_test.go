@@ -1,7 +1,10 @@
 package alert
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/smtp"
 	"os"
 	"path/filepath"
@@ -196,5 +199,133 @@ func TestWiFiOffWindowQuietsOnlyOutageAlerts(t *testing.T) {
 	now = time.Date(2026, 12, 2, 23, 4, 0, 0, time.Local)
 	if !a.Send("clock", "s", "b") {
 		t.Fatal("clock quieted at 23:04")
+	}
+}
+
+func TestLoadEnvOptionalSinks(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "alert.env")
+	content := strings.Join([]string{
+		"ALERT_WEBHOOK_URL=https://hooks.example.com/alert",
+		"TELEGRAM_BOT_TOKEN=\"123:abc\"",
+		"TELEGRAM_CHAT_ID='9999'",
+	}, "\n") + "\n"
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadEnv(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Configured() || c.smtpConfigured() || !c.webhookConfigured() || !c.telegramConfigured() {
+		t.Fatalf("unexpected sink flags: %+v", c)
+	}
+	if c.WebhookURL != "https://hooks.example.com/alert" || c.TelegramBotToken != "123:abc" || c.TelegramChatID != "9999" {
+		t.Fatalf("unexpected values: %+v", c)
+	}
+}
+
+func TestWebhookSink(t *testing.T) {
+	var got struct {
+		Subject string `json:"subject"`
+		Body    string `json:"body"`
+		SentAt  string `json:"sent_at"`
+	}
+	var status = http.StatusNoContent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("expected application/json, got %s", ct)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	a := &Alerter{
+		Cfg:    Config{WebhookURL: srv.URL},
+		Source: "pi",
+		Logf:   func(string, ...any) {},
+		now:    func() time.Time { return at },
+	}
+	if err := a.SendNow("Kill switch", "halted"); err != nil {
+		t.Fatalf("expected 2xx success, got %v", err)
+	}
+	if got.Subject != "[PiQuant pi] Kill switch" || got.Body != "halted" || got.SentAt != at.Format(time.RFC3339) {
+		t.Fatalf("unexpected payload: %+v", got)
+	}
+
+	status = http.StatusInternalServerError
+	if err := a.SendNow("Kill switch", "halted"); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("expected HTTP 500 error, got %v", err)
+	}
+}
+
+func TestTelegramSink(t *testing.T) {
+	var gotPath string
+	var got struct {
+		ChatID string `json:"chat_id"`
+		Text   string `json:"text"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	a := &Alerter{
+		Cfg:             Config{TelegramBotToken: "tok123", TelegramChatID: "42"},
+		Source:          "desktop",
+		Logf:            func(string, ...any) {},
+		telegramBaseURL: srv.URL,
+	}
+	if err := a.SendNow("Feed down", "timeout"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotPath != "/bottok123/sendMessage" {
+		t.Fatalf("unexpected path: %s", gotPath)
+	}
+	if got.ChatID != "42" || got.Text != "[PiQuant desktop] Feed down\n\ntimeout" {
+		t.Fatalf("unexpected payload: %+v", got)
+	}
+}
+
+func TestPartialSinkFailureDoesNotReturnError(t *testing.T) {
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer failSrv.Close()
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okSrv.Close()
+
+	var logs []string
+	a := &Alerter{
+		Cfg: Config{
+			WebhookURL:       failSrv.URL,
+			TelegramBotToken: "t",
+			TelegramChatID:   "c",
+		},
+		Source:          "pi",
+		telegramBaseURL: okSrv.URL,
+		Logf:            func(f string, args ...any) { logs = append(logs, fmt.Sprintf(f, args...)) },
+	}
+	if err := a.SendNow("Test", "body"); err != nil {
+		t.Fatalf("expected nil when one sink succeeds, got %v", err)
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], "webhook failed") {
+		t.Fatalf("expected failed sink log, got %v", logs)
 	}
 }

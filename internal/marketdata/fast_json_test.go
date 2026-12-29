@@ -270,3 +270,55 @@ func TestFastParseDepth20RejectsUnclosedLevelsWithoutHanging(t *testing.T) {
 		t.Fatal("parser hung on a malformed depth frame")
 	}
 }
+
+func TestFastParseTradeRejectsNonFinitePriceAndQty(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{"inf price", `{"s":"BTCUSDT","p":"Inf","q":"1.0","T":1}`},
+		{"neg inf price", `{"s":"BTCUSDT","p":"-Inf","q":"1.0","T":1}`},
+		{"overflow price", `{"s":"BTCUSDT","p":"2e308","q":"1.0","T":1}`},
+		{"nan price", `{"s":"BTCUSDT","p":"NaN","q":"1.0","T":1}`},
+		{"inf qty", `{"s":"BTCUSDT","p":"100.0","q":"Inf","T":1}`},
+		{"overflow qty", `{"s":"BTCUSDT","p":"100.0","q":"2e308","T":1}`},
+		{"nan qty", `{"s":"BTCUSDT","p":"100.0","q":"NaN","T":1}`},
+		{"zero qty", `{"s":"BTCUSDT","p":"100.0","q":"0","T":1}`},
+		{"neg qty", `{"s":"BTCUSDT","p":"100.0","q":"-1.0","T":1}`},
+	}
+	for _, tc := range cases {
+		var sym string
+		var p, q float64
+		var ts int64
+		var m bool
+		if FastParseTrade([]byte(tc.payload), &sym, &p, &q, &ts, &m) {
+			t.Errorf("%s: expected rejection, got ok=true (p=%v q=%v)", tc.name, p, q)
+		}
+	}
+
+	// Ensure omitting "q" still works
+	var sym string
+	var p, q float64
+	var ts int64
+	var m bool
+	if !FastParseTrade([]byte(`{"s":"BTCUSDT","p":"100.5","T":1}`), &sym, &p, &q, &ts, &m) {
+		t.Fatalf("expected trade without q to be accepted")
+	}
+	if p != 100.5 {
+		t.Fatalf("expected price 100.5, got %v", p)
+	}
+}
+
+func TestFastParseDepth20SkipsInvalidLevels(t *testing.T) {
+	payload := []byte(`{"lastUpdateId":42,"bids":[["0","1"],["-5","1"],["NaN","1"],["Inf","1"],["2e308","1"],["100","-1"],["100","NaN"],["100","Inf"],["100","0"],["99.5","2.5"]],"asks":[["0","1"],["-10","1"],["NaN","1"],["Inf","1"],["101","-0.5"],["101","2e308"],["101.5","0"],["102.0","3.0"]]}`)
+	var delta OrderBookDelta
+	if !FastParseDepth20(payload, &delta) {
+		t.Fatalf("FastParseDepth20 failed unexpectedly")
+	}
+	if len(delta.Bids) != 2 || delta.Bids[0] != (PriceLevel{Price: 100, Size: 0}) || delta.Bids[1] != (PriceLevel{Price: 99.5, Size: 2.5}) {
+		t.Fatalf("unexpected bids: %+v", delta.Bids)
+	}
+	if len(delta.Asks) != 2 || delta.Asks[0] != (PriceLevel{Price: 101.5, Size: 0}) || delta.Asks[1] != (PriceLevel{Price: 102.0, Size: 3.0}) {
+		t.Fatalf("unexpected asks: %+v", delta.Asks)
+	}
+}

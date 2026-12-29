@@ -102,6 +102,7 @@ ALLOWED_FEATURES: tuple[str, ...] = (
     "dvol_z20",
     "btc_fund_z20",
     "fund_spread_be",
+    "funding_skew_z20",
     "stable_flow_21d",
     "alt_breadth_20d",
     "qqq_ret21",
@@ -345,6 +346,9 @@ class SafeAlphaEvaluator:
             if col in features.columns and col not in RETIRED_FEATURES:
                 arr = features[col].to_numpy(dtype=float)
                 env[col] = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+            elif col == "funding_skew_z20" and "fund_spread_be" in features.columns:
+                arr = compute_funding_skew_z20(features["fund_spread_be"]).to_numpy(dtype=float)
+                env[col] = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
             else:
                 env[col] = np.zeros(n, dtype=float)
 
@@ -361,6 +365,17 @@ class SafeAlphaEvaluator:
             raise ValueError(f"unknown role: {role}")
 
         return pd.Series(out, index=features.index, dtype=float)
+
+
+def compute_funding_skew_z20(
+    fund_spread_be: pd.Series, window: int = 20, min_periods: int = 5, eps: float = 1e-12
+) -> pd.Series:
+    """Causal 20-day rolling z-score of fund_spread_be (zero lookahead)."""
+    s = pd.Series(fund_spread_be, dtype=float)
+    roll = s.rolling(window=window, min_periods=min_periods)
+    mean = roll.mean()
+    std = roll.std().clip(lower=eps)
+    return ((s - mean) / std).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
 def _make_synthetic_ohlcv(n: int = 320, seed: int = 12345) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -797,7 +812,7 @@ def pick_focus(seed: int, k: int = 6, now: float | None = None) -> list[str]:
 # (one-line formulas, six per run).
 FAMILY_ORDER = ("positioning", "macro", "micro", "vol", "trend")  # ties go to the earlier, less trend-like family
 FEATURE_FAMILY = {f: fam for fam, feats in (
-    ("positioning", ("btc_fund_z20", "fund_spread_be", "stable_flow_21d", "alt_breadth_20d")),
+    ("positioning", ("btc_fund_z20", "fund_spread_be", "funding_skew_z20", "stable_flow_21d", "alt_breadth_20d")),
     ("macro", ("qqq_ret21", "uup_ret21", "ust2y_chg_21d", "fed_rate_chg_91d")),
     ("micro", ("btc_signed_flow5", "btc_vpin_1m", "eth_vpin_1m", "pair_spread_z20", "btc_minus_eth_1d",
                "btc_minus_eth_5d")),
@@ -1155,9 +1170,9 @@ def generate_ollama_candidates(
 
 
 DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"  # owner choice 2026-12-10, run at high reasoning effort
+DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"  # Muse Ember free period ended; fallback is openrouter/free
 DEFAULT_OPENROUTER_REASONING = "high"
-# When Muse Ember is out (free quota spent, no longer free, gone), the next best free model, then any free one.
+# When Nemotron 3 Ultra is temporarily down or quota-limited, fall back to any available free model.
 OR_DAILY_CAP = 900  # the owner has 1000 free-model requests a UTC day (2026-12-12); 100 kept for hand runs
 OR_MIN_GAP_S = 4.0  # free tier: 20 requests a minute
 
@@ -1183,7 +1198,7 @@ def _or_spend(path: str | None, all_left: bool = False) -> bool:
     return True
 
 
-OPENROUTER_FALLBACKS = ("nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free")  # picked 2026-12-10
+OPENROUTER_FALLBACKS = ("openrouter/free",)
 DEFAULT_OPENROUTER_ENV_PATH = os.path.expanduser("~/.config/piquant/openrouter.env")
 
 
@@ -1367,6 +1382,8 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
 # were 7 distinct ideas at this cut).
 NOVELTY_MAX_CORR = 0.90
+QUEUE_CORR_CAP = 0.70  # reject when >= QUEUE_CORR_MAX_TWINS queued signals have |corr| > QUEUE_CORR_CAP
+QUEUE_CORR_MAX_TWINS = 2
 FLAT_MIN_STD = 0.01  # size std on the window; 7 of 83 ideas charged on the Pi moved less (all failed), a trial each
 CV_SHIFTS = 39  # shifted copies per passing overlay: p = (1 + copies at least as good) / 40, pass at p <= 0.05
 SHIFT_MIN_BARS = 60
@@ -1396,6 +1413,22 @@ def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, f
     return best, rho
 
 
+def count_correlated_twins(
+    sig: np.ndarray, queued: dict[str, np.ndarray], threshold: float = QUEUE_CORR_CAP
+) -> tuple[int, list[tuple[str, float]]]:
+    """Count queued signals whose |correlation| with sig strictly exceeds threshold."""
+    a = np.asarray(sig, dtype=float)
+    flat_a = a.std() < 1e-12
+    hits: list[tuple[str, float]] = []
+    for expr, b in queued.items():
+        b_arr = np.asarray(b, dtype=float)
+        flat_b = b_arr.std() < 1e-12
+        r = float(flat_a and flat_b) if flat_a or flat_b else abs(float(np.corrcoef(a, b_arr)[0, 1]))
+        if np.isfinite(r) and r > threshold:
+            hits.append((expr, r))
+    return len(hits), hits
+
+
 def free_gate(expr: str, features: pd.DataFrame, queued_sigs: dict[str, np.ndarray],
               paper_sigs: dict[str, np.ndarray], trend_arr: np.ndarray,
               role: str = "overlay") -> tuple[str, pd.Series | None]:
@@ -1416,6 +1449,11 @@ def free_gate(expr: str, features: pd.DataFrame, queued_sigs: dict[str, np.ndarr
     twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
     if rho >= NOVELTY_MAX_CORR:
         return f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}", sig
+    n_corr, corr_hits = count_correlated_twins(sig.to_numpy(), queued_sigs, threshold=QUEUE_CORR_CAP)
+    if n_corr >= QUEUE_CORR_MAX_TWINS:
+        top_expr, top_rho = max(corr_hits, key=lambda kv: kv[1])
+        return (f"QUEUE_CORR_CAP: {n_corr} queued signals have |corr| > {QUEUE_CORR_CAP:.2f} "
+                f"(max {top_rho:.3f} with {top_expr[:60]})"), sig
     twin_q, rho_q = closest_twin(sig.to_numpy(), paper_sigs)  # a variant of a paper-tested idea adds nothing
     if rho_q >= QUEUE_TWIN_MAX_CORR:
         return f"QUEUE_TWIN_GATE: signal corr {rho_q:.3f} with paper-queued {twin_q[:80]}", sig
@@ -1659,6 +1697,7 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
     # Build unified causal features on full history then slice to avoid edge warm-up distortion
     full_eth_aligned = full["ETH"].reindex(full["BTC"].index).ffill()
     features_full = FS.build_unified_features(full["BTC"], full_eth_aligned, multimodal=mm_df)
+    features_full["funding_skew_z20"] = compute_funding_skew_z20(features_full["fund_spread_be"])
     features_sub = features_full.reindex(btc_sub.index)
 
     f = {c: load_funding(f"{c}USDT") for c in ("BTC", "ETH")}
@@ -1676,10 +1715,12 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
     # Untraded-coin test: the same formula with each pair's first coin in BTC's place and its second in ETH's.
     # The committed files end 2025-06-30, so they cannot hold holdout days.
     def _pair(a: pd.DataFrame, b: pd.DataFrame) -> dict[str, Any]:
+        pf = FS.build_unified_features(a, b.reindex(a.index).ffill(), multimodal=mm_df)
+        pf["funding_skew_z20"] = compute_funding_skew_z20(pf["fund_spread_be"])
         return {
             "btc": a.reindex(btc_sub.index).ffill(),
             "eth": b.reindex(btc_sub.index).ffill(),
-            "features": FS.build_unified_features(a, b.reindex(a.index).ffill(), multimodal=mm_df).reindex(btc_sub.index),
+            "features": pf.reindex(btc_sub.index),
             "base": [(0.5 * (pd.Series(S35.coherence_positions(df, lev=1.0), index=df.index)
                              + pd.Series(S40.r3_fastexit_qd_positions(df, lev=1.0), index=df.index))
                       ).reindex(btc_sub.index).fillna(0.0) for df in (a, b)],

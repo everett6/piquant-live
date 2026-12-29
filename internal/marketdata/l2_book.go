@@ -91,8 +91,9 @@ func (b *L2OrderBook) SetSnapshot(lastUpdateID uint64, bids, asks []PriceLevel) 
 
 	// Copy top BookDepth bids
 	b.NumBids = 0
-	for i := 0; i < len(bids) && i < BookDepth; i++ {
-		if bids[i].Price > 0 && bids[i].Size > 0 {
+	for i := 0; i < len(bids) && b.NumBids < BookDepth; i++ {
+		p, s := bids[i].Price, bids[i].Size
+		if p > 0 && !math.IsNaN(p) && !math.IsInf(p, 0) && s > 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
 			b.Bids[b.NumBids] = bids[i]
 			b.NumBids++
 		}
@@ -100,11 +101,17 @@ func (b *L2OrderBook) SetSnapshot(lastUpdateID uint64, bids, asks []PriceLevel) 
 
 	// Copy top BookDepth asks
 	b.NumAsks = 0
-	for i := 0; i < len(asks) && i < BookDepth; i++ {
-		if asks[i].Price > 0 && asks[i].Size > 0 {
+	for i := 0; i < len(asks) && b.NumAsks < BookDepth; i++ {
+		p, s := asks[i].Price, asks[i].Size
+		if p > 0 && !math.IsNaN(p) && !math.IsInf(p, 0) && s > 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
 			b.Asks[b.NumAsks] = asks[i]
 			b.NumAsks++
 		}
+	}
+
+	// Flag resync if snapshot is crossed
+	if b.NumBids > 0 && b.NumAsks > 0 && b.Bids[0].Price >= b.Asks[0].Price {
+		b.NeedsSync = true
 	}
 }
 
@@ -174,7 +181,7 @@ func (b *L2OrderBook) flagGap() {
 // descending: true for bids (highest price at index 0), false for asks (lowest price at index 0).
 func (b *L2OrderBook) applyLevel(levels *[BookDepth]PriceLevel, count *int, update PriceLevel, descending bool) {
 	if math.IsNaN(update.Price) || math.IsInf(update.Price, 0) || update.Price <= 0 ||
-		math.IsNaN(update.Size) || math.IsInf(update.Size, 0) {
+		math.IsNaN(update.Size) || math.IsInf(update.Size, 0) || update.Size < 0 {
 		return
 	}
 
@@ -188,7 +195,7 @@ func (b *L2OrderBook) applyLevel(levels *[BookDepth]PriceLevel, count *int, upda
 	}
 
 	// Delete level if size is 0
-	if update.Size <= 0 {
+	if update.Size == 0 {
 		if idx >= 0 {
 			copy(levels[idx:], levels[idx+1:n])
 			levels[n-1] = PriceLevel{}

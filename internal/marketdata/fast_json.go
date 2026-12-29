@@ -2,6 +2,7 @@ package marketdata
 
 import (
 	"bytes"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -589,7 +590,7 @@ func FastParseDepth20(payload []byte, out *OrderBookDelta) bool {
 						if out.NumBids < BookDepth {
 							p, okP := parseFastFloat(pBytes)
 							s, okS := parseFastFloat(sBytes)
-							if okP && okS {
+							if okP && okS && p > 0 && !math.IsNaN(p) && !math.IsInf(p, 0) && s >= 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
 								out.BidsStorage[out.NumBids] = PriceLevel{Price: p, Size: s}
 								out.NumBids++
 							}
@@ -643,7 +644,7 @@ func FastParseDepth20(payload []byte, out *OrderBookDelta) bool {
 						if out.NumAsks < BookDepth {
 							p, okP := parseFastFloat(pBytes)
 							s, okS := parseFastFloat(sBytes)
-							if okP && okS {
+							if okP && okS && p > 0 && !math.IsNaN(p) && !math.IsInf(p, 0) && s >= 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
 								out.AsksStorage[out.NumAsks] = PriceLevel{Price: p, Size: s}
 								out.NumAsks++
 							}
@@ -740,12 +741,14 @@ func FastParseTrade(payload []byte, symbol *string, price *float64, qty *float64
 				}
 			}
 		case "q":
-			if q, ok := parseFastFloat(val); ok {
-				parsedQty = q
-				foundQty = true
-				if qty != nil {
-					*qty = q
-				}
+			q, ok := parseFastFloat(val)
+			if !ok {
+				return false
+			}
+			parsedQty = q
+			foundQty = true
+			if qty != nil {
+				*qty = q
 			}
 		case "T":
 			if tradeTime != nil {
@@ -769,5 +772,6 @@ func FastParseTrade(payload []byte, symbol *string, price *float64, qty *float64
 		}
 	}
 
-	return foundPrice && parsedPrice > 0 && (!foundQty || parsedQty > 0)
+	return foundPrice && parsedPrice > 0 && !math.IsNaN(parsedPrice) && !math.IsInf(parsedPrice, 0) &&
+		(!foundQty || (parsedQty > 0 && !math.IsNaN(parsedQty) && !math.IsInf(parsedQty, 0)))
 }

@@ -181,7 +181,8 @@ def test_llamacpp_and_ollama_fallback_dry_run_synth_end_to_end(tmp_path, monkeyp
     assert summary["evaluated"] == 4
     assert summary["llamacpp_note"] is not None
     assert summary["ollama_note"] is not None
-    assert summary["n_trials_total"] == AD.INITIAL_TRIALS + 4
+    charged = sum(1 for r in summary["results"] if not (r["reject_reason"] or "").startswith("QUEUE_CORR_CAP:"))
+    assert summary["n_trials_total"] == AD.INITIAL_TRIALS + charged
     assert os.path.exists(state_p)
     assert os.path.exists(shadow_p)
     assert os.path.exists(log_p)
@@ -411,7 +412,7 @@ def test_latency_profile_prompt_and_turnover_gate():
 
 def test_retired_features_are_closed_to_new_ideas_and_read_as_zero_in_old_ones():
     # micro_* is fitted on 2020-2024 next-day outcomes; none of the five exists in the Pi's nightly CSV.
-    assert len(AD.ALLOWED_FEATURES) == 29 and set(AD.RETIRED_FEATURES) == set(FS.EXTRA_MULTIMODAL_COLS)
+    assert len(AD.ALLOWED_FEATURES) == 30 and set(AD.RETIRED_FEATURES) == set(FS.EXTRA_MULTIMODAL_COLS)
     p = AD._build_alpha_prompt(4)
     for col in AD.RETIRED_FEATURES:
         assert col not in p
@@ -692,7 +693,7 @@ def test_openrouter_sends_muse_ember_at_high_effort_with_a_zero_price_cap_and_re
     monkeypatch.setattr(AD.urllib.request, "urlopen", urlopen)
     assert AD.generate_openrouter_candidates(1, api_key="sk-or-test") == (["tanh(dvol_z20)"], None)
     body = sent[0]
-    assert body["model"] == "meta/muse-ember-1.1:free" and body["reasoning"] == {"effort": "high"}
+    assert body["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free" and body["reasoning"] == {"effort": "high"}
     assert body["provider"]["max_price"] == {"prompt": 0, "completion": 0}
     exprs, note = AD.generate_openrouter_candidates(1, api_key="sk-or-test", model="meta/muse-ember")
     assert exprs == [] and "non-free" in note and len(sent) == 1
@@ -975,3 +976,55 @@ def test_truncated_state_hits_the_log_guard_not_a_traceback(tmp_path):
     (tmp_path / "auto_discover_log.jsonl").write_text("")
     st = AD._load_state(str(tmp_path / "auto_discover_state.json"))
     assert st["n_trials"] == AD.INITIAL_TRIALS
+
+
+def test_funding_skew_z20_allowed_positioned_and_causal():
+    assert "funding_skew_z20" in AD.ALLOWED_FEATURES
+    assert AD.FEATURE_FAMILY["funding_skew_z20"] == "positioning"
+    idx = pd.date_range("2024-01-01", periods=60, freq="1D", tz="UTC")
+    rng = np.random.default_rng(7)
+    base = pd.Series(rng.normal(0.0, 2.0, size=60), index=idx)
+    shocked = base.copy()
+    shocked.iloc[30:] = shocked.iloc[30:] + 50.0
+
+    z1 = AD.compute_funding_skew_z20(base)
+    z2 = AD.compute_funding_skew_z20(shocked)
+    assert np.all(np.isfinite(z1.to_numpy()))
+    assert np.allclose(z1.iloc[:30].to_numpy(), z2.iloc[:30].to_numpy(), atol=1e-12, rtol=1e-12)
+    assert z1.iloc[:4].eq(0.0).all()
+
+    s1 = AD.SafeAlphaEvaluator.evaluate("funding_skew_z20", pd.DataFrame({"fund_spread_be": base}))
+    s2 = AD.SafeAlphaEvaluator.evaluate("funding_skew_z20", pd.DataFrame({"fund_spread_be": shocked}))
+    assert np.allclose(s1.iloc[:30].to_numpy(), s2.iloc[:30].to_numpy(), atol=1e-12, rtol=1e-12)
+    ok, msg = AD.check_causality_sandbox("funding_skew_z20")
+    assert ok, msg
+
+
+def test_queue_corr_cap_rejects_third_correlated_signal_allows_two_or_orthogonal():
+    assert AD.NOVELTY_MAX_CORR == 0.90
+    assert AD.QUEUE_CORR_CAP == 0.70
+    assert AD.QUEUE_CORR_MAX_TWINS == 2
+
+    rng = np.random.default_rng(11)
+    n = 300
+    idx = pd.date_range("2024-01-01", periods=n, freq="1D", tz="UTC")
+    x = rng.normal(0.0, 1.0, size=n)
+    orth = rng.normal(0.0, 1.0, size=n)
+    # Candidate is ~0.80 correlated with x (below NOVELTY_MAX_CORR=0.90, above QUEUE_CORR_CAP=0.70)
+    cand_feat = 0.8 * x + 0.6 * rng.normal(0.0, 1.0, size=n)
+    features = pd.DataFrame({"btc_ret1": cand_feat, "eth_ret5": orth}, index=idx)
+    cand_sig = AD.SafeAlphaEvaluator.evaluate("btc_ret1", features).to_numpy()
+    # Two distinct queued signals each correlated > 0.70 and < 0.90 with cand_sig
+    q1 = 0.85 * cand_sig + 0.52 * rng.normal(0.0, cand_sig.std(), size=n)
+    q2 = -0.82 * cand_sig + 0.57 * rng.normal(0.0, cand_sig.std(), size=n)
+    trend = np.sin(np.linspace(0, 40, n))
+
+    # 1 correlated twin -> allowed
+    r1, _ = AD.free_gate("btc_ret1", features, {"q1": q1}, {}, trend)
+    assert not r1.startswith("QUEUE_CORR_CAP"), r1
+    # 2 correlated twins -> rejected by QUEUE_CORR_CAP
+    r2, _ = AD.free_gate("btc_ret1", features, {"q1": q1, "q2": q2}, {}, trend)
+    assert r2.startswith("QUEUE_CORR_CAP:"), r2
+    # Orthogonal signal against the same 2 queued signals -> allowed
+    r_orth, _ = AD.free_gate("eth_ret5", features, {"q1": q1, "q2": q2}, {}, trend)
+    assert not r_orth.startswith("QUEUE_CORR_CAP"), r_orth

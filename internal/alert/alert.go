@@ -5,17 +5,26 @@
 //	PIQUANT_SMTP_PASS=<16-character Gmail app password>
 //	PIQUANT_ALERT_TO=you@gmail.com        (optional; defaults to PIQUANT_SMTP_USER)
 //	PIQUANT_SMTP_ADDR=smtp.gmail.com:587  (optional)
+//	ALERT_WEBHOOK_URL=https://...         (optional; JSON POST sink)
+//	TELEGRAM_BOT_TOKEN=...                (optional; Telegram Bot API sink)
+//	TELEGRAM_CHAT_ID=...                  (optional; required with TELEGRAM_BOT_TOKEN)
 //
 // Without the file every alert is still printed to the log, so nothing is lost before the owner sets it up.
 package alert
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
+	"net/http"
 	"net/smtp"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,13 +38,22 @@ func DefaultEnvPath() string {
 	return filepath.Join(home, ".config", "piquant", "alert.env")
 }
 
-// Config is the SMTP setup.
+// Config is the alert sink setup (SMTP, optional Webhook, optional Telegram).
 type Config struct {
 	User, Pass, To, Addr string
+	WebhookURL           string
+	TelegramBotToken     string
+	TelegramChatID       string
 }
 
-// Configured reports whether email can be sent.
-func (c Config) Configured() bool { return c.User != "" && c.Pass != "" }
+func (c Config) smtpConfigured() bool     { return c.User != "" && c.Pass != "" }
+func (c Config) webhookConfigured() bool  { return c.WebhookURL != "" }
+func (c Config) telegramConfigured() bool { return c.TelegramBotToken != "" && c.TelegramChatID != "" }
+
+// Configured reports whether any alert sink can be sent.
+func (c Config) Configured() bool {
+	return c.smtpConfigured() || c.webhookConfigured() || c.telegramConfigured()
+}
 
 // LoadEnv reads KEY=VALUE lines (# comments and blank lines ignored; quotes stripped). A missing file gives an
 // empty config and no error.
@@ -69,6 +87,12 @@ func LoadEnv(path string) (Config, error) {
 			c.To = v
 		case "PIQUANT_SMTP_ADDR":
 			c.Addr = v
+		case "ALERT_WEBHOOK_URL":
+			c.WebhookURL = v
+		case "TELEGRAM_BOT_TOKEN":
+			c.TelegramBotToken = v
+		case "TELEGRAM_CHAT_ID":
+			c.TelegramChatID = v
 		}
 	}
 	if c.To == "" {
@@ -84,22 +108,30 @@ type Alerter struct {
 	Cooldown time.Duration
 	Logf     func(format string, a ...any)
 
-	send func(addr string, a smtp.Auth, from string, to []string, msg []byte) error
-	now  func() time.Time
-	mu   sync.Mutex // protects last map and logf serialization
-	last map[string]time.Time
+	send            func(addr string, a smtp.Auth, from string, to []string, msg []byte) error
+	telegramBaseURL string // optional override for tests; defaults to https://api.telegram.org
+	now             func() time.Time
+	mu              sync.Mutex // protects last map and logf serialization
+	last            map[string]time.Time
 }
 
-// New loads the env file and returns an alerter (email off when the file is missing).
+// New loads the env file and returns an alerter (sinks off when the file is missing).
 func New(envPath, source string) *Alerter {
 	cfg, err := LoadEnv(envPath)
 	a := &Alerter{Cfg: cfg, Source: source, Cooldown: time.Hour}
 	if err != nil {
 		a.logf("[ALERT] cannot read %s: %v (email off)", envPath, err)
 	}
-	if cfg.Configured() {
+	if cfg.smtpConfigured() {
 		a.logf("[ALERT] email alerts on (to %s)", maskEmail(cfg.To))
-	} else {
+	}
+	if cfg.webhookConfigured() {
+		a.logf("[ALERT] webhook alerts on")
+	}
+	if cfg.telegramConfigured() {
+		a.logf("[ALERT] telegram alerts on")
+	}
+	if !cfg.Configured() {
 		a.logf("[ALERT] email not configured (%s missing or incomplete); alerts go to the log only", envPath)
 	}
 	return a
@@ -153,7 +185,7 @@ func (a *Alerter) Send(key, subject, body string) bool {
 	}
 	go func() {
 		if err := a.deliver(subj, body, now); err != nil {
-			a.logf("[ALERT] email failed: %v", err)
+			a.logf("[ALERT] delivery failed: %v", err)
 			a.mu.Lock()
 			if a.last[key].Equal(now) {
 				delete(a.last, key)
@@ -200,6 +232,39 @@ func (a *Alerter) SendNow(subject, body string) error {
 }
 
 func (a *Alerter) deliver(subject, body string, at time.Time) error {
+	var errs []error
+	succeeded := 0
+	if a.Cfg.smtpConfigured() {
+		if err := a.deliverSMTP(subject, body, at); err != nil {
+			a.logf("[ALERT] email failed: %v", err)
+			errs = append(errs, fmt.Errorf("email: %w", err))
+		} else {
+			succeeded++
+		}
+	}
+	if a.Cfg.webhookConfigured() {
+		if err := a.deliverWebhook(subject, body, at); err != nil {
+			a.logf("[ALERT] webhook failed: %v", err)
+			errs = append(errs, fmt.Errorf("webhook: %w", err))
+		} else {
+			succeeded++
+		}
+	}
+	if a.Cfg.telegramConfigured() {
+		if err := a.deliverTelegram(subject, body); err != nil {
+			a.logf("[ALERT] telegram failed: %v", err)
+			errs = append(errs, fmt.Errorf("telegram: %w", err))
+		} else {
+			succeeded++
+		}
+	}
+	if succeeded == 0 && len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+func (a *Alerter) deliverSMTP(subject, body string, at time.Time) error {
 	host := a.Cfg.Addr
 	if i := strings.LastIndex(host, ":"); i >= 0 {
 		host = host[:i]
@@ -216,6 +281,58 @@ func (a *Alerter) deliver(subject, body string, at time.Time) error {
 		send = sendMailWithTimeout // bounded dial/read/write deadlines so WiFi drops never hang
 	}
 	return send(a.Cfg.Addr, smtp.PlainAuth("", a.Cfg.User, a.Cfg.Pass, host), a.Cfg.User, rcpts, msg)
+}
+
+func (a *Alerter) deliverWebhook(subject, body string, at time.Time) error {
+	payload := struct {
+		Subject string `json:"subject"`
+		Body    string `json:"body"`
+		SentAt  string `json:"sent_at"`
+	}{
+		Subject: subject,
+		Body:    body,
+		SentAt:  at.UTC().Format(time.RFC3339),
+	}
+	return postJSON(a.Cfg.WebhookURL, payload)
+}
+
+func (a *Alerter) deliverTelegram(subject, body string) error {
+	base := a.telegramBaseURL
+	if base == "" {
+		base = "https://api.telegram.org"
+	}
+	url := fmt.Sprintf("%s/bot%s/sendMessage", strings.TrimRight(base, "/"), a.Cfg.TelegramBotToken)
+	payload := struct {
+		ChatID string `json:"chat_id"`
+		Text   string `json:"text"`
+	}{
+		ChatID: a.Cfg.TelegramChatID,
+		Text:   subject + "\n\n" + body,
+	}
+	return postJSON(url, payload)
+}
+
+func postJSON(targetURL string, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(targetURL, "application/json", bytes.NewReader(data))
+	if err != nil {
+		// Unwrap *url.Error so Telegram bot tokens and webhook secret paths/queries never leak into logs.
+		var ue *url.Error
+		if errors.As(err, &ue) && ue.Err != nil {
+			return fmt.Errorf("request failed: %w", ue.Err)
+		}
+		return errors.New("request failed")
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func sendMailWithTimeout(addr string, auth smtp.Auth, from string, to []string, msg []byte) error {

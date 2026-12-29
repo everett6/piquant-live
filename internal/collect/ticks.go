@@ -32,7 +32,8 @@ type TickConfig struct {
 
 // TradeRow is one trade. Side is the TAKER side ("b" = buyer lifted the ask).
 type TradeRow struct {
-	T    int64   `json:"t"` // exchange time, unix ms
+	T    int64   `json:"t"`            // exchange time, unix ms
+	Lt   int64   `json:"lt,omitempty"` // local receive time, unix ms
 	P    float64 `json:"p"`
 	S    float64 `json:"s"`
 	Side string  `json:"side"`
@@ -50,16 +51,21 @@ type BookRow struct {
 // TickStatus is written to <dir>/ticks_status.json every flush. Per-venue maps are keyed by venue name,
 // per-stream maps by store key (BTC-USD, binanceus-BTCUSDT, kraken-BTC-USD, ...).
 type TickStatus struct {
-	UpdatedAt  time.Time         `json:"updated_at"`
-	Connected  map[string]bool   `json:"connected"`
-	Level2     bool              `json:"level2"` // Coinbase level2_batch accepted
-	Reconnects map[string]int    `json:"reconnects"`
-	Trades     map[string]int64  `json:"trades"`
-	BookRows   map[string]int64  `json:"book_rows"`
-	TradeGaps  map[string]int64  `json:"trade_id_gaps"`
-	LastTrade  map[string]int64  `json:"last_trade_ms"`
-	Paused     bool              `json:"writing_paused"`
-	LastError  map[string]string `json:"last_error,omitempty"`
+	UpdatedAt    time.Time         `json:"updated_at"`
+	Connected    map[string]bool   `json:"connected"`
+	Level2       bool              `json:"level2"` // Coinbase level2_batch accepted
+	Reconnects   map[string]int    `json:"reconnects"`
+	Trades       map[string]int64  `json:"trades"`
+	BookRows     map[string]int64  `json:"book_rows"`
+	TradeGaps    map[string]int64  `json:"trade_id_gaps"`
+	LastTrade    map[string]int64  `json:"last_trade_ms"`
+	BadTrades    map[string]int64  `json:"bad_trades,omitempty"`
+	DupTrades    map[string]int64  `json:"dup_trades,omitempty"`
+	BadTime      map[string]int64  `json:"bad_time,omitempty"`
+	BadLevels    map[string]int64  `json:"bad_levels,omitempty"`
+	CrossedBooks map[string]int64  `json:"crossed_books,omitempty"`
+	Paused       bool              `json:"writing_paused"`
+	LastError    map[string]string `json:"last_error,omitempty"`
 }
 
 type l2Book struct {
@@ -125,7 +131,8 @@ func NewTickRecorder(cfg TickConfig) (*TickRecorder, error) {
 		book: map[string]*l2Book{}, lastID: map[string]int64{}, idUnconfirmed: map[string]bool{},
 		status: TickStatus{Connected: map[string]bool{}, Reconnects: map[string]int{}, Trades: map[string]int64{},
 			BookRows: map[string]int64{}, TradeGaps: map[string]int64{}, LastTrade: map[string]int64{},
-			LastError: map[string]string{}}}
+			BadTrades: map[string]int64{}, DupTrades: map[string]int64{}, BadTime: map[string]int64{},
+			BadLevels: map[string]int64{}, CrossedBooks: map[string]int64{}, LastError: map[string]string{}}}
 	if len(cfg.Products) > 0 {
 		r.venues = append(r.venues, &tickVenue{name: "coinbase", url: cfg.Endpoint, subs: coinbaseSubs,
 			handle: (*TickRecorder).HandleMessage, keys: cfg.Products})
@@ -266,7 +273,13 @@ func (r *TickRecorder) streamOnce(ctx context.Context, v *tickVenue) error {
 // addTrade stores one trade for a stream key and tracks trade-id gaps.
 func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side string, id int64) error {
 	st, ok := r.trades[key]
-	if !ok || !goodNum(p) || !goodNum(s) || id < 0 {
+	if !ok {
+		return nil
+	}
+	if !goodNum(p) || !goodNum(s) || id < 0 {
+		r.mu.Lock()
+		r.status.BadTrades[key]++
+		r.mu.Unlock()
 		return nil
 	}
 	r.mu.Lock()
@@ -285,6 +298,7 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 			delete(r.idUnconfirmed, key)
 		}
 		if id <= last || diff > 1e9 {
+			r.status.DupTrades[key]++
 			r.mu.Unlock()
 			return nil
 		}
@@ -307,7 +321,7 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 	if paused {
 		return nil
 	}
-	return st.Add(t, TradeRow{T: t.UnixMilli(), P: p, S: s, Side: side, ID: id})
+	return st.Add(t, TradeRow{T: t.UnixMilli(), Lt: time.Now().UnixMilli(), P: p, S: s, Side: side, ID: id})
 }
 
 // setBook replaces a stream's book with a full snapshot. periodic marks venues that stream whole top-N
@@ -315,32 +329,47 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 func (r *TickRecorder) setBook(key string, bids, asks map[float64]float64, periodic bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if b, ok := r.book[key]; ok {
-		upd := 0
-		if periodic && b.ready {
-			upd = b.upd + 1
-		} else if periodic {
-			upd = 1
-		}
-		b.bids, b.asks, b.ready, b.crossed, b.upd = bids, asks, true, false, upd
+	b, ok := r.book[key]
+	if !ok {
+		return
 	}
+	if len(bids) > 0 && len(asks) > 0 {
+		bestBid := topN(bids, 1, true)[0][0]
+		bestAsk := topN(asks, 1, false)[0][0]
+		if bestBid >= bestAsk {
+			b.ready = false
+			b.crossed = true
+			r.status.CrossedBooks[key]++
+			log.Printf("[TICKS] %s book snapshot crossed (bid %v >= ask %v): rejected", key, bestBid, bestAsk)
+			return
+		}
+	}
+	upd := 0
+	if periodic && b.ready {
+		upd = b.upd + 1
+	} else if periodic {
+		upd = 1
+	}
+	b.bids, b.asks, b.ready, b.crossed, b.upd = bids, asks, true, false, upd
 }
 
-// applyLevel sets (or deletes, when s <= 0) one price level of a ready book. Caller holds r.mu.
-func (b *l2Book) applyLevel(bid bool, p, s float64) {
-	if !goodNum(p) || math.IsNaN(s) || math.IsInf(s, 0) {
-		return
+// applyLevel sets (or deletes, when s == 0) one price level of a ready book.
+// It returns false when price or size is invalid. Caller holds r.mu.
+func (b *l2Book) applyLevel(bid bool, p, s float64) bool {
+	if !goodNum(p) || math.IsNaN(s) || math.IsInf(s, 0) || s < 0 {
+		return false
 	}
 	side := b.asks
 	if bid {
 		side = b.bids
 	}
-	if s <= 0 {
+	if s == 0 {
 		delete(side, p)
 	} else {
 		side[p] = s
 	}
 	b.upd++
+	return true
 }
 
 // truncate keeps only the best n levels of one side (venues that stream a fixed depth expect this).
@@ -364,8 +393,13 @@ func goodNum(x float64) bool { return x > 0 && !math.IsInf(x, 0) }
 
 // venueTime keeps an exchange timestamp unless it is far from our clock, which only a corrupt message does;
 // such a time would open a stray day file (year 1970 or 292278994).
-func venueTime(t, now time.Time) time.Time {
+func (r *TickRecorder) venueTime(key string, t, now time.Time) time.Time {
 	if d := t.Sub(now); d > 10*time.Minute || d < -10*time.Minute {
+		if _, ok := r.trades[key]; ok {
+			r.mu.Lock()
+			r.status.BadTime[key]++
+			r.mu.Unlock()
+		}
 		return now
 	}
 	return t
@@ -430,11 +464,21 @@ func (r *TickRecorder) HandleMessage(raw []byte, now time.Time) error {
 		}
 		t := now
 		if et, err := time.Parse(time.RFC3339Nano, m.Time); err == nil {
-			t = venueTime(et, now)
+			t = r.venueTime(m.ProductID, et, now)
 		}
-		side := "b" // Coinbase reports the maker side; the taker is the opposite
-		if m.Side == "buy" {
-			side = "s"
+		var side string
+		switch m.Side {
+		case "buy":
+			side = "s" // Coinbase reports the maker side; the taker is the opposite
+		case "sell":
+			side = "b"
+		default:
+			if _, ok := r.trades[m.ProductID]; ok {
+				r.mu.Lock()
+				r.status.BadTrades[m.ProductID]++
+				r.mu.Unlock()
+			}
+			return nil
 		}
 		return r.addTrade(m.ProductID, t, p, s, side, m.TradeID)
 	case "snapshot":
@@ -450,10 +494,20 @@ func (r *TickRecorder) HandleMessage(raw []byte, now time.Time) error {
 			return nil
 		}
 		for _, c := range m.Changes {
+			var bid bool
+			switch c[0] {
+			case "buy":
+				bid = true
+			case "sell":
+				bid = false
+			default:
+				r.status.BadLevels[m.ProductID]++
+				continue
+			}
 			p, err1 := strconv.ParseFloat(c[1], 64)
 			s, err2 := strconv.ParseFloat(c[2], 64)
-			if err1 == nil && err2 == nil {
-				b.applyLevel(c[0] == "buy", p, s)
+			if err1 != nil || err2 != nil || !b.applyLevel(bid, p, s) {
+				r.status.BadLevels[m.ProductID]++
 			}
 		}
 	case "error":
@@ -506,7 +560,7 @@ func (r *TickRecorder) handleBinance(raw []byte, now time.Time) error {
 		}
 		t := now
 		if m.Data.T > 0 {
-			t = venueTime(time.UnixMilli(m.Data.T), now)
+			t = r.venueTime(key, time.UnixMilli(m.Data.T), now)
 		}
 		return r.addTrade(key, t, p, s, side, m.Data.ID)
 	case strings.HasPrefix(kind, "depth"):
@@ -566,15 +620,26 @@ func (r *TickRecorder) handleKraken(raw []byte, now time.Time) error {
 			return nil // the last trades again after each subscribe: stored already or from before we ran
 		}
 		for _, d := range m.Data {
+			key := krakenKey(d.Symbol)
 			t := now
 			if et, err := time.Parse(time.RFC3339Nano, d.Timestamp); err == nil {
-				t = venueTime(et, now)
+				t = r.venueTime(key, et, now)
 			}
-			side := "b"
-			if d.Side == "sell" {
+			var side string
+			switch d.Side {
+			case "buy":
+				side = "b"
+			case "sell":
 				side = "s"
+			default:
+				if _, ok := r.trades[key]; ok {
+					r.mu.Lock()
+					r.status.BadTrades[key]++
+					r.mu.Unlock()
+				}
+				continue
 			}
-			if err := r.addTrade(krakenKey(d.Symbol), t, d.Price, d.Qty, side, d.TradeID); err != nil {
+			if err := r.addTrade(key, t, d.Price, d.Qty, side, d.TradeID); err != nil {
 				return err
 			}
 		}
@@ -602,10 +667,14 @@ func (r *TickRecorder) handleKraken(raw []byte, now time.Time) error {
 				return fmt.Errorf("%s book crossed (an update was lost): resubscribing", key)
 			} else if ok && b.ready {
 				for _, l := range d.Bids {
-					b.applyLevel(true, l.Price, l.Qty)
+					if !b.applyLevel(true, l.Price, l.Qty) {
+						r.status.BadLevels[key]++
+					}
 				}
 				for _, l := range d.Asks {
-					b.applyLevel(false, l.Price, l.Qty)
+					if !b.applyLevel(false, l.Price, l.Qty) {
+						r.status.BadLevels[key]++
+					}
 				}
 				truncate(b.bids, r.cfg.Depth, true) // levels pushed past the subscribed depth are not deleted by Kraken
 				truncate(b.asks, r.cfg.Depth, false)
@@ -640,6 +709,7 @@ func topN(levels map[float64]float64, n int, bids bool) [][2]float64 {
 
 func (r *TickRecorder) snapshotBooks(now time.Time) {
 	type pending struct {
+		key string
 		st  *dailyStore
 		row BookRow
 	}
@@ -653,17 +723,20 @@ func (r *TickRecorder) snapshotBooks(now time.Time) {
 			bids, asks := topN(b.bids, r.cfg.Depth, true), topN(b.asks, r.cfg.Depth, false)
 			if bids[0][0] >= asks[0][0] { // no sequence numbers or checksums to catch a lost update earlier
 				b.ready, b.crossed = false, true
+				r.status.CrossedBooks[k]++
 				log.Printf("[TICKS] %s book crossed (bid %v >= ask %v): not written, resubscribing", k, bids[0][0], asks[0][0])
 				continue
 			}
-			rows = append(rows, pending{r.books[k], BookRow{T: now.UnixMilli(), B: bids, A: asks, Upd: b.upd}})
+			rows = append(rows, pending{k, r.books[k], BookRow{T: now.UnixMilli(), B: bids, A: asks, Upd: b.upd}})
 			b.upd = 0
 			r.status.BookRows[k]++
 		}
 	}
 	r.mu.Unlock()
 	for _, x := range rows {
-		_ = x.st.Add(now, x.row)
+		if err := x.st.Add(now, x.row); err != nil {
+			log.Printf("[TICKS] write book %s: %v", x.key, err)
+		}
 	}
 }
 

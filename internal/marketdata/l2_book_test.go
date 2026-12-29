@@ -176,3 +176,72 @@ func TestHole43_L2BookNaNProtection(t *testing.T) {
 		t.Fatalf("Hole 43 failed: Spread() returned invalid value: %v", spread)
 	}
 }
+
+func TestL2OrderBookSetSnapshotSanitizesAndFlagsCrossed(t *testing.T) {
+	book := NewL2OrderBook("BTCUSDT")
+	bids := []PriceLevel{
+		{Price: math.NaN(), Size: 1.0},
+		{Price: math.Inf(1), Size: 1.0},
+		{Price: -10.0, Size: 1.0},
+		{Price: 100.0, Size: 0.0},
+		{Price: 100.0, Size: -2.0},
+		{Price: 100.0, Size: math.NaN()},
+		{Price: 100.0, Size: math.Inf(1)},
+		{Price: 100.0, Size: 1.5},
+	}
+	asks := []PriceLevel{
+		{Price: 0.0, Size: 1.0},
+		{Price: math.Inf(-1), Size: 1.0},
+		{Price: 101.0, Size: math.Inf(-1)},
+		{Price: 101.0, Size: 2.0},
+	}
+	book.SetSnapshot(100, bids, asks)
+
+	if book.NeedsResync() {
+		t.Fatalf("expected valid uncrossed snapshot to clear NeedsSync")
+	}
+	if book.NumBids != 1 || book.Bids[0].Price != 100.0 || book.Bids[0].Size != 1.5 {
+		t.Fatalf("unexpected sanitized bids: count=%d bids=%+v", book.NumBids, book.Bids[:book.NumBids])
+	}
+	if book.NumAsks != 1 || book.Asks[0].Price != 101.0 || book.Asks[0].Size != 2.0 {
+		t.Fatalf("unexpected sanitized asks: count=%d asks=%+v", book.NumAsks, book.Asks[:book.NumAsks])
+	}
+
+	// Crossed snapshot should set NeedsSync = true
+	book.SetSnapshot(101,
+		[]PriceLevel{{Price: 102.0, Size: 1.0}},
+		[]PriceLevel{{Price: 101.0, Size: 1.0}},
+	)
+	if !book.NeedsResync() {
+		t.Fatalf("expected NeedsSync true on crossed snapshot")
+	}
+}
+
+func TestL2OrderBookApplyLevelRejectsNegativeSize(t *testing.T) {
+	book := NewL2OrderBook("BTCUSDT")
+	book.SetSnapshot(100,
+		[]PriceLevel{{Price: 100.0, Size: 1.5}},
+		[]PriceLevel{{Price: 101.0, Size: 2.0}},
+	)
+
+	delta := OrderBookDelta{
+		U:  101,
+		u:  101,
+		pu: 100,
+		Bids: []PriceLevel{
+			{Price: 100.0, Size: -0.5},
+		},
+		Asks: []PriceLevel{
+			{Price: 101.0, Size: -1.0},
+		},
+	}
+	if !book.ApplyDelta(delta) {
+		t.Fatalf("expected ApplyDelta to succeed while ignoring negative sizes")
+	}
+	if bp, bs := book.BestBid(); bp != 100.0 || bs != 1.5 {
+		t.Fatalf("expected existing bid preserved, got price=%v size=%v", bp, bs)
+	}
+	if ap, as := book.BestAsk(); ap != 101.0 || as != 2.0 {
+		t.Fatalf("expected existing ask preserved, got price=%v size=%v", ap, as)
+	}
+}
