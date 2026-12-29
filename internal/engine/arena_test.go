@@ -109,3 +109,21 @@ func BenchmarkEventArenaAllocFree(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkEventArenaAllocFree_Parallel(b *testing.B) {
+	arena := NewEventArena(1024)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		var i uint64
+		for pb.Next() {
+			ev := arena.Alloc()
+			if ev != nil {
+				ev.Sequence = i
+				arena.Free(ev)
+			}
+			i++
+		}
+	})
+}

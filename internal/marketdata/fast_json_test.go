@@ -191,6 +191,53 @@ func BenchmarkFastParseTrade_Combined(b *testing.B) {
 	}
 }
 
+func BenchmarkInternDynamicSymbol(b *testing.B) {
+	symBytes := []byte("pepeusdt")
+	// Warm cache so benchmark measures steady-state cache hit
+	_ = internSymbol(symBytes)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if s := internSymbol(symBytes); s != "PEPEUSDT" {
+			b.Fatalf("unexpected symbol: %s", s)
+		}
+	}
+}
+
+func BenchmarkInternDynamicSymbol_Parallel(b *testing.B) {
+	symBytes := []byte("suiusdt")
+	_ = internSymbol(symBytes)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if s := internSymbol(symBytes); s != "SUIUSDT" {
+				b.Fatalf("unexpected symbol: %s", s)
+			}
+		}
+	})
+}
+
+func BenchmarkFastParseTrade_DynamicSymbol(b *testing.B) {
+	payload := []byte(`{"e":"trade","E":1672531199000,"s":"PEPEUSDT","t":1234567,"p":"0.00001234","q":"1000000","T":1672531198990,"m":true,"M":true}`)
+	var (
+		symbol       string
+		price        float64
+		qty          float64
+		tradeTime    int64
+		isBuyerMaker bool
+	)
+	// Warm cache
+	_ = FastParseTrade(payload, &symbol, &price, &qty, &tradeTime, &isBuyerMaker)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !FastParseTrade(payload, &symbol, &price, &qty, &tradeTime, &isBuyerMaker) {
+			b.Fatal("parse failed")
+		}
+	}
+}
+
 func BenchmarkStdlibJSONTrade(b *testing.B) {
 	type stdTradePayload struct {
 		Symbol    string `json:"s"`
@@ -320,5 +367,28 @@ func TestFastParseDepth20SkipsInvalidLevels(t *testing.T) {
 	}
 	if len(delta.Asks) != 2 || delta.Asks[0] != (PriceLevel{Price: 101.5, Size: 0}) || delta.Asks[1] != (PriceLevel{Price: 102.0, Size: 3.0}) {
 		t.Fatalf("unexpected asks: %+v", delta.Asks)
+	}
+}
+
+func TestInternDynamicSymbolCache(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"pepeusdt", "PEPEUSDT"},
+		{"PEPEUSDT", "PEPEUSDT"},
+		{"PePeUsDt", "PEPEUSDT"},
+		{`"suiusdt"`, "SUIUSDT"},
+		{"", ""},
+		{"éther", "ÉTHER"}, // non-ASCII falls back to strings.ToUpper
+	}
+	for _, tc := range cases {
+		if got := internSymbol([]byte(tc.in)); got != tc.want {
+			t.Errorf("internSymbol(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		// Second call should hit fast cache for ASCII inputs and still match.
+		if got := internSymbol([]byte(tc.in)); got != tc.want {
+			t.Errorf("internSymbol(%q) [cached] = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

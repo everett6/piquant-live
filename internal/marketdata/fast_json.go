@@ -6,11 +6,22 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
+const (
+	symFastCacheSize = 128
+	symFastCacheMask = symFastCacheSize - 1
+)
+
+type symCacheEntry struct {
+	upper string
+}
+
 var (
-	symCacheMu sync.RWMutex
-	symCache   = make(map[string]string, 64)
+	symFastCache [symFastCacheSize]atomic.Pointer[symCacheEntry]
+	symCacheMu   sync.RWMutex
+	symCache     = make(map[string]string, 64)
 )
 
 // internSymbol converts a byte slice into an interned string without heap allocations
@@ -56,21 +67,65 @@ func internSymbol(b []byte) string {
 	}
 }
 
+// asciiUpperHash computes an FNV-1a 32-bit hash over ASCII-uppercased bytes without allocation.
+// Returns (hash, true) if all bytes are ASCII (< 128); otherwise returns (0, false).
+func asciiUpperHash(b []byte) (uint32, bool) {
+	var h uint32 = 2166136261
+	for _, c := range b {
+		if c >= 128 {
+			return 0, false
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		h ^= uint32(c)
+		h *= 16777619
+	}
+	return h, true
+}
+
+// asciiEqualUpper reports whether ASCII bytes b, uppercased, equal the uppercase ASCII string upper.
+func asciiEqualUpper(b []byte, upper string) bool {
+	if len(b) != len(upper) {
+		return false
+	}
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != upper[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func internDynamic(b []byte) string {
-	s := string(b)
-	upper := strings.ToUpper(s)
+	// Lock-free, zero-allocation fast path for ASCII symbols.
+	h, isASCII := asciiUpperHash(b)
+	if isASCII {
+		if entry := symFastCache[h&symFastCacheMask].Load(); entry != nil && asciiEqualUpper(b, entry.upper) {
+			return entry.upper
+		}
+	}
+
+	// Slow path: preserve exact strings.ToUpper and canonical map interning semantics.
+	upper := strings.ToUpper(string(b))
 	symCacheMu.RLock()
 	interned, ok := symCache[upper]
 	symCacheMu.RUnlock()
-	if ok {
-		return interned
+	if !ok {
+		symCacheMu.Lock()
+		if interned, ok = symCache[upper]; !ok {
+			interned = upper
+			symCache[upper] = interned
+		}
+		symCacheMu.Unlock()
 	}
-	symCacheMu.Lock()
-	if interned, ok = symCache[upper]; !ok {
-		interned = upper
-		symCache[upper] = interned
+	if isASCII {
+		symFastCache[h&symFastCacheMask].Store(&symCacheEntry{upper: interned})
 	}
-	symCacheMu.Unlock()
 	return interned
 }
 
