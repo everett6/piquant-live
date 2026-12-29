@@ -168,7 +168,7 @@ if [ -d "$BACKUPS_DIR" ]; then
 
   if [ "$BACKEND" = "rclone" ]; then
     flags=(copy --fast-list --transfers 4 --update --exclude '.git/' --exclude '*.part' --exclude '*.merge')
-    for ex in "${SAFE_EX[@]}"; do flags+=(--exclude "/${ex}*"); done
+    for ex in ${SAFE_EX[@]+"${SAFE_EX[@]}"}; do flags+=(--exclude "/${ex}*"); done
     [ "$DRY" -eq 1 ] && flags+=(--dry-run)
     rclone "${flags[@]}" "$BACKUPS_DIR" "$DEST_BASE/$HOST_TAG/backups"
   else

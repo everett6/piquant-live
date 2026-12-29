@@ -39,6 +39,9 @@ def inputs(until: pd.Timestamp, csv_dir: str = "~/piquant-collect/daily_csv") ->
     eth = eth.reindex(btc.index).ffill()
     mm = MF.load_multimodal_csv(os.path.join(os.path.expanduser(csv_dir), "multimodal_1D.csv"))
     f = FS.build_unified_features(btc, eth, multimodal=_normalize_daily_df(mm) if not mm.empty else mm)
+    if "funding_skew_z20" not in f.columns and "fund_spread_be" in f.columns:
+        f = f.copy()
+        f["funding_skew_z20"] = AD.compute_funding_skew_z20(f["fund_spread_be"])
     keep = btc.index >= PX_START
     return {"BTC": btc[keep], "ETH": eth[keep]}, f.reindex(btc.index)[list(AD.FEATURE_FAMILY)][keep]
 

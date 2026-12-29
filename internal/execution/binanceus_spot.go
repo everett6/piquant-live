@@ -555,14 +555,10 @@ func isBinanceUSDefinitiveRejection(err error) bool {
 		-1121: // BAD_SYMBOL
 		return true
 	}
-	// Treat standard 4xx client/rate-limit rejections as definitive.
-	switch apiErr.status {
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
-		http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusTooManyRequests:
-		return true
-	default:
-		return false
-	}
+	// Treat ONLY explicit, known Binance definitive rejection codes as ErrOrderRejected.
+	// Unknown codes (e.g. -1007 TIMEOUT "execution status unknown"), unparsed 4xx/WAF bodies,
+	// and ambiguous 429s must stay unwrapped so LiveRouter keeps the order PENDING and reconciles.
+	return false
 }
 
 func normalizeBinanceUSSymbol(raw string) string {
