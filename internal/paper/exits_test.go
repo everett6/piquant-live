@@ -335,3 +335,22 @@ func TestHaltedEngineClosesAPositionLeftOpen(t *testing.T) {
 		t.Fatalf("halted with an open position, size %v", got)
 	}
 }
+
+// The book goes silent while trades continue: the stop must run on trade prices, but only after quietBook.
+func TestStopRunsOnTradesWhenTheBookGoesQuiet(t *testing.T) {
+	for _, c := range []struct {
+		silent time.Duration
+		price  float64
+		closed bool
+	}{{2 * quietBook, 49000, true}, {2 * quietBook, 49990, false}, {0, 49000, false}} {
+		e := newExitTestEngine(t, nil)
+		e.mu.Lock()
+		e.executeMakerFillLocked("BTCUSDT", 50000, 0.0003, "BUY", 0, "t")
+		e.getOrCreateSymbolMicro("BTCUSDT").LastDepthAt = time.Now().Add(-c.silent)
+		e.mu.Unlock()
+		e.ProcessMarketEvent(&engine.MarketEvent{Kind: 0, Price: c.price, Size: 0.01, Side: 2, Timestamp: time.Now().UnixNano()})
+		if got := e.State().Positions["BTCUSDT"].Size == 0; got != c.closed {
+			t.Errorf("silent %v price %v: closed=%v, want %v", c.silent, c.price, got, c.closed)
+		}
+	}
+}

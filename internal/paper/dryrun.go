@@ -314,6 +314,7 @@ type SelfAdaptationState struct {
 // 16-feature streaming extraction, VPIN toxicity, Kyle's Lambda, Hawkes intensity,
 // and MicrostructureCircuitBreaker so multi-asset price/depth scales never cross-contaminate.
 type SymbolMicrostructure struct {
+	LastDepthAt  time.Time              // last order-book evaluation; see stopOnQuietBook
 	bookBuf      marketdata.L2OrderBook // reusable book copy; only touched by the single market-event consumer
 	Symbol       string
 	CircuitBrk   *experiment.MicrostructureCircuitBreaker
@@ -2617,12 +2618,50 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 			e.hawkesEst.Update(ev.Timestamp, !isBuyerMaker, ev.Size)
 		}
 		e.matchMakerOrders(symbol, price, ev.Size, ev.Side, now)
+		e.stopOnQuietBook(symbol, sm, price, now)
 		return
 	}
 
 	// 4. Depth update event (ev.Kind == 1):
 	// Update order book metrics, evaluate queue dynamics and maintain resting quotes
 	e.evaluateQuotesAndGating(symbol, price, now)
+}
+
+// quietBook is how long a symbol's order book may be silent before its stops run on trade prices instead.
+const quietBook = 10 * time.Second
+
+// stopOnQuietBook applies the stop-loss and the trailing stop to a trade price. They normally run on book updates,
+// so without this a book that goes silent while trades continue leaves the position without a stop.
+func (e *DryRunEngine) stopOnQuietBook(symbol string, sm *SymbolMicrostructure, price float64, now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if sm.LastDepthAt.IsZero() {
+		sm.LastDepthAt = now // no book yet: give it the same time to arrive
+	}
+	pos := e.state.Positions[symbol]
+	if now.Sub(sm.LastDepthAt) <= quietBook || pos == nil || math.Abs(pos.Size) <= 1e-8 || pos.AvgEntryPrice <= 0 {
+		return
+	}
+	stopBps := e.cfg.StopLossBps
+	if stopBps <= 0 {
+		stopBps = 60.0
+	}
+	side := 1.0
+	if pos.Size < 0 {
+		side = -1.0
+	}
+	lossBps := side * (pos.AvgEntryPrice - price) / pos.AvgEntryPrice * 1e4
+	if lossBps > stopBps*sm.volScale() || (pos.TrailingStop > 0 && side*(price-pos.TrailingStop) <= 0) {
+		e.takerExitLocked(symbol, price, price, price, "QUIET_BOOK_STOP")
+	}
+}
+
+// volScale widens the target and the stop together (up to 2x) when the symbol is volatile.
+func (sm *SymbolMicrostructure) volScale() float64 {
+	if sm.VolVarBps > 0.40 {
+		return math.Min(2.0, math.Sqrt(sm.VolVarBps/0.40))
+	}
+	return 1.0
 }
 
 // matchMakerOrders matches active resting maker orders against observed trade prints.
@@ -2728,6 +2767,7 @@ func wholeContracts(pending, size, contract float64) float64 {
 func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, now time.Time) {
 	e.mu.Lock()
 	sm := e.getOrCreateSymbolMicro(symbol)
+	sm.LastDepthAt = now
 	if sm.MomentumTracker == nil {
 		sm.MomentumTracker = alpha.NewMomentumTracker(2000)
 	}
@@ -3581,12 +3621,9 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		if stopLossBps <= 0 {
 			stopLossBps = 60.0
 		}
-		if sm.VolVarBps > 0.40 {
-			// Scale target AND stop together so volatility never worsens the payoff ratio
-			volScale := math.Min(2.0, math.Sqrt(sm.VolVarBps/0.40))
-			baseTargetProfitBps *= volScale
-			stopLossBps *= volScale
-		}
+		// Scale target AND stop together so volatility never worsens the payoff ratio
+		baseTargetProfitBps *= sm.volScale()
+		stopLossBps *= sm.volScale()
 		roundTripFeeBps := 2.0 * e.makerFeeBps(symbol)
 		// Stop-based exits are taker orders: a breakeven stop must cover maker entry + taker exit + slippage
 		stopExitFeeBps := e.makerFeeBps(symbol) + e.cfg.TakerFeeBps + 1.0
