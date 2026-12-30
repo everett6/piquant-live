@@ -169,6 +169,18 @@ def _load_shadow_entries(shadow_path: str) -> list[dict[str, Any]]:
     ]
 
 
+def _killed_before(out_path: str, dry_run_synth: bool) -> set[tuple[str, str, str, str]]:
+    """Ideas the last saved evaluation already killed. An unreadable file stops the run: it would forget the kills."""
+    if not os.path.exists(out_path):
+        return set()
+    with open(out_path, "r", encoding="utf-8") as fh:
+        old = json.load(fh)
+    if bool(old.get("dry_run_synth")) != dry_run_synth:
+        return set()
+    return {(c.get("expr", ""), c.get("venue", ""), c.get("role", ""), c.get("admitted_at_utc", ""))
+            for c in old.get("candidates", []) if c.get("health") == "KILLED"}
+
+
 def _make_synthetic_market(entry_days: list[pd.Timestamp], seed: int = 42) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     n = 400
     btc, eth = AD._make_synthetic_ohlcv(n=n, seed=seed)
@@ -288,6 +300,12 @@ def evaluate_shadow_candidates(
                     }
                 )
             evaluated.append(rec)
+
+    # A kill is final: later good days must not bring an idea back (owner decision 2026-12-29).
+    killed = _killed_before(out_path, dry_run_synth)
+    for c in evaluated:
+        if (c["expr"], c["venue"], c["role"], c["admitted_at_utc"]) in killed:
+            c["health"] = "KILLED"
 
     health_counts = {"WARMUP": 0, "HEALTHY": 0, "DECAYING": 0, "KILLED": 0}
     for c in evaluated:

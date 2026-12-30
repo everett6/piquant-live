@@ -40,8 +40,8 @@ PiQuant is a personal crypto trading system with two parts:
 |---|---|---|
 | **Raspberry Pi 5** (wired Ethernet) | `piquant.service` | Paper engine on Binance.US spot since 2026-12-02 (`--region us`: its own Binance.US order book, 0/2 bps, 340 ms order latency). Paper market-making entries are on since 2026-11-30 (quarantine lifted by the owner, drop-in `mft-on.conf`; remove it, `daemon-reload` and restart to turn them off). The in-process 2x/1x trend ledger writes to `~/piquant-data/trend`. |
 | Pi | `piquant-collect.service` | Records Coinbase/Kraken/Binance.US trades and 1 s top-10 order books into `~/piquant-collect`. Unit copy: `deploy/piquant-collect.service`. |
-| **Desktop** | `piquant-collect` (user unit) | Collects news, candles and the carry ledger, backs up the Pi every night, mirrors the Pi's tick data to `~/piquant-backups/pi-collect`, and since 2026-11-13 records ticks and books itself as a second copy (`~/piquant-collect`). The Pi's copy is the main one. |
-| Desktop | `piquant-dryrun-30d` (user unit, not in git) | Leftover 30-day paper engine ($1000, entries and news off). Its trend core is what advances the desktop trend paper ledger (PREREG6 + P1) in `~/piquant-data/trend`, so stopping it stops that ledger. |
+| **Desktop** | `piquant-collect` (user unit) | **Off since 2026-12-25**, so there is no second copy of the ticks while it is off. When on, it collects news, candles and the carry ledger, and records ticks and books into `~/piquant-collect`. The Pi's copy is the main one. |
+| Desktop | `piquant-dryrun-30d` (user unit, not in git) | **Off since 2026-12-25.** Leftover 30-day paper engine; the desktop trend paper ledger does not advance while it is off. The Pi's ledger is the live one. |
 
 Email alerts (venue down, mirror failed, …) need `~/.config/piquant/alert.env` on each machine. The owner fills this
 in; it is never committed.
@@ -154,9 +154,11 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    Ember is out, the OpenRouter step falls back to Nemotron 3 Ultra (free), then `openrouter/free`.
    An idea 0.70+ correlated with one already in the paper queue is rejected free (QUEUE_TWIN_GATE): on
    2026-12-10 the queue's 9 ideas were all versions of one formula.
+   **Paused since 2026-12-29:** about 447 trials after 2026-12-08 found no new idea, and each one raises the bar for
+   later ideas. The step is a comment in `deploy/piquant-discover.service`; the text below says how it works when on.
    The nightly job is one loop (`auto_discover.py --loop`, OpenEvolve-style): rounds walk 3 islands and alternate
    the local model with OpenRouter (up to 900 requests a UTC day, 4 s apart) until the paper queue holds 5 distinct
-   ideas, 48 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
+   ideas, 16 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
    The untraded-coin gate uses two pairs (LTC/LINK, BCH/ETC); an idea must keep its edge on both.
    `mutate()` itself was evolved by OpenEvolve on the local Bonsai-27B (`research/quant_lab/oe_mutate/`); its
    fitness uses only the free gates, never returns, and it may not touch the gates or any data file. The OpenRouter step uses Meta Muse

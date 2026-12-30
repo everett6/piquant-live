@@ -906,6 +906,7 @@ def main() -> None:
     mm_res = refresh_multimodal_csv(mm_csv, btc_csv, eth_csv, prices_dir=prices_dir, fetch_public=args.fetch_public)
     lf = mm_res.get("live_feeds", {})
     fed_note = fed_data.refresh(os.path.join(daily_dir, "fed_1D.csv")) if args.fetch_public else "skipped"
+    dtb3_note = fed_data.refresh_dtb3() if args.fetch_public else "skipped"
 
     print(
         f"refresh_daily_csv | BTC +{btc_res['added_rows']} (total={btc_res['total_rows']}, last={btc_res['last_date']}, fetch={btc_res['fetch_note']}) | "
@@ -913,7 +914,7 @@ def main() -> None:
         f"MM +{mm_res['added_rows']} (total={mm_res['total_rows']}, last={mm_res['last_date']}, "
         f"prices_1m={lf.get('prices_1m', 0)}, dvol={lf.get('deribit_dvol', 'skipped')}, stable={lf.get('defillama_stable', 'skipped')}, "
         f"slow={lf.get('slow_inputs', 'skipped')}) | "
-        f"FED {fed_note}"
+        f"FED {fed_note} | DTB3 {dtb3_note}"
     )
 
 

@@ -16,6 +16,7 @@ from feature_store import FED_COLS
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={start}"
 SERIES = ("DGS2", "DFEDTARU")
 DEFAULT_PATH = os.path.expanduser("~/piquant-collect/daily_csv/fed_1D.csv")
+DTB3_PATH = os.path.expanduser("~/piquant-data/macro/DTB3.csv")  # idle-cash rate, read by the Go trend ledgers
 
 
 def parse_fred_csv(text: str) -> pd.Series:
@@ -75,3 +76,19 @@ def refresh(path: str = DEFAULT_PATH) -> str:
     frame.to_csv(tmp, index_label="date")
     os.replace(tmp, path)
     return f"ok ({len(frame)} rows, last {frame.index.max().date()})"
+
+
+def refresh_dtb3(path: str = DTB3_PATH) -> str:
+    """Nightly: append the new days of the 3-month T-bill rate (date,rate). Old rows stay as they are. Never raises."""
+    try:
+        old = pd.read_csv(path)
+        last = str(old["date"].iloc[-1])
+        new = fetch_fred("DTB3", start=last)
+        new = new[new.index > pd.Timestamp(last, tz="UTC")]
+        rows = pd.DataFrame({"date": new.index.strftime("%Y-%m-%d"), "rate": new.to_numpy()})
+        tmp = path + ".tmp"
+        pd.concat([old, rows]).to_csv(tmp, index=False)
+        os.replace(tmp, path)
+    except Exception as exc:  # same rule as refresh(): a failed fetch keeps yesterday's file
+        return f"kept old file ({type(exc).__name__}: {exc})"
+    return f"ok (+{len(rows)}, last {rows['date'].iloc[-1] if len(rows) else last})"

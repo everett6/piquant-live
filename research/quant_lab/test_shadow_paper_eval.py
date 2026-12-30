@@ -197,6 +197,12 @@ def test_health_states_warmup_healthy_decaying_killed(tmp_path):
     assert c_killed["live_days"] == 26
     assert c_killed["live_max_dd_pct"] < -15.0
     assert c_killed["health"] == "KILLED"
+
+    # Prices that recover afterwards do not bring a killed idea back
+    calm = _write_daily_dir(tmp_path, dates, 50000.0 * np.exp(0.005 * np.arange(n)), 2000.0 * np.exp(0.005 * np.arange(n)))
+    again = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=out_p, daily_csv_dir=calm)
+    assert again["candidates"][0]["live_max_dd_pct"] > -15.0
+    assert again["candidates"][0]["health"] == "KILLED" and again["health_counts"]["KILLED"] == 1
     assert c_warmup["live_days"] == 5
     assert c_warmup["health"] == "WARMUP"
 

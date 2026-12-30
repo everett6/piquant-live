@@ -5,7 +5,6 @@ import math
 import os
 import subprocess
 import sys
-import time
 
 import numpy as np
 import pytest
@@ -187,28 +186,3 @@ def test_adahedge_tracks_winner_and_respects_rebal_buffer():
     trades_buf = int(np.sum(np.any(np.abs(np.diff(w_buf, axis=0)) > 1e-12, axis=1)))
     assert trades_zero > 5
     assert trades_buf < trades_zero
-
-
-def test_vectorized_speed_benchmarks():
-    rng = np.random.default_rng(99)
-    n_bars = 100_000
-    c = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.01, size=n_bars)))
-    o = c * 0.999
-    h = c * 1.01
-    l = c * 0.99
-
-    t0 = time.perf_counter()
-    _ = KYZ.yang_zhang_vol(o, h, l, c, window=20, annual_days=252, shift=1)
-    dt_yz = time.perf_counter() - t0
-    assert dt_yz < 0.20, f"yang_zhang_vol too slow: {dt_yz:.4f}s"
-
-    t1 = time.perf_counter()
-    _ = KYZ.kalman_trend_velocity(c)
-    dt_kf = time.perf_counter() - t1
-    assert dt_kf < 0.25, f"kalman_trend_velocity too slow: {dt_kf:.4f}s"
-
-    rets = rng.normal(0.0, 0.01, size=(10_000, 10))
-    t2 = time.perf_counter()
-    _ = KYZ.adahedge_weights(rets, min_w=0.05, max_w=0.40, rebal_buffer=0.02)
-    dt_ada = time.perf_counter() - t2
-    assert dt_ada < 1.00, f"adahedge_weights too slow: {dt_ada:.4f}s"

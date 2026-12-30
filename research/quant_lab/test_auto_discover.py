@@ -181,8 +181,7 @@ def test_llamacpp_and_ollama_fallback_dry_run_synth_end_to_end(tmp_path, monkeyp
     assert summary["evaluated"] == 4
     assert summary["llamacpp_note"] is not None
     assert summary["ollama_note"] is not None
-    charged = sum(1 for r in summary["results"] if not (r["reject_reason"] or "").startswith("QUEUE_CORR_CAP:"))
-    assert summary["n_trials_total"] == AD.INITIAL_TRIALS + charged
+    assert summary["n_trials_total"] == AD.INITIAL_TRIALS + 4
     assert os.path.exists(state_p)
     assert os.path.exists(shadow_p)
     assert os.path.exists(log_p)
@@ -1000,34 +999,18 @@ def test_funding_skew_z20_allowed_positioned_and_causal():
     assert ok, msg
 
 
-def test_queue_corr_cap_rejects_third_correlated_signal_allows_two_or_orthogonal():
-    assert AD.NOVELTY_MAX_CORR == 0.90
-    assert AD.QUEUE_CORR_CAP == 0.70
-    assert AD.QUEUE_CORR_MAX_TWINS == 2
-
+def test_failed_ideas_do_not_block_a_related_one_but_a_queued_idea_does():
     rng = np.random.default_rng(11)
     n = 300
     idx = pd.date_range("2024-01-01", periods=n, freq="1D", tz="UTC")
-    x = rng.normal(0.0, 1.0, size=n)
-    orth = rng.normal(0.0, 1.0, size=n)
-    # Candidate is ~0.80 correlated with x (below NOVELTY_MAX_CORR=0.90, above QUEUE_CORR_CAP=0.70)
-    cand_feat = 0.8 * x + 0.6 * rng.normal(0.0, 1.0, size=n)
-    features = pd.DataFrame({"btc_ret1": cand_feat, "eth_ret5": orth}, index=idx)
-    cand_sig = AD.SafeAlphaEvaluator.evaluate("btc_ret1", features).to_numpy()
-    # Two distinct queued signals each correlated > 0.70 and < 0.90 with cand_sig
-    q1 = 0.85 * cand_sig + 0.52 * rng.normal(0.0, cand_sig.std(), size=n)
-    q2 = -0.82 * cand_sig + 0.57 * rng.normal(0.0, cand_sig.std(), size=n)
+    features = pd.DataFrame({"btc_ret1": rng.normal(0.0, 1.0, size=n)}, index=idx)
+    sig = AD.SafeAlphaEvaluator.evaluate("btc_ret1", features).to_numpy()
+    # Two ideas tested before, each correlated 0.70-0.90 with the new one
+    q1 = 0.85 * sig + 0.52 * rng.normal(0.0, sig.std(), size=n)
+    q2 = -0.82 * sig + 0.57 * rng.normal(0.0, sig.std(), size=n)
     trend = np.sin(np.linspace(0, 40, n))
-
-    # 1 correlated twin -> allowed
-    r1, _ = AD.free_gate("btc_ret1", features, {"q1": q1}, {}, trend)
-    assert not r1.startswith("QUEUE_CORR_CAP"), r1
-    # 2 correlated twins -> rejected by QUEUE_CORR_CAP
-    r2, _ = AD.free_gate("btc_ret1", features, {"q1": q1, "q2": q2}, {}, trend)
-    assert r2.startswith("QUEUE_CORR_CAP:"), r2
-    # Orthogonal signal against the same 2 queued signals -> allowed
-    r_orth, _ = AD.free_gate("eth_ret5", features, {"q1": q1, "q2": q2}, {}, trend)
-    assert not r_orth.startswith("QUEUE_CORR_CAP"), r_orth
+    assert AD.free_gate("btc_ret1", features, {"q1": q1, "q2": q2}, {}, trend)[0] == ""
+    assert AD.free_gate("btc_ret1", features, {"q1": q1, "q2": q2}, {"q1": q1}, trend)[0].startswith("QUEUE_TWIN_GATE")
 
 
 def test_torn_files_after_a_power_cut_do_not_stop_the_night_or_eat_a_record(tmp_path):

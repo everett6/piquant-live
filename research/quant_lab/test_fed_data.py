@@ -71,3 +71,21 @@ def test_refresh_writes_both_series_and_the_loader_adds_the_fed_inputs(tmp_path,
     assert out.loc[utc("2024-03-31"), "ust2y_chg_21d"] == pytest.approx(21 * 0.6 / 90)
     assert pd.isna(out.loc[utc("2024-03-31"), "fed_rate_chg_91d"])  # 90 days of history: none 91 days back
     assert out["btc_vrp"].eq(0.1).all()
+
+
+def test_dtb3_refresh_appends_new_days_and_keeps_the_old_file_on_a_failed_fetch(tmp_path, monkeypatch):
+    path = tmp_path / "DTB3.csv"
+    path.write_text("date,rate\n2026-11-09,4.10\n2026-11-10,4.12\n")
+    days = pd.DatetimeIndex(["2026-11-10", "2026-11-12", "2026-11-13"], tz="UTC")
+    monkeypatch.setattr(F, "fetch_fred", lambda sid, **_k: pd.Series([9.99, 4.05, 4.0], index=days))
+    assert F.refresh_dtb3(str(path)) == "ok (+2, last 2026-11-13)"
+    df = pd.read_csv(path)
+    assert df["date"].tolist() == ["2026-11-09", "2026-11-10", "2026-11-12", "2026-11-13"]
+    assert df["rate"].tolist() == [4.10, 4.12, 4.05, 4.0]
+
+    def down(*_a, **_k):
+        raise OSError("timed out")
+
+    before = path.read_text()
+    monkeypatch.setattr(F, "fetch_fred", down)
+    assert F.refresh_dtb3(str(path)).startswith("kept old file") and path.read_text() == before

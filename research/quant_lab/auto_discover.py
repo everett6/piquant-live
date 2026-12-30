@@ -1389,8 +1389,6 @@ def _append_jsonl(path: str, record: dict[str, Any]) -> None:
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
 # were 7 distinct ideas at this cut).
 NOVELTY_MAX_CORR = 0.90
-QUEUE_CORR_CAP = 0.70  # reject when >= QUEUE_CORR_MAX_TWINS queued signals have |corr| > QUEUE_CORR_CAP
-QUEUE_CORR_MAX_TWINS = 2
 FLAT_MIN_STD = 0.01  # size std on the window; 7 of 83 ideas charged on the Pi moved less (all failed), a trial each
 CV_SHIFTS = 39  # shifted copies per passing overlay: p = (1 + copies at least as good) / 40, pass at p <= 0.05
 SHIFT_MIN_BARS = 60
@@ -1420,22 +1418,6 @@ def closest_twin(sig: np.ndarray, queued: dict[str, np.ndarray]) -> tuple[str, f
     return best, rho
 
 
-def count_correlated_twins(
-    sig: np.ndarray, queued: dict[str, np.ndarray], threshold: float = QUEUE_CORR_CAP
-) -> tuple[int, list[tuple[str, float]]]:
-    """Count queued signals whose |correlation| with sig strictly exceeds threshold."""
-    a = np.asarray(sig, dtype=float)
-    flat_a = a.std() < 1e-12
-    hits: list[tuple[str, float]] = []
-    for expr, b in queued.items():
-        b_arr = np.asarray(b, dtype=float)
-        flat_b = b_arr.std() < 1e-12
-        r = float(flat_a and flat_b) if flat_a or flat_b else abs(float(np.corrcoef(a, b_arr)[0, 1]))
-        if np.isfinite(r) and r > threshold:
-            hits.append((expr, r))
-    return len(hits), hits
-
-
 def free_gate(expr: str, features: pd.DataFrame, queued_sigs: dict[str, np.ndarray],
               paper_sigs: dict[str, np.ndarray], trend_arr: np.ndarray,
               role: str = "overlay") -> tuple[str, pd.Series | None]:
@@ -1456,11 +1438,6 @@ def free_gate(expr: str, features: pd.DataFrame, queued_sigs: dict[str, np.ndarr
     twin, rho = closest_twin(sig.to_numpy(), queued_sigs)
     if rho >= NOVELTY_MAX_CORR:
         return f"NOVELTY_GATE: signal corr {rho:.3f} with tested {twin[:80]}", sig
-    n_corr, corr_hits = count_correlated_twins(sig.to_numpy(), queued_sigs, threshold=QUEUE_CORR_CAP)
-    if n_corr >= QUEUE_CORR_MAX_TWINS:
-        top_expr, top_rho = max(corr_hits, key=lambda kv: kv[1])
-        return (f"QUEUE_CORR_CAP: {n_corr} queued signals have |corr| > {QUEUE_CORR_CAP:.2f} "
-                f"(max {top_rho:.3f} with {top_expr[:60]})"), sig
     twin_q, rho_q = closest_twin(sig.to_numpy(), paper_sigs)  # a variant of a paper-tested idea adds nothing
     if rho_q >= QUEUE_TWIN_MAX_CORR:
         return f"QUEUE_TWIN_GATE: signal corr {rho_q:.3f} with paper-queued {twin_q[:80]}", sig
