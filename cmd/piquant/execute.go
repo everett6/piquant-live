@@ -93,6 +93,7 @@ type executeOptions struct {
 	taxRatePct         float64
 	rebalanceBufferPct float64
 	orderPollInterval  time.Duration
+	resetPeak          bool
 }
 
 func runExecute(ctx context.Context, args []string) error {
@@ -219,7 +220,8 @@ func parseExecuteOptions(args []string) (executeOptions, error) {
 	maxQuoteAge := fs.Duration("max-quote-age", 2*time.Minute, "maximum allowed age of venue top-of-book quote")
 	maxDrawdownPct := fs.Float64("max-drawdown-pct", 15.0, "maximum drawdown % of real account equity from its persisted peak before tripping kill switch")
 	navUSD := fs.Float64("nav", 1000, "NAV USD used to size orders only (0 = derive from live venue balances)")
-	expectedEdgeBps := fs.Float64("expected-edge-bps", 25, "expected strategy alpha edge in bps for fee hurdle check")
+	expectedEdgeBps := fs.Float64("expected-edge-bps", 25, "expected strategy gain per round trip in bps, for the fee check (no default for live orders: set it from tested results)")
+	resetPeak := fs.Bool("reset-peak", false, "forget the saved account peak and start from today's equity; use once after taking money out, so the withdrawal does not count as a loss")
 	roundTripFeeBps := fs.Float64("round-trip-fee-bps", 10.0, "round-trip venue fee hurdle in bps (e.g. Coinbase Advanced Trade intro 80-120 bps RT vs VIP <10-20 bps RT)")
 	spreadBps := fs.Float64("spread-bps", 2.0, "expected bid-ask spread hurdle in bps")
 	safetyMarginBps := fs.Float64("safety-margin-bps", 5.0, "minimum net alpha safety margin in bps")
@@ -271,6 +273,12 @@ func parseExecuteOptions(args []string) (executeOptions, error) {
 		orderTTL:           *orderTTL,
 		confirmLive:        *confirmLive,
 		alertEnv:           *alertEnv,
+		resetPeak:          *resetPeak,
+	}
+	edgeSet := false
+	fs.Visit(func(f *flag.Flag) { edgeSet = edgeSet || f.Name == "expected-edge-bps" })
+	if !opts.dryRun && !edgeSet {
+		return executeOptions{}, errors.New("live orders need --expected-edge-bps: a guessed gain makes the fee check meaningless")
 	}
 	if err := validateExecuteOptions(opts); err != nil {
 		return executeOptions{}, err
@@ -663,6 +671,11 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 	now := time.Now().UTC()
 	hwm := execution.HighWaterMarkState{PeakNavUSD: equity, LastNavUSD: equity}
 	if hwmPath != "" {
+		if opts.resetPeak {
+			if rerr := os.Remove(hwmPath); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				return ExecuteReport{}, fmt.Errorf("reset peak %s: %w", hwmPath, rerr)
+			}
+		}
 		hwm, err = execution.UpdateAndSaveHighWaterMark(hwmPath, equity, now)
 		if err != nil {
 			err = fmt.Errorf("update high-water mark %s: %w", hwmPath, err)
@@ -803,6 +816,33 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		Results:           []execution.ExecutionResult{},
 	}
 
+	var cancelErrs []error
+	// A resting sell never follows a falling price, and its held coins would read as "on target". Take back our own
+	// open sells (and buys the strategy no longer wants), then start over with fresh balances and prices.
+	if !opts.dryRun {
+		changed := false
+		for _, a := range []struct {
+			symbol string
+			target float64
+		}{{"BTC-USD", blend.TargetBTCPortPct}, {"ETH-USD", blend.TargetETHPortPct}, {"SOL-USD", blend.TargetSOLPortPct}} {
+			sides := []string{"SELL"}
+			if a.target <= 0 {
+				sides = append(sides, "BUY")
+			}
+			for _, side := range sides {
+				did, cerr := router.CancelResting(ctx, a.symbol, side)
+				changed = changed || did
+				if cerr != nil {
+					report.Errors = append(report.Errors, cerr.Error())
+					cancelErrs = append(cancelErrs, cerr)
+				}
+			}
+		}
+		if changed && len(cancelErrs) == 0 {
+			return executeWithOptions(ctx, opts)
+		}
+	}
+
 	expectedBalances, expErr := loadExpectedBalancesIfPresent(filepath.Join(opts.dataDir, "paper", "expected_balances.json"))
 	if expErr != nil {
 		report.Errors = append(report.Errors, expErr.Error())
@@ -845,7 +885,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 	}
 
 	availUSD := balances["USD"]
-	var submitErrs []error
+	submitErrs := cancelErrs
 	for _, leg := range legs {
 		leg.quote = normalizeQuoteMid(leg.quote)
 		targetUSD := nav * (leg.targetPct / 100.0)
@@ -880,6 +920,19 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 			CurrentQty: currentQty,
 			TargetQty:  targetQty,
 			DeltaQty:   deltaQty,
+		}
+
+		held := totals[leg.asset] - balances[leg.asset]
+		if targetQty < totals[leg.asset] && held*leg.quote.Mid >= routerCfg.MinOrderUSD {
+			herr := fmt.Errorf("%s: %.8f %s is held by an open order this program could not cancel; cancel it at the exchange", leg.symbol, held, leg.asset)
+			alerter.Send("exit-blocked-"+leg.asset, "Execute cannot sell: coins held by an open order", herr.Error())
+			report.Errors = append(report.Errors, herr.Error())
+			submitErrs = append(submitErrs, herr)
+			if currentQty <= targetQty {
+				plan.SkippedReason = "coins_held_by_open_order"
+				report.Plans = append(report.Plans, plan)
+				continue
+			}
 		}
 
 		if math.Abs(deltaQty) <= 1e-9 {
@@ -937,10 +990,14 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 
 		report.Plans = append(report.Plans, plan)
 		// One order per symbol and side per day: the quantity moves with the price, so an ID that included it
-		// would let a re-run the same day place the same order again.
+		// would let a re-run the same day place the same order again. A sell we cancelled gets a new ID, to try again.
+		day, retry := now.Format("2006-01-02"), ""
+		if n := router.CancelledCount(day, leg.symbol, side); side == "SELL" && n > 0 {
+			retry = fmt.Sprintf("retry-%d", n)
+		}
 		res, err := router.SubmitTargetOrderWithOptions(ctx, leg.symbol, side, orderQty, opts.expectedEdgeBps, isReduceOnly,
-			execution.SubmitOrderOptions{ClientOrderID: execution.DeterministicClientOrderID(
-				venueClient.Name(), now.Format("2006-01-02"), leg.symbol, side, 0)})
+			execution.SubmitOrderOptions{ClientOrderID: execution.DeterministicClientOrderIDWithKey(
+				venueClient.Name(), day, leg.symbol, side, 0, retry)})
 		// Also on error: an order whose state is unknown may be resting, so its cash is spoken for.
 		if side == "BUY" && !res.SkippedDuplicate {
 			spentUSD := res.NotionalUSD

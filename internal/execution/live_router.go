@@ -914,6 +914,110 @@ func (r *LiveRouter) CancelOrder(ctx context.Context, orderID string) error {
 	return r.venue.CancelOrder(ctx, orderID)
 }
 
+// CancelResting cancels this program's own live orders on symbol and side that still rest on the venue, and waits
+// until the venue confirms it. changed means an order was cancelled or found finished, so balances read earlier are old.
+// Orders placed by hand are not in the journal and are never touched.
+func (r *LiveRouter) CancelResting(ctx context.Context, symbol, side string) (changed bool, err error) {
+	if r.cfg.DryRun {
+		return false, nil
+	}
+	if !r.isLiveArmed() {
+		return false, ErrLiveNotArmed
+	}
+	r.submitMu.Lock()
+	defer r.submitMu.Unlock()
+	r.mu.Lock()
+	var open []JournalEntry
+	for _, e := range r.seenOrders {
+		if !e.DryRun && !e.CancelledOnTTL && strings.EqualFold(e.Symbol, symbol) && strings.EqualFold(e.Side, side) && !isOrderDone(e.Receipt, e.Quantity) {
+			open = append(open, e)
+		}
+	}
+	r.mu.Unlock()
+	var errs []error
+	for _, e := range open {
+		done, cerr := r.cancelAndConfirm(ctx, e)
+		changed = changed || done
+		if cerr != nil {
+			errs = append(errs, cerr)
+		}
+	}
+	return changed, errors.Join(errs...)
+}
+
+func (r *LiveRouter) cancelAndConfirm(ctx context.Context, e JournalEntry) (bool, error) {
+	look := func() (OrderReceipt, error) {
+		if e.Receipt.OrderID != "" {
+			return r.venue.GetOrder(ctx, e.Receipt.OrderID)
+		}
+		if l, ok := r.venue.(ClientOrderLookup); ok { // the reply to the placement was lost
+			return l.GetOrderByClientOrderID(ctx, e.Symbol, e.ClientOrderID)
+		}
+		return OrderReceipt{}, errors.New("order ID unknown")
+	}
+	var cancelErr error
+	for i := 0; i < 10; i++ {
+		latest, err := look()
+		if err != nil {
+			if e.Receipt.OrderID == "" && isOrderNotFoundError(err) {
+				return false, nil // it never reached the venue
+			}
+			return false, fmt.Errorf("execution: look up resting order %s: %w", e.ClientOrderID, err)
+		}
+		e.Receipt = mergeOrderReceipt(e.Receipt, latest)
+		if isOrderDone(e.Receipt, e.Quantity) {
+			if !isOrderFilled(e.Receipt, e.Quantity) {
+				e.NotionalUSD = e.Receipt.FilledQty * e.Price
+			}
+			err := r.recordKeepingDay(e)
+			return err == nil, err // unsaved, it would look open again on every run
+		}
+		if i == 0 {
+			cancelErr = r.venue.CancelOrder(ctx, e.Receipt.OrderID)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	return false, fmt.Errorf("execution: resting order %s still open after cancel: %w", e.Receipt.OrderID, errors.Join(cancelErr, errors.New("not confirmed")))
+}
+
+// recordKeepingDay journals an update to an order from an earlier day without moving today's notional counter.
+func (r *LiveRouter) recordKeepingDay(e JournalEntry) error {
+	r.mu.Lock()
+	bucket, notional := r.dailyBucket, r.dailyNotional
+	r.mu.Unlock()
+	err := r.recordEntry(e)
+	if e.DayBucket != bucket {
+		r.mu.Lock()
+		r.dailyBucket, r.dailyNotional = bucket, notional
+		r.mu.Unlock()
+	}
+	return err
+}
+
+// CancelledCount is how many live orders of this day, symbol and side were cancelled; the next one needs a new ID.
+func (r *LiveRouter) CancelledCount(day, symbol, side string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, e := range r.seenOrders {
+		if !e.DryRun && e.DayBucket == day && strings.EqualFold(e.Symbol, symbol) && strings.EqualFold(e.Side, side) &&
+			isOrderDone(e.Receipt, e.Quantity) && !isOrderFilled(e.Receipt, e.Quantity) {
+			n++
+		}
+	}
+	return n
+}
+
+// isOrderDone reports that the venue will not fill any more of the order.
+func isOrderDone(rec OrderReceipt, qty float64) bool {
+	return isOrderFilled(rec, qty) || strings.EqualFold(strings.TrimSpace(rec.Status), "CANCELLED") || isTerminalNonFillStatus(rec.Status)
+}
+
 // GetOrder retrieves an order status from the local dry-run journal or from the venue.
 func (r *LiveRouter) GetOrder(ctx context.Context, orderID string) (OrderReceipt, error) {
 	if strings.HasPrefix(orderID, "dryrun-") {

@@ -53,6 +53,7 @@ Never set `PIQUANT_LIVE_ARM=YES` or attach live exchange keys until every item b
      COINBASE_API_SECRET=...
      ```
      Match `--round-trip-fee-bps` to your actual tier (`80`–`120` bps on starter volume tiers, `10`–`20` bps on VIP/high-volume maker tiers).
+     Replace `EDGE_BPS` below with the strategy's own tested average gain per round trip, in bps. There is no default for live orders. Buys are refused when the gain does not cover fees, spread and the 5 bps safety margin (at 80 bps fees: 87 bps before tax).
    - **Schwab ETF Alternative (`$0` commission):** Use `piquant schwab --portfolio q42_dualspeed` (`IBIT`/`ETHA`/`SGOV`) to avoid high retail crypto taker/maker fees on small balances.
 4. **Dry-Run Pre-Flight with Real Balances & Live Latency:**
    ```bash
@@ -64,6 +65,7 @@ Never set `PIQUANT_LIVE_ARM=YES` or attach live exchange keys until every item b
      --max-order-usd 100 \
      --max-drawdown-pct 15 \
      --round-trip-fee-bps 80 \
+     --expected-edge-bps EDGE_BPS \
      --tax-rate-pct 33.3 \
      --order-ttl 60s'
    ```
@@ -80,6 +82,9 @@ Never set `PIQUANT_LIVE_ARM=YES` or attach live exchange keys until every item b
      --max-order-usd 100 \
      --max-drawdown-pct 15 \
      --round-trip-fee-bps 80 \
+     --expected-edge-bps EDGE_BPS \
      --tax-rate-pct 33.3 \
      --order-ttl 60s
    ```
+
+After taking money out of the account, add `--reset-peak` to the next run once. Without it, the withdrawal counts as a loss and can trip the drawdown stop. Each live run also cancels its own unfilled sells and places them again at the current price; a sell you placed by hand is reported, not touched.

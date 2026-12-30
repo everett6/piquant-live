@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -411,7 +412,7 @@ func TestExecuteLiveOrderTTLCancelAndCoinbaseAccounts(t *testing.T) {
 	defer cbSrv.Close()
 
 	opts, err := parseExecuteOptions([]string{
-		"--dry-run=false",
+		"--dry-run=false", "--expected-edge-bps", "25",
 		"--confirm-live", execution.LiveArmConfirmToken,
 		"--dir", trendDir,
 		"--carry-dir", t.TempDir(),
@@ -699,7 +700,7 @@ func TestExecuteLiveSurfacesAlertEnvErrorAndSchwabValidation(t *testing.T) {
 
 	badAlertEnvDir := t.TempDir() // directory, not a file -> non-ErrNotExist error
 	opts, err := parseExecuteOptions([]string{
-		"--dry-run=false",
+		"--dry-run=false", "--expected-edge-bps", "25",
 		"--confirm-live", execution.LiveArmConfirmToken,
 		"--dir", trendDir,
 		"--carry-dir", t.TempDir(),
@@ -764,7 +765,7 @@ func TestExecuteLiveRealEquityDrawdownAndOneOrderPerDay(t *testing.T) {
 	defer cbSrv.Close()
 
 	opts, err := parseExecuteOptions([]string{
-		"--dry-run=false", "--confirm-live", execution.LiveArmConfirmToken,
+		"--dry-run=false", "--expected-edge-bps", "25", "--confirm-live", execution.LiveArmConfirmToken,
 		"--dir", trendDir, "--carry-dir", t.TempDir(), "--dtb3", filepath.Join(t.TempDir(), "missing.csv"),
 		"--data", dataDir, "--env", filepath.Join(t.TempDir(), "missing.env"), "--alert-env", alertEnv,
 		"--nav", "1000", "--max-drawdown-pct", "15", "--max-daily-usd", "100000",
@@ -809,6 +810,12 @@ func TestExecuteLiveRealEquityDrawdownAndOneOrderPerDay(t *testing.T) {
 	hold.Store("0")
 	if rep, err = executeWithOptions(ctx, opts); !errors.Is(err, guardrails.ErrKillSwitchTripped) || rep.DrawdownPct != 20 {
 		t.Fatalf("run 3: want kill switch at 20%%, got err=%v dd=%.2f", err, rep.DrawdownPct)
+	}
+
+	// If the $200 was a withdrawal, --reset-peak starts the loss limit from today's equity.
+	opts.resetPeak = true
+	if rep, err = executeWithOptions(ctx, opts); err != nil || rep.DrawdownPct != 0 || rep.PeakNavUSD != 800 {
+		t.Fatalf("run 4: want no drawdown after a peak reset, got err=%v dd=%.2f peak=%.2f", err, rep.DrawdownPct, rep.PeakNavUSD)
 	}
 }
 
@@ -857,5 +864,137 @@ func TestExecuteRefusesMissingOrOldTrendState(t *testing.T) {
 	}
 	if err := run(trendDir); err == nil || !strings.Contains(err.Error(), "has no days") {
 		t.Fatalf("no days: %v", err)
+	}
+}
+
+// An exit that never filled used to read as "on target" while the coins were still held (audit, 2026-12-29).
+func TestExecuteLiveReplacesRestingExit(t *testing.T) {
+	ctx := context.Background()
+	trendDir, dataDir, _, alertEnv := setupExecuteTestFixtures(t)
+	t.Setenv("COINBASE_API_KEY", "test-hmac-key")
+	t.Setenv("COINBASE_API_SECRET", "test-hmac-secret")
+	t.Setenv(execution.LiveArmEnvVar, execution.LiveArmEnvValue)
+	st := trend.NewState("2026-11-11") // falling prices: every target is cash
+	var days []trend.Day
+	for i := 0; i < 60; i++ {
+		days = append(days, trend.Day{Date: time.Now().UTC().AddDate(0, 0, i-60).Format("2006-01-02"), Close: 200 - float64(i)})
+	}
+	st.Seed(days[:51])
+	st.SeedETH(days[:51])
+	st.Advance(days[51:])
+	st.AdvanceETH(days[51:])
+	if err := st.Save(filepath.Join(trendDir, "trend_state.json")); err != nil {
+		t.Fatal(err)
+	}
+	pingSrv := newMockPingServer(t, 0)
+	defer pingSrv.Close()
+
+	// A tiny exchange: 0.02 BTC, moved to "hold" by a sell and freed by a cancel.
+	type order struct{ id, cid, price, status string }
+	var mu sync.Mutex
+	var orders []*order
+	avail, hold, px := "0.02", "0", 60000.0
+	refuseCancel := false
+	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+		switch {
+		case r.URL.Path == "/api/v3/brokerage/accounts":
+			reply(map[string]any{"accounts": []map[string]any{{
+				"currency": "BTC", "available_balance": map[string]string{"value": avail}, "hold": map[string]string{"value": hold},
+			}}})
+		case r.URL.Path == "/api/v3/brokerage/best_bid_ask":
+			reply(map[string]any{"pricebooks": []map[string]any{{
+				"product_id": r.URL.Query().Get("product_ids"),
+				"bids":       []map[string]string{{"price": fmt.Sprintf("%.2f", px*0.9999), "size": "1"}},
+				"asks":       []map[string]string{{"price": fmt.Sprintf("%.2f", px*1.0001), "size": "1"}},
+				"time":       time.Now().UTC().Format(time.RFC3339Nano),
+			}}})
+		case r.URL.Path == "/api/v3/brokerage/orders" && r.Method == http.MethodPost:
+			var req struct {
+				ClientOrderID string `json:"client_order_id"`
+				Side          string `json:"side"`
+				Config        struct {
+					Limit struct {
+						Price string `json:"limit_price"`
+					} `json:"limit_limit_gtc"`
+				} `json:"order_configuration"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Side != "SELL" {
+				t.Errorf("unexpected %s order", req.Side)
+			}
+			o := &order{fmt.Sprintf("o%d", len(orders)+1), req.ClientOrderID, req.Config.Limit.Price, "OPEN"}
+			orders = append(orders, o)
+			avail, hold = "0", "0.02"
+			reply(map[string]any{"success": true, "order_id": o.id})
+		case r.URL.Path == "/api/v3/brokerage/orders/batch_cancel":
+			if !refuseCancel {
+				orders[len(orders)-1].status = "CANCELLED"
+				avail, hold = "0.02", "0"
+			}
+			reply(map[string]any{"results": []map[string]any{{"success": !refuseCancel, "order_id": orders[len(orders)-1].id}}})
+		case strings.HasPrefix(r.URL.Path, "/api/v3/brokerage/orders/historical/o"):
+			for _, o := range orders {
+				if strings.HasSuffix(r.URL.Path, "/"+o.id) {
+					reply(map[string]any{"order": map[string]any{"order_id": o.id, "client_order_id": o.cid, "status": o.status}})
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cbSrv.Close()
+	opts, err := parseExecuteOptions([]string{
+		"--dry-run=false", "--expected-edge-bps", "25", "--confirm-live", execution.LiveArmConfirmToken,
+		"--dir", trendDir, "--carry-dir", t.TempDir(), "--dtb3", filepath.Join(t.TempDir(), "missing.csv"),
+		"--data", dataDir, "--env", filepath.Join(t.TempDir(), "missing.env"), "--alert-env", alertEnv,
+		"--max-daily-usd", "100000", "--max-order-usd", "100000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.coinbaseBaseURL = cbSrv.URL
+	opts.pingEndpoints = []execution.ExchangeEndpoint{{Venue: "coinbase", URL: pingSrv.URL}}
+
+	if _, err := executeWithOptions(ctx, opts); err != nil || len(orders) != 1 {
+		t.Fatalf("first exit: err=%v orders=%d", err, len(orders))
+	}
+	mu.Lock()
+	px = 55000 // the price falls away from the resting sell
+	mu.Unlock()
+	if _, err := executeWithOptions(ctx, opts); err != nil || len(orders) != 2 {
+		t.Fatalf("the exit must be replaced: err=%v orders=%d", err, len(orders))
+	}
+	if orders[0].status != "CANCELLED" || orders[1].status != "OPEN" || orders[1].cid == orders[0].cid || orders[1].price >= orders[0].price {
+		t.Fatalf("want the old sell cancelled and a cheaper one with a new ID, got %+v then %+v", *orders[0], *orders[1])
+	}
+
+	// The exchange refuses the cancel: that must be an error, never "on target", and never a second sell.
+	mu.Lock()
+	refuseCancel = true
+	mu.Unlock()
+	rep, err := executeWithOptions(ctx, opts)
+	if err == nil || len(orders) != 2 || rep.Plans[0].SkippedReason != "coins_held_by_open_order" {
+		t.Fatalf("want a clear error and no new order, got err=%v orders=%d plans=%+v", err, len(orders), rep.Plans)
+	}
+	// Same for a sell the owner placed by hand (not in the journal): report it, leave it alone.
+	if err := os.Remove(opts.journalPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = executeWithOptions(ctx, opts); err == nil || !strings.Contains(err.Error(), "cancel it at the exchange") || orders[1].status != "OPEN" {
+		t.Fatalf("hand-placed sell: err=%v status=%s", err, orders[1].status)
+	}
+}
+
+func TestExecuteLiveNeedsTypedInEdge(t *testing.T) {
+	if _, err := parseExecuteOptions([]string{"--dry-run=false"}); err == nil || !strings.Contains(err.Error(), "--expected-edge-bps") {
+		t.Fatalf("live without an edge must be refused, got %v", err)
+	}
+	if _, err := parseExecuteOptions([]string{"--dry-run"}); err != nil {
+		t.Fatalf("a dry run needs no edge: %v", err)
 	}
 }
