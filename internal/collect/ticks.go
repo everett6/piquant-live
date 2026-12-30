@@ -65,6 +65,7 @@ type TickStatus struct {
 	BadLevels    map[string]int64  `json:"bad_levels,omitempty"`
 	CrossedBooks map[string]int64  `json:"crossed_books,omitempty"`
 	Paused       bool              `json:"writing_paused"`
+	DroppedRows  uint64            `json:"dropped_rows,omitempty"` // lost because writes kept failing
 	LastError    map[string]string `json:"last_error,omitempty"`
 }
 
@@ -289,13 +290,18 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 	if last := r.lastID[key]; id > 0 && last > 0 {
 		diff := id - last
 		if r.idUnconfirmed[key] {
-			if diff > 1e9 || diff < -1e9 {
+			switch {
+			case diff > 1e9:
 				r.lastID[key] = id
 				r.status.LastTrade[key] = t.UnixMilli()
 				r.mu.Unlock()
 				return nil
+			case diff < -1e9: // the id held was the corrupt one: this trade is good, store it
+				last, diff = id-1, 1
+				r.lastID[key] = last
+			default:
+				delete(r.idUnconfirmed, key)
 			}
-			delete(r.idUnconfirmed, key)
 		}
 		if id <= last || diff > 1e9 {
 			r.status.DupTrades[key]++
@@ -754,7 +760,12 @@ func (r *TickRecorder) flush() error {
 			flushErrs = append(flushErrs, fmt.Errorf("flush books %s: %w", k, err))
 		}
 	}
+	var dropped uint64
+	for k := range r.trades {
+		dropped += r.trades[k].Dropped() + r.books[k].Dropped()
+	}
 	r.mu.Lock()
+	r.status.DroppedRows = dropped
 	r.paused = free >= 0 && free < r.cfg.MinFreeGB
 	r.status.Paused = r.paused
 	r.status.UpdatedAt = time.Now().UTC()

@@ -72,6 +72,17 @@ func TestDailyStore_FlushFailureKeepsRowsBoundedAndRetries(t *testing.T) {
 	if left != 0 || s.Dropped() != 1 {
 		t.Fatalf("expected drop of oversized buffer, left=%d dropped=%d", left, s.Dropped())
 	}
+	// Two rows, one byte over the cap: only the older one goes.
+	s.mu.Lock()
+	s.buf["2026-11-11"] = append(append(bytes.Repeat([]byte{'o'}, maxPendingBytes-4), '\n'), "new\n\n"...)
+	s.mu.Unlock()
+	_ = s.Flush()
+	s.mu.Lock()
+	newest := string(s.buf["2026-11-11"])
+	s.mu.Unlock()
+	if newest != "new\n\n" || s.Dropped() != 2 {
+		t.Fatalf("newest rows must survive: left %d bytes, dropped=%d", len(newest), s.Dropped())
+	}
 }
 
 func TestCollectorSnapshotsContinueWhileFeedIsSlow(t *testing.T) {

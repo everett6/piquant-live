@@ -131,25 +131,31 @@ func (s *dailyStore) Flush() error {
 		}
 		if err != nil {
 			s.mu.Lock() // keep the data for the next flush attempt, bounded so a dead disk cannot exhaust RAM
-			if kept := append(data, s.buf[day]...); len(kept) <= maxPendingBytes {
-				s.buf[day] = kept
-				if st != nil {
-					cur := s.pending[day]
-					if cur == nil {
-						s.pending[day] = st
-					} else {
-						cur.rows += st.rows
-						if st.hasTS && (!cur.hasTS || st.firstTS < cur.firstTS) {
-							cur.firstTS = st.firstTS
-						}
-						if st.hasTS && (!cur.hasTS || st.lastTS > cur.lastTS) {
-							cur.lastTS = st.lastTS
-						}
-						cur.hasTS = cur.hasTS || st.hasTS
-					}
+			kept := append(data, s.buf[day]...)
+			if over := len(kept) - maxPendingBytes; over > 0 { // drop only the oldest whole rows
+				if nl := bytes.IndexByte(kept[over:], '\n'); nl >= 0 {
+					over += nl + 1
+				} else {
+					over = len(kept)
 				}
-			} else {
-				s.dropped += uint64(bytes.Count(data, []byte{'\n'})) // newer rows already in s.buf are kept
+				s.dropped += uint64(bytes.Count(kept[:over], []byte{'\n'}))
+				kept = append([]byte(nil), kept[over:]...)
+			}
+			s.buf[day] = kept
+			if st != nil {
+				cur := s.pending[day]
+				if cur == nil {
+					s.pending[day] = st
+				} else {
+					cur.rows += st.rows
+					if st.hasTS && (!cur.hasTS || st.firstTS < cur.firstTS) {
+						cur.firstTS = st.firstTS
+					}
+					if st.hasTS && (!cur.hasTS || st.lastTS > cur.lastTS) {
+						cur.lastTS = st.lastTS
+					}
+					cur.hasTS = cur.hasTS || st.hasTS
+				}
 			}
 			s.mu.Unlock()
 			continue

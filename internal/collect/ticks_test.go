@@ -446,3 +446,17 @@ func TestTradeRowLocalReceiveTimestamp(t *testing.T) {
 		t.Fatalf("expected Lt > 0, got %d", row.Lt)
 	}
 }
+
+// A corrupt id right after the first trade must not cost the next good trade.
+func TestTradeAfterACorruptIDIsStored(t *testing.T) {
+	r := newMultiRecorder(t)
+	now := time.Unix(1700000000, 0)
+	for _, id := range []int64{1000, 3000000000, 1001, 1002} {
+		if err := r.addTrade("binanceus-BTCUSDT", now, 100, 1, "b", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, gaps := r.status.Trades["binanceus-BTCUSDT"], r.status.TradeGaps["binanceus-BTCUSDT"]; n != 3 || gaps != 0 {
+		t.Fatalf("stored %d trades with %d gaps, want 3 and 0", n, gaps)
+	}
+}
