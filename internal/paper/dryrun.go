@@ -2563,6 +2563,11 @@ func (e *DryRunEngine) processMarketEvent(ev *engine.MarketEvent) {
 
 	// 2. Hard Portfolio Circuit Breaker Check
 	if isHalted {
+		e.mu.Lock() // a crash between the kill lock and the flatten (or no price then) can leave a position open
+		if p := e.state.Positions[symbol]; p != nil && math.Abs(p.Size) > 1e-8 {
+			e.takerExitLocked(symbol, price, price, price, "HALTED")
+		}
+		e.mu.Unlock()
 		return
 	}
 
@@ -2751,16 +2756,18 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	var curAsks [10]marketdata.PriceLevel
 	hasLiveBook := false
 	isL1Only := false
+	blockNewEntries := false
 
 	if e.stream != nil {
 		if book := &sm.bookBuf; e.stream.CopyL2Book(symbol, book) && book.NumBids > 0 && book.NumAsks > 0 {
 			b0 := book.Bids[0]
 			a0 := book.Asks[0]
-			if a0.Price <= b0.Price {
+			if a0.Price <= b0.Price { // bad book: no new orders, but the exit checks below still run
 				e.mu.Lock()
 				e.state.RejectedTicks++
+				e.activeOrders[symbol] = nil
 				e.mu.Unlock()
-				return
+				blockNewEntries = true
 			}
 			hasLiveBook = true
 			isL1Only = book.NumBids <= 1 && book.NumAsks <= 1
@@ -2996,7 +3003,6 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	// If per-symbol microstructure gate detects a transient book anomaly (e.g. 500ms depth flicker or wide spread),
 	// temporarily pull resting quotes on this symbol without permanently bricking the engine.
 	// Keep running through the per-position defensive exit check below so open inventory stays protected.
-	blockNewEntries := false
 	if softGatePaused {
 		e.mu.Lock()
 		e.activeOrders[symbol] = nil
@@ -3748,6 +3754,11 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 		targetBid = targetAsk - tick
 	}
 
+	if pos != nil && math.Abs(pos.Size) > 1e-8 { // before the early returns: a blocked-entry tick still moves the trail
+		pos.PeakPrice = peakPrice
+		pos.TrailingStop = trailingStop
+		pos.HoldingSec = holdSec
+	}
 	if forceExitReason != "" {
 		if p := e.state.Positions[symbol]; p != nil && math.Abs(p.Size) > 1e-8 {
 			e.takerExitLocked(symbol, bestBid, bestAsk, midPrice, forceExitReason)
@@ -4079,12 +4090,6 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	}
 	e.activeOrders[symbol] = orders
 
-	if pos != nil && math.Abs(pos.Size) > 1e-8 {
-		pos.PeakPrice = peakPrice
-		pos.TrailingStop = trailingStop
-		pos.HoldingSec = holdSec
-	}
-
 	quotingMode := "ACTIVE_SWING"
 	if e.state.TotalReturnPct >= gainCapPct {
 		quotingMode = "CAPITAL_PRESERVATION"
@@ -4412,6 +4417,15 @@ func (e *DryRunEngine) applyFillLocked(p fillParams) {
 
 // executeMakerFillLocked executes a passive maker order fill with spread capture. Caller must hold e.mu.
 func (e *DryRunEngine) executeMakerFillLocked(symbol string, orderPrice, qty float64, side string, edgeBps float64, strategy string) {
+	if e.cfg.SpotOnly && side == "SELL" { // a canceling order and its replacement can both fill: never sell more than held
+		held := 0.0
+		if p := e.state.Positions[symbol]; p != nil {
+			held = p.Size
+		}
+		if qty = math.Min(qty, held); qty <= 1e-9 {
+			return
+		}
+	}
 	feeUSDT := (orderPrice * qty) * (e.makerFeeBps(symbol) * 1e-4)
 	e.applyFillLocked(fillParams{
 		symbol:      symbol,

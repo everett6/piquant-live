@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"piquant-live/internal/engine"
+	"piquant-live/internal/marketdata"
 )
 
 func newExitTestEngine(t *testing.T, mutate func(*DryRunConfig)) *DryRunEngine {
@@ -266,5 +267,71 @@ func TestNonFiniteConfigIsRefused(t *testing.T) {
 		if _, err := NewDryRunEngine(cfg, ring, NewMarketStreamIngestor(testStreamConfig(), ring)); err == nil {
 			t.Fatalf("TargetProfitBps=%v accepted", bad)
 		}
+	}
+}
+
+// A locked or crossed book blocks new orders but must not switch off the stop-loss.
+func TestStopLossStillFiresOnCrossedBook(t *testing.T) {
+	for _, ask := range []float64{49601, 49600, 49590} { // normal (control), locked, crossed
+		e := newExitTestEngine(t, nil)
+		feed := &mockL1Feed{}
+		feed.book.SetSnapshot(1, []marketdata.PriceLevel{{Price: 49600, Size: 1}}, []marketdata.PriceLevel{{Price: ask, Size: 1}})
+		e.stream = feed
+		e.mu.Lock()
+		e.executeMakerFillLocked("BTCUSDT", 50000, 0.01, "BUY", 0, "t")
+		e.mu.Unlock()
+		e.evaluateQuotesAndGating("BTCUSDT", 49600, time.Now())
+		st := e.State()
+		if got := st.Positions["BTCUSDT"].Size; got != 0 {
+			t.Errorf("ask %v: stop did not fire, size %v", ask, got)
+		}
+		if n := len(st.ActiveOrders["BTCUSDT"]); ask <= 49600 && n != 0 {
+			t.Errorf("ask %v: %d orders rest on a bad book", ask, n)
+		}
+	}
+}
+
+// Blocked entries (macro halt, wide spread, thin book) return early, but the trail must still ratchet.
+func TestTrailingStopRatchetsWhileEntriesAreBlocked(t *testing.T) {
+	e := newExitTestEngine(t, nil)
+	feed := &mockL1Feed{}
+	e.stream = feed
+	tick := func(bid, ask float64) {
+		feed.book.SetSnapshot(1, []marketdata.PriceLevel{{Price: bid, Size: 1}}, []marketdata.PriceLevel{{Price: ask, Size: 1}})
+		e.evaluateQuotesAndGating("BTCUSDT", (bid+ask)/2, time.Now())
+	}
+	e.mu.Lock()
+	e.executeMakerFillLocked("BTCUSDT", 50000, 0.01, "BUY", 0, "t")
+	e.mu.Unlock()
+	tick(50500, 50500) // +100 bps on a locked book: entries blocked
+	tick(50050, 50050.01)
+	if got := e.State().Positions["BTCUSDT"].Size; got != 0 {
+		t.Fatalf("the peak seen while blocked was forgotten, size %v", got)
+	}
+}
+
+func TestSpotNeverSellsMoreThanHeld(t *testing.T) {
+	e := newExitTestEngine(t, nil)
+	e.cfg.SpotOnly = true
+	e.mu.Lock()
+	e.executeMakerFillLocked("BTCUSDT", 50000, 0.010, "BUY", 0, "t")
+	e.executeMakerFillLocked("BTCUSDT", 50100, 0.004, "SELL", 0, "t") // canceling order fills in part
+	e.executeMakerFillLocked("BTCUSDT", 50100, 0.010, "SELL", 0, "t") // its full-size replacement
+	e.executeMakerFillLocked("BTCUSDT", 50100, 0.010, "SELL", 0, "t") // flat: nothing to sell
+	e.mu.Unlock()
+	if got := e.State().Positions["BTCUSDT"].Size; math.Abs(got) > 1e-9 {
+		t.Fatalf("spot position %v, want 0", got)
+	}
+}
+
+func TestHaltedEngineClosesAPositionLeftOpen(t *testing.T) {
+	e := newExitTestEngine(t, nil)
+	e.mu.Lock()
+	e.executeMakerFillLocked("BTCUSDT", 50000, 0.01, "BUY", 0, "t")
+	e.state.CircuitHalted = true // restart on a kill lock written just before a crash
+	e.mu.Unlock()
+	e.ProcessMarketEvent(&engine.MarketEvent{Kind: 1, Price: 49900, Timestamp: time.Now().UnixNano()})
+	if got := e.State().Positions["BTCUSDT"].Size; got != 0 {
+		t.Fatalf("halted with an open position, size %v", got)
 	}
 }
