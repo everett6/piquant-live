@@ -87,7 +87,6 @@ type Status struct {
 	Searches    []*experiment.ParameterSearch `json:"searches,omitempty"`
 	Datasets    []experiment.DatasetMeta      `json:"datasets,omitempty"`
 	Telemetry   *TelemetrySummary             `json:"telemetry,omitempty"`
-	DryRun      *paper.DryRunState            `json:"dry_run,omitempty"`
 }
 
 // TelemetrySummary exposes Raspberry Pi 5 hardware telemetry, thermal measurements,
@@ -545,25 +544,7 @@ func (s *Server) Status(ctx context.Context) Status {
 	if s.opts.EngineStatus != nil {
 		st.Engine = s.opts.EngineStatus()
 	}
-	if s.opts.DryRun != nil {
-		if eng, ok := s.opts.DryRun.(interface {
-			State() any
-		}); ok {
-			rawState := eng.State()
-			if drState, ok := rawState.(paper.DryRunState); ok {
-				st.DryRun = &drState
-				if !st.Engine.Running {
-					st.Engine = EngineState{
-						Running:  !drState.CircuitHalted,
-						Phase:    fmt.Sprintf("14-Day Dry Run: Day %d/14", drState.DaysElapsed),
-						Progress: float64(drState.DaysElapsed) / 14.0,
-						Message:  fmt.Sprintf("Autonomous MM: $%.2f USDT (%+.2f%% return)", drState.Equity, drState.TotalReturnPct),
-						Updated:  time.Now(),
-					}
-				}
-			}
-		}
-	}
+
 	if s.opts.Jobs != nil && len(st.Jobs) == 0 {
 		st.Jobs = s.opts.Jobs()
 	}

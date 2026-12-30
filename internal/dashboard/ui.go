@@ -582,73 +582,6 @@ const indexHTML = `<!doctype html>
         </div>
       </section>
 
-      <!-- 2-Year High-Resolution Microsecond Tick Simulation (2024–2026) -->
-      <section class="card span12" style="border:1px solid var(--accent);box-shadow:0 0 15px rgba(0,229,163,0.08)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-          <div>
-            <h2 style="margin:0;color:var(--accent)">2-Year Microsecond Tick-by-Tick Simulation (2024–2026)</h2>
-            <div class="meta" style="margin-top:2px"><b style="color:var(--bad)">The ticks were synthetic, not market data.</b> Numbers come from the saved report file.</div>
-          </div>
-          <div class="pills">
-            <span class="pill ok" id="tickSimPillEquity">-</span>
-            <span class="pill ok" id="tickSimPillSharpe">-</span>
-            <span class="pill ok" id="tickSimPillRebates">-</span>
-            <span class="pill ok" id="tickSimPillDd">-</span>
-          </div>
-        </div>
-
-        <div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
-          <div class="stat">
-            <div class="k">2-Year Compounded Value</div>
-            <div class="v" id="tickSimEquityVal" style="font-size:18px;color:var(--accent)">-</div>
-            <div class="s"><span id="tickSimCagr">-</span> &bull; <span id="tickSimProfit">-</span></div>
-          </div>
-          <div class="stat">
-            <div class="k">Exchange Fee Economics</div>
-            <div class="v" id="tickSimRebatesVal" style="font-size:18px;color:var(--accent)">-</div>
-            
-          </div>
-          <div class="stat">
-            <div class="k">Execution &amp; Win Rate</div>
-            <div class="v" id="tickSimFillsVal" style="font-size:18px;color:var(--info)">-</div>
-            <div class="s"><span id="tickSimWinRate">-</span> &bull; <span id="tickSimFillRate">-</span></div>
-          </div>
-          <div class="stat">
-            <div class="k">TCA Markout Edge</div>
-            <div class="v" id="tickSimSpreadVal" style="font-size:18px;color:var(--ok)">-</div>
-            <div class="s"><span id="tickSimAdvSel">-</span></div>
-          </div>
-        </div>
-
-        <!-- 24-Month Breakdown Table -->
-        <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted)">24-Month Microsecond Tick Breakdown ($1,000 Base &bull; BTCUSDT)</div>
-            <div style="font-size:11px;color:var(--muted)">Synthetic ticks</div>
-          </div>
-          <div style="max-height:280px;overflow-y:auto">
-            <table>
-              <thead>
-                <tr>
-                  <th>Month</th>
-                  <th>Start Equity</th>
-                  <th>End Equity</th>
-                  <th>Net Return</th>
-                  <th>Max DD</th>
-                  <th>Fills</th>
-                  <th>Win Rate</th>
-                  <th>Net Fees</th>
-                  <th>VPIN</th>
-                  <th>Leverage</th>
-                </tr>
-              </thead>
-              <tbody id="tickSimTableBody" class="mono">
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
       <!-- Recent Human Activity Log -->
       <section class="card span6">
         <h2>Recent Research Activity</h2>
@@ -1670,12 +1603,9 @@ const indexHTML = `<!doctype html>
     if (st.mode && st.mode !== state.mode) setMode(st.mode);
     if (st.cluster_mode && st.cluster_mode !== state.cluster_mode) setClusterMode(st.cluster_mode);
 
-    // Hero Text & Dry Run Check
+    // Hero Text
     var eng = st.engine || {};
-    var dr = st.dry_run;
-    if (dr && dr.data_source) {
-      updateDryRunUI({state: dr});
-    } else if (eng.phase && eng.phase !== "idle") {
+    if (eng.phase && eng.phase !== "idle") {
       $("heroText").textContent = "Running: " + eng.phase + " (" + Math.round((eng.progress||0)*100) + "%)";
       $("heroText").style.color = "var(--info)";
     } else {
@@ -1751,8 +1681,6 @@ const indexHTML = `<!doctype html>
     }
 
     updatePaperRun();
-    // 2-Year Microsecond Tick Simulation Loader
-    loadTickSim();
 
     // Experiments
     var exps = st.experiments || [];
@@ -1806,7 +1734,7 @@ const indexHTML = `<!doctype html>
     var targetDays = st.target_days || (st.window_preset === "7d" ? 7 : (st.window_preset === "30d" ? 30 : 14));
     var presetName = st.window_preset || (targetDays === 7 ? "7d" : (targetDays === 30 ? "30d" : "14d"));
     var dDays = st.days_elapsed || 1;
-    var dRem = Math.round(st.hours_remaining || (targetDays * 24 - 1));
+    var dRem = Math.round(st.hours_remaining == null ? targetDays * 24 - 1 : st.hours_remaining);
     var dRet = st.total_return_pct || 0;
     var dSign = dRet >= 0 ? "+" : "";
     var isHalted = st.circuit_halted;
@@ -2241,46 +2169,6 @@ const indexHTML = `<!doctype html>
     }).catch(function(err){
       alert("Error injecting news: " + err);
     });
-  }
-
-  // 2-Year Microsecond Tick Simulation Data Loader
-  var tickSimLoaded = false;
-  function loadTickSim() {
-    if (tickSimLoaded) return;
-    tickSimLoaded = true;
-    fetch("/api/paper/tick-sim")
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (!d || d.error) return;
-        if ($("tickSimEquityVal")) $("tickSimEquityVal").textContent = "$" + num(d.final_equity, 2);
-        if ($("tickSimCagr")) $("tickSimCagr").textContent = num(d.cagr_pct, 1) + "% CAGR";
-        if ($("tickSimProfit")) $("tickSimProfit").textContent = "$" + num(d.total_net_profit, 2) + " Net";
-        if ($("tickSimRebatesVal")) $("tickSimRebatesVal").textContent = "$" + num(d.net_fees_captured_usd, 2) + " Net";
-        if ($("tickSimFillsVal")) $("tickSimFillsVal").textContent = num(d.total_fills, 0) + " Fills";
-        if ($("tickSimWinRate")) $("tickSimWinRate").textContent = num(d.win_rate_pct, 1) + "% Win Rate";
-        if ($("tickSimFillRate")) $("tickSimFillRate").textContent = num(d.fill_rate_pct, 1) + "% Fill Rate";
-        if ($("tickSimSpreadVal")) $("tickSimSpreadVal").textContent = num(d.tca_spread_capture_bps, 2) + " bps Gross";
-        if ($("tickSimAdvSel")) $("tickSimAdvSel").textContent = num(d.adverse_selection_bps, 2) + " bps adverse selection";
-        if ($("tickSimPillEquity")) $("tickSimPillEquity").textContent = "Final: $" + num(d.final_equity, 2) + " (" + num(d.total_return_pct, 0) + "% | " + num(d.cagr_pct, 1) + "% CAGR)";
-        if ($("tickSimPillSharpe")) $("tickSimPillSharpe").textContent = "Sharpe: " + num(d.sharpe_ratio, 2) + " • Sortino: " + num(d.sortino_ratio, 2);
-        if ($("tickSimPillRebates")) $("tickSimPillRebates").textContent = "Rebates: $" + num(d.net_fees_captured_usd, 2) + " Net";
-        if ($("tickSimPillDd")) $("tickSimPillDd").textContent = "Max DD: " + num(d.max_drawdown_pct, 2) + "%";
-
-        if (d.monthly_breakdown && $("tickSimTableBody")) {
-          $("tickSimTableBody").innerHTML = d.monthly_breakdown.map(function(m){
-            return "<tr><td><b>" + m.month + "</b></td>" +
-              "<td>$" + num(m.start_equity, 2) + "</td>" +
-              "<td>$" + num(m.end_equity, 2) + "</td>" +
-              "<td style='color:" + (m.net_return_pct >= 0 ? "var(--accent)" : "var(--bad)") + "'>" + (m.net_return_pct >= 0 ? "+" : "") + num(m.net_return_pct, 2) + "%</td>" +
-              "<td>" + num(m.max_drawdown_pct, 2) + "%</td>" +
-              "<td>" + num(m.total_fills, 0) + "</td>" +
-              "<td>" + num(m.win_rate_pct, 1) + "%</td>" +
-              "<td>$" + num(m.net_fees_captured_usd, 2) + "</td>" +
-              "<td>" + num(m.mean_vpin, 2) + "</td>" +
-              "<td>" + num(m.mean_leverage, 2) + "x</td></tr>";
-          }).join("");
-        }
-      }).catch(function(){});
   }
 
   // Interactive SVG Equity Curve Generator

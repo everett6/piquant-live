@@ -145,6 +145,17 @@ func TestLoginFlow(t *testing.T) {
 	if cookies[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("session cookie SameSite = %v", cookies[0].SameSite)
 	}
+	// Plain LAN http keeps the cookie usable; HTTPS up to the tunnel marks it Secure.
+	if cookies[0].Secure {
+		t.Fatal("cookie marked Secure on plain http")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/login?token="+url.QueryEscape(testToken), nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	viaTunnel := httptest.NewRecorder()
+	h.ServeHTTP(viaTunnel, req)
+	if c := viaTunnel.Result().Cookies(); len(c) != 1 || !c[0].Secure {
+		t.Fatalf("cookie behind the HTTPS tunnel = %v, want Secure", c)
+	}
 
 	rec := get(t, h, http.MethodGet, "/api/status", nil, cookies[0])
 	if rec.Code != http.StatusOK {
@@ -152,7 +163,7 @@ func TestLoginFlow(t *testing.T) {
 	}
 
 	// Logout invalidates the session immediately.
-	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
+	req = httptest.NewRequest(http.MethodGet, "/logout", nil)
 	req.AddCookie(cookies[0])
 	out := httptest.NewRecorder()
 	h.ServeHTTP(out, req)
@@ -642,7 +653,7 @@ func TestRemovedDeadPaperEndpoints(t *testing.T) {
 	s := newTestServer(t, nil)
 	authHdr := map[string]string{"Authorization": "Bearer " + peerToken}
 
-	for _, path := range []string{"/api/paper/reports", "/api/paper/reports/latest", "/api/paper/cloud-optimizer", "/api/paper/recent-windows", "/api/paper/blotter", "/api/paper/historical-sim"} {
+	for _, path := range []string{"/api/paper/reports", "/api/paper/reports/latest", "/api/paper/cloud-optimizer", "/api/paper/recent-windows", "/api/paper/blotter", "/api/paper/historical-sim", "/api/paper/tick-sim", "/api/market/risk"} {
 		rec := get(t, s.Handler(), http.MethodGet, path, authHdr, nil)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, want 404", path, rec.Code)
@@ -703,39 +714,6 @@ func TestClusterTopology(t *testing.T) {
 	pi3bTasks, ok2 := topoCoop["pi3b_delegated_tasks"].([]any)
 	if !ok1 || !ok2 || len(pi5Tasks) != 5 || len(pi3bTasks) != 5 {
 		t.Fatalf("expected 5 Pi5 tasks and 5 Pi3B tasks, got %v and %v", topoCoop["pi5_tasks"], topoCoop["pi3b_delegated_tasks"])
-	}
-}
-
-func TestTickSimEndpoint(t *testing.T) {
-	s := newTestServer(t, nil)
-
-	// 1. Unauthenticated request should be rejected
-	rec401 := get(t, s.Handler(), http.MethodGet, "/api/paper/tick-sim", nil, nil)
-	if rec401.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for unauthenticated GET /api/paper/tick-sim, got %d", rec401.Code)
-	}
-
-	// 2. Authenticated request
-	authHdr := map[string]string{"Authorization": "Bearer " + peerToken}
-	rec200 := get(t, s.Handler(), http.MethodGet, "/api/paper/tick-sim", authHdr, nil)
-	if rec200.Code != http.StatusOK {
-		t.Fatalf("GET /api/paper/tick-sim status = %d: %s", rec200.Code, rec200.Body.String())
-	}
-
-	var payload map[string]any
-	if err := json.Unmarshal(rec200.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("failed to decode tick sim JSON: %v", err)
-	}
-
-	sym, _ := payload["symbol"].(string)
-	if sym != "BTCUSDT" && sym != "ETHUSDT" {
-		t.Errorf("expected symbol BTCUSDT or ETHUSDT, got %v", payload["symbol"])
-	}
-	if _, ok := payload["final_equity"].(float64); !ok {
-		t.Errorf("expected final_equity in payload")
-	}
-	if _, ok := payload["monthly_breakdown"].([]any); !ok {
-		t.Errorf("expected monthly_breakdown in payload")
 	}
 }
 

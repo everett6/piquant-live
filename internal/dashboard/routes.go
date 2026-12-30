@@ -48,7 +48,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/searches", s.handleSearches)
 	s.mux.HandleFunc("/api/searches/run", s.handleSearchRun)
 	s.mux.HandleFunc("/api/searches/quantum", s.handleQuantumSearchRun)
-	s.mux.HandleFunc("/api/market/risk", s.handleMarketRisk)
 	s.mux.HandleFunc("/api/market/regime", s.handleMarketRegime)
 	s.mux.HandleFunc("/api/models", s.handleModels)
 	s.mux.HandleFunc("/api/datasets", s.handleDatasets)
@@ -64,7 +63,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/paper/alpha-decay", s.handlePaperAlphaDecay)
 	s.mux.HandleFunc("/api/paper/shadow-queue", s.handlePaperShadowQueue)
 	s.mux.HandleFunc("/api/paper/schwab-plan", s.handlePaperSchwabPlan)
-	s.mux.HandleFunc("/api/paper/tick-sim", s.handlePaperTickSim)
 	s.mux.HandleFunc("/api/paper/mft", s.handlePaperMFT)
 	s.mux.HandleFunc("/api/debug", s.handlePaperMFT)
 	s.mux.HandleFunc("/api/tax", s.handleTax)
@@ -407,9 +405,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		// A LAN deployment is http://; Secure is set only when the request
-		// arrived over TLS so the cookie is not silently dropped.
-		Secure: r.TLS != nil,
+		// A LAN deployment is http://; Secure is set only when the visitor used
+		// HTTPS (directly or up to the Cloudflare tunnel), else the cookie is dropped.
+		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -1057,33 +1055,6 @@ func (s *Server) handleQuantumSearchRun(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "search_id": ps.ID})
 }
 
-func (s *Server) handleMarketRisk(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"btc_regime": map[string]any{
-			"status":            "nominal",
-			"drop_velocity_bps": 1.2,
-			"liquidity_state":   "healthy",
-			"cascade_risk":      "low",
-		},
-		"eth_regime": map[string]any{
-			"status":            "nominal",
-			"drop_velocity_bps": 1.8,
-			"liquidity_state":   "healthy",
-			"cascade_risk":      "low",
-		},
-		"stablecoins": map[string]any{
-			"usdt_usd_basis_bps": 0.5,
-			"usdc_usd_basis_bps": -0.2,
-			"depeg_alert":        false,
-			"reserve_stress":     "low",
-		},
-	})
-}
-
 // handleMarketRegime returns market facts and the 20% rule label with its measured record per coin (PREREG73/74).
 func (s *Server) handleMarketRegime(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) == authNone {
@@ -1688,54 +1659,6 @@ func (s *Server) handlePaperAlphaDecay(w http.ResponseWriter, r *http.Request) {
 		"last_date":           st.LastDate,
 		"self_improving_loop": alloc,
 	})
-}
-
-// resolveReportsDir returns the preferred path where simulation report JSONs are stored.
-func (s *Server) resolveReportsDir() string {
-	candidates := []string{
-		"data/paper/reports",
-		"/var/lib/piquant/data/paper/reports",
-	}
-	for _, dp := range s.opts.DataDirs {
-		candidates = append(candidates, filepath.Join(dp, "paper", "reports"))
-	}
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && fi.IsDir() {
-			return c
-		}
-	}
-	if len(s.opts.DataDirs) > 0 {
-		return filepath.Join(s.opts.DataDirs[0], "paper", "reports")
-	}
-	return "data/paper/reports"
-}
-
-// handlePaperTickSim exposes the 2-year tick simulation report.
-func (s *Server) handlePaperTickSim(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == authNone {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-
-	reportCandidates := []string{
-		filepath.Join(s.resolveReportsDir(), "tick_simulation_2yr.json"),
-		"/home/everett/piquant-data/reports/tick_simulation_2yr.json",
-		"/home/everett/piquant-live/data/reports/tick_simulation_2yr.json",
-		filepath.Join("data", "reports", "tick_simulation_2yr.json"),
-		filepath.Join("..", "..", "data", "reports", "tick_simulation_2yr.json"),
-	}
-
-	for _, jsonPath := range reportCandidates {
-		if data, err := os.ReadFile(jsonPath); err == nil {
-			var payload any
-			if err := json.Unmarshal(data, &payload); err == nil {
-				writeJSON(w, http.StatusOK, payload)
-				return
-			}
-		}
-	}
-
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no tick simulation report"})
 }
 
 // resolveJournalPath locates the trade journal file dryrun_journal.jsonl.
