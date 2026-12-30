@@ -307,6 +307,8 @@ def evaluate_shadow_candidates(
     tmp_path = f"{out_path}.{os.getpid()}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as fh:
         json.dump(state, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())  # else a power cut after the rename can leave an empty file
     os.replace(tmp_path, out_path)
     return state
 

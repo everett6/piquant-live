@@ -86,7 +86,10 @@ def _atomic_write_csv(df: pd.DataFrame, path: str, index_label: str | None = "t"
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
     tmp_path = path + ".tmp"
-    df.to_csv(tmp_path, index_label=index_label)
+    with open(tmp_path, "w", encoding="utf-8", newline="") as fh:
+        df.to_csv(fh, index_label=index_label)
+        fh.flush()
+        os.fsync(fh.fileno())  # else a power cut after the rename can leave an empty file
     os.replace(tmp_path, path)
 
 
@@ -274,6 +277,10 @@ def _rollup_prices_dir(
         if bad and m and file_day is not None:  # a part day would be a wrong bar (close mid-day): leave a gap
             day_agg.pop(file_day, None)
 
+    # A day the recorder did not see start to end would also be a wrong bar, and once saved it is never replaced.
+    edge = pd.Timedelta(minutes=10).value
+    day_agg = {d: a for d, a in day_agg.items()
+               if a[0][0] <= d.value + edge and a[4][0] >= (d + pd.Timedelta(days=1)).value - edge}
     if not day_agg:
         return empty
 

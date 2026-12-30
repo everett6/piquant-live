@@ -155,9 +155,10 @@ def test_rest_failure_falls_back_to_prices_dir_and_handles_truncated_gz(tmp_path
     _write_sample_ohlcv(csv_p, ["2026-11-17"], base=64000.0)
 
     # Write a gzip file with valid row followed by truncated garbage tail
-    t18 = int(pd.Timestamp("2026-11-18T12:00:00Z").timestamp() * 1000)
+    t18 = int(pd.Timestamp("2026-11-18T23:59:00Z").timestamp() * 1000)
     buf = io.BytesIO()
     with gzip.GzipFile(fileobj=buf, mode="wb") as gz:
+        gz.write((json.dumps({"t": t18 - 86340000, "sym": "BTCUSDT", "cb": 65500.0, "cb_vol": 0.0}) + "\n").encode("utf-8"))
         gz.write((json.dumps({"t": t18, "sym": "BTCUSDT", "cb": 65500.0, "cb_vol": 655000.0}) + "\n").encode("utf-8"))
     raw_gz = buf.getvalue()
     (prices_d / "2026-11-18.jsonl.gz").write_bytes(raw_gz + b"\x1f\x8b\x08\x00broken")
@@ -672,7 +673,7 @@ def test_ret21_carries_a_close_over_a_weekend_but_not_a_dead_feed():
 def test_damaged_price_day_is_left_out_not_rolled_into_a_part_bar(tmp_path):
     t0 = 1767312000000  # 2026-01-02 00:00 UTC
     good = tmp_path / "2026-01-02.jsonl.gz"
-    _write_gz_rows(good, [{"t": t0 + i * 60000, "sym": "BTCUSDT", "cb": 100.0 + i} for i in range(10)])
+    _write_gz_rows(good, [{"t": t0 + i * 9590000, "sym": "BTCUSDT", "cb": 100.0 + i} for i in range(10)])
     bad = tmp_path / "2026-01-03.jsonl.gz"
     parts = []  # the recorder appends one gzip member per flush
     for k in range(3):
@@ -702,3 +703,11 @@ def test_absurd_price_is_rejected_and_damaged_1m_day_skipped(tmp_path):
     bad.write_bytes(b"".join(parts))
     out = RDC._rollup_prices_1m_for_days(str(tmp_path), [pd.Timestamp("2026-01-02", tz="UTC")])
     assert out == {}
+
+
+def test_part_day_from_the_recorder_is_a_gap_not_a_bar(tmp_path):
+    t0 = 1767312000000  # 2026-01-02 00:00 UTC
+    _write_gz_rows(tmp_path / "2026-01-02.jsonl.gz",
+                   [{"t": t0 + i * 60000, "sym": "BTCUSDT", "cb": 100.0} for i in range(120)])  # only 00:00-02:00
+    df = RDC._rollup_prices_dir("BTC-USD", str(tmp_path), today_utc=pd.Timestamp("2026-01-05", tz="UTC"))
+    assert df.empty  # the next night's download fills it

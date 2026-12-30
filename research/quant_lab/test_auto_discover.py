@@ -1028,3 +1028,15 @@ def test_queue_corr_cap_rejects_third_correlated_signal_allows_two_or_orthogonal
     # Orthogonal signal against the same 2 queued signals -> allowed
     r_orth, _ = AD.free_gate("eth_ret5", features, {"q1": q1, "q2": q2}, {}, trend)
     assert not r_orth.startswith("QUEUE_CORR_CAP"), r_orth
+
+
+def test_torn_files_after_a_power_cut_do_not_stop_the_night_or_eat_a_record(tmp_path):
+    shadow = tmp_path / "shadow_candidates.json"
+    shadow.write_text(json.dumps([{"expr": "x", "status": "SHADOW_PAPER_ONLY"}]))
+    (tmp_path / "shadow_paper_state.json").write_text("")
+    assert AD.distinct_paper_ideas(str(shadow), None, venue="futures") == 1
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"expr": "a"}\n{"expr": "to')
+    AD._append_jsonl(str(log), {"expr": "b"})
+    AD._append_jsonl(str(log), {"expr": "c"})
+    assert log.read_text().splitlines()[2:] == ['{"expr": "b"}', '{"expr": "c"}']

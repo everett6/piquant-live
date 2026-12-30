@@ -573,8 +573,11 @@ def distinct_paper_ideas(shadow_path: str, features: pd.DataFrame | None, venue:
     killed: set[str] = set()
     paper_state = os.path.join(os.path.dirname(os.path.abspath(shadow_path)), "shadow_paper_state.json")
     if os.path.exists(paper_state):
-        with open(paper_state, "r", encoding="utf-8") as fh:
-            killed = {c.get("expr") for c in json.load(fh).get("candidates", []) if c.get("health") == "KILLED"}
+        try:
+            with open(paper_state, "r", encoding="utf-8") as fh:
+                killed = {c.get("expr") for c in json.load(fh).get("candidates", []) if c.get("health") == "KILLED"}
+        except (OSError, json.JSONDecodeError) as exc:  # rewritten later this night; it must not stop discovery
+            print(f"WARNING: {paper_state} unreadable ({exc}); counting no idea as killed")
     exprs = [str(e["expr"]) for e in queue if isinstance(e, dict) and e.get("status") == "SHADOW_PAPER_ONLY"
              and e.get("venue", "futures") == venue and e.get("role", "overlay") == role and e["expr"] not in killed]
     if features is None:
@@ -1375,8 +1378,12 @@ def _save_json(path: str, payload: Any) -> None:
 
 def _append_jsonl(path: str, record: dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record) + "\n")
+    with open(path, "a+b") as fh:
+        if fh.tell():
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":  # torn last line (power cut): do not glue this record onto it
+                fh.write(b"\n")
+        fh.write((json.dumps(record) + "\n").encode())
 
 
 # Signals this correlated with a queued idea are the same idea with tweaked numbers (17 queued on the Pi on 2026-12-08
@@ -1856,7 +1863,7 @@ def generate_candidates(
             if or_exprs or "budget" in str(openrouter_note) or "daily quota" in str(openrouter_note):
                 break  # nothing left today: another model would hit the same account limit
             misses.append(f"{or_model}: {openrouter_note}")
-        openrouter_note = "; ".join(misses) or None  # names the models that failed, so a switch shows in the run log
+        openrouter_note = "; ".join(misses) or (None if or_exprs else openrouter_note)  # names the models that failed, so a switch shows in the run log
         seen = {e for e, _ in expr_pairs}
         for e in or_exprs:
             if e not in seen:
@@ -2111,9 +2118,7 @@ def run_discovery(
             timestamp_utc=now_iso,
         )
         results.append(res)
-        _append_jsonl(log_path, {**asdict(res), "island": island})
-
-        if ok_full:
+        if ok_full:  # queue before log: a crash between them must not lose a passing idea (REPEAT_GATE skips logged ones)
             state["accepted"] += 1
             shadow_key = (expr, venue, role)
             if shadow_key not in existing_shadow_keys:
@@ -2122,9 +2127,10 @@ def run_discovery(
                 entry["status"] = "SHADOW_PAPER_ONLY"
                 shadow_queue.append(entry)
                 paper_sigs[expr] = sig.to_numpy()
-                _save_json(shadow_path, shadow_queue)  # logged as accepted now, so REPEAT would never re-queue it
+                _save_json(shadow_path, shadow_queue)
         else:
             state["rejected"] += 1
+        _append_jsonl(log_path, {**asdict(res), "island": island})
 
     state["runs"] += 1
     state["last_run_utc"] = now_iso
