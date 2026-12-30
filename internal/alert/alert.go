@@ -113,6 +113,7 @@ type Alerter struct {
 	now             func() time.Time
 	mu              sync.Mutex // protects last map and logf serialization
 	last            map[string]time.Time
+	sending         sync.WaitGroup // deliveries in flight, see Wait
 }
 
 // New loads the env file and returns an alerter (sinks off when the file is missing).
@@ -183,7 +184,9 @@ func (a *Alerter) Send(key, subject, body string) bool {
 	if !a.Cfg.Configured() {
 		return true
 	}
+	a.sending.Add(1)
 	go func() {
+		defer a.sending.Done()
 		if err := a.deliver(subj, body, now); err != nil {
 			a.logf("[ALERT] delivery failed: %v", err)
 			a.mu.Lock()
@@ -221,6 +224,9 @@ func logLine(body string) string {
 	}
 	return b
 }
+
+// Wait blocks until every alert handed to Send is delivered or has failed. Call it before a short command exits.
+func (a *Alerter) Wait() { a.sending.Wait() }
 
 // SendNow is Send but synchronous, returning the delivery error (for `piquant alert-test`).
 func (a *Alerter) SendNow(subject, body string) error {

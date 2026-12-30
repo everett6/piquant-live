@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -327,5 +328,20 @@ func TestPartialSinkFailureDoesNotReturnError(t *testing.T) {
 	}
 	if len(logs) != 1 || !strings.Contains(logs[0], "webhook failed") {
 		t.Fatalf("expected failed sink log, got %v", logs)
+	}
+}
+
+func TestWaitCoversAlertsStillBeingDelivered(t *testing.T) {
+	var got atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		got.Add(1)
+	}))
+	defer srv.Close()
+	a := &Alerter{Cfg: Config{WebhookURL: srv.URL}, Cooldown: time.Hour}
+	a.Send("k", "s", "b")
+	a.Wait()
+	if got.Load() != 1 {
+		t.Fatal("Wait returned before the alert was delivered")
 	}
 }

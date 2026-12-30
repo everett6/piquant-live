@@ -467,6 +467,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 		Cooldown: time.Hour,
 		Logf:     func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
 	}
+	defer alerter.Wait() // the command exits right after this, which would cut a delivery short
 
 	// Fetch account balances and initial venue quotes concurrently (batching product_ids on Coinbase when supported).
 	quoteSyms := []string{"BTC-USD", "ETH-USD"}
