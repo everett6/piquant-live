@@ -3,6 +3,7 @@ package paper
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -272,5 +273,32 @@ func TestBackwardClockJumpProtection(t *testing.T) {
 
 	if savedSt.LastCheckpoint.Before(validFuture) {
 		t.Fatalf("Clock warp vulnerability: LastCheckpoint was corrupted with past time! got: %v, expected: %v", savedSt.LastCheckpoint, validFuture)
+	}
+}
+
+// The Pi's 30-day run went on past day 30 and saved no daily return for three weeks.
+func TestDailyReturnsContinueAfterTargetWindow(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testDryRunConfig(dir)
+	cfg.StateFile = filepath.Join(dir, "dryrun_state.json")
+	e, err := NewDryRunEngine(cfg, engine.NewSPSCRing(1024), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.state.StartTime = time.Now().Add(-(49*24 + 1) * time.Hour)
+	e.state.TargetDays = 30
+	e.state.DailyReturns = make([]float64, 30)
+	e.state.Equity = e.state.InitialCapital * 1.02
+	e.mu.Unlock()
+	if err := e.saveCheckpoint(); err != nil {
+		t.Fatal(err)
+	}
+	got := e.State()
+	if n := len(got.DailyReturns); n != 49 || math.Abs(got.DailyReturns[n-1]-2) > 1e-9 {
+		t.Fatalf("want 49 daily returns ending in 2%%, got %d: %v", n, got.DailyReturns)
+	}
+	if got.DaysElapsed != 30 {
+		t.Fatalf("the day counter stays at the target, got %d", got.DaysElapsed)
 	}
 }

@@ -1843,7 +1843,7 @@ func (e *DryRunEngine) saveCheckpoint() error {
 
 			// Daily returns tracking at day rollover (pad any multi-day offline gap once with 0.0)
 			dayIndex := int(elapsed.Hours() / 24.0)
-			if dayIndex > len(e.state.DailyReturns) && dayIndex <= maxDays {
+			if dayIndex > len(e.state.DailyReturns) { // also after the target window: the engine keeps running
 				for len(e.state.DailyReturns) < dayIndex-1 {
 					e.state.DailyReturns = append(e.state.DailyReturns, 0.0)
 				}
