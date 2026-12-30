@@ -711,3 +711,33 @@ def test_part_day_from_the_recorder_is_a_gap_not_a_bar(tmp_path):
                    [{"t": t0 + i * 60000, "sym": "BTCUSDT", "cb": 100.0} for i in range(120)])  # only 00:00-02:00
     df = RDC._rollup_prices_dir("BTC-USD", str(tmp_path), today_utc=pd.Timestamp("2026-01-05", tz="UTC"))
     assert df.empty  # the next night's download fills it
+
+
+def test_a_day_saved_while_a_feed_was_down_is_fetched_again(tmp_path, monkeypatch):
+    btc, eth, mm = (str(tmp_path / n) for n in ("BTC-USD_1D.csv", "ETH-USD_1D.csv", "multimodal_1D.csv"))
+    feed = {"up": True, "val": 0.1}
+
+    def stable(days, _today):
+        if not feed["up"]:
+            return pd.Series(dtype="float64"), "error: URLError"
+        return pd.Series(feed["val"], index=pd.DatetimeIndex(days)), "ok (1 bars)"
+
+    empty = pd.Series(dtype="float64")
+    monkeypatch.setattr(RDC, "_fetch_deribit_dvol", lambda _d, _t: (empty, empty, "ok (0 bars)"))
+    monkeypatch.setattr(RDC, "_fetch_defillama_stable_flow", stable)
+    monkeypatch.setattr(RDC, "_fetch_slow_inputs", lambda days, _t: (pd.DataFrame(
+        float("nan"), index=pd.DatetimeIndex(days), columns=list(RDC.SLOW_COLS)), "ok"))
+
+    def night(last_day, up, val):
+        feed.update(up=up, val=val)
+        days = [d.strftime("%Y-%m-%d") for d in pd.date_range("2026-11-16", last_day)]
+        for p in (btc, eth):
+            _write_sample_ohlcv(p, days, base=100.0)
+        RDC.refresh_multimodal_csv(mm, btc, eth, fetch_public=True,
+                                   now_utc=pd.Timestamp(last_day, tz="UTC") + pd.Timedelta(days=1, hours=1))
+        return list(pd.read_csv(mm, index_col=0)["stable_flow_21d"])
+
+    assert night("2026-11-16", True, 0.1) == [0.1]
+    assert night("2026-11-17", False, 0.0) == [0.1, 0.1]  # carried for tonight
+    assert night("2026-11-18", True, 0.3) == [0.1, 0.3, 0.3]  # the carried day is repaired, the settled one is not
+    assert night("2026-11-19", True, 0.4) == [0.1, 0.3, 0.3, 0.4]

@@ -757,6 +757,9 @@ def _fetch_slow_inputs(new_days: list[pd.Timestamp], today_utc: pd.Timestamp) ->
     return out, ", ".join(notes)
 
 
+RETRY_DAYS = 5
+
+
 def refresh_multimodal_csv(
     mm_path: str,
     btc_csv_path: str,
@@ -807,7 +810,17 @@ def refresh_multimodal_csv(
         }
 
     target_index = mm_existing.index.union(btc_completed.index).sort_values()
-    existing_set = set(mm_existing.index)
+    # A day saved while a feed was down holds yesterday's value for it: fetch such days again for RETRY_DAYS nights.
+    retry_path = mm_path + ".retry.json"
+    retry: set[pd.Timestamp] = set()
+    if fetch_public and os.path.exists(retry_path):
+        try:
+            with open(retry_path, encoding="utf-8") as fh:
+                retry = {pd.Timestamp(d, tz="UTC") for d in json.load(fh)}
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"WARNING: {retry_path} unreadable ({exc}); no day is fetched again")
+        retry = {d for d in retry if d >= today_utc - pd.Timedelta(days=RETRY_DAYS)}
+    existing_set = set(mm_existing.index) - retry
     new_days = [d for d in target_index if d not in existing_set and d < today_utc]
     new_days_set = set(new_days)
 
@@ -852,10 +865,15 @@ def refresh_multimodal_csv(
     out_df = work_df[cols].ffill().fillna(0.0).astype("float64")
     if not mm_existing.empty:
         # Guarantee historical rows already present in mm_existing are never mutated
-        out_df.loc[mm_existing.index, cols] = mm_existing[cols]
+        settled = mm_existing.index[~mm_existing.index.isin(list(retry))]
+        out_df.loc[settled, cols] = mm_existing.loc[settled, cols]
 
     out_df.index.name = None
     _atomic_write_csv(out_df, mm_path, index_label="")
+    if fetch_public:
+        failed = any("error" in str(v) for v in live_feeds.values())
+        with open(retry_path, "w", encoding="utf-8") as fh:
+            json.dump([d.strftime("%Y-%m-%d") for d in new_days] if failed else [], fh)
 
     total_rows = int(len(out_df))
     added_rows = int(len(out_df.index.difference(mm_existing.index)))
