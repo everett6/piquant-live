@@ -455,6 +455,25 @@ def refresh_ohlcv_csv(
     }
 
 
+def refresh_wide_csvs(daily_dir: str, now_utc: pd.Timestamp | None = None) -> str:
+    """PREREG89's other coins, for the forward paper record: seeded from the committed files, then extended nightly.
+    Never raises: a coin that fails tonight is fetched again tomorrow from its last saved day."""
+    import auto_discover as AD
+
+    notes = []
+    for coin in AD.WIDE_ALTS:
+        path = os.path.join(daily_dir, f"{coin}-USD_1D.csv")
+        try:
+            if not os.path.exists(path):
+                _atomic_write_csv(_read_existing_ohlcv(os.path.join(AD.UNTRADED_DIR, f"{coin}-USD_1D.csv")), path)
+            res = refresh_ohlcv_csv(f"{coin}-USD", path, fetch_public=True, now_utc=now_utc)
+            if "error" in res["fetch_note"]:
+                notes.append(f"{coin} {res['fetch_note']}")
+        except Exception as exc:  # one coin must not stop the others or the nightly service
+            notes.append(f"{coin} error: {type(exc).__name__}")
+    return f"{len(AD.WIDE_ALTS) - len(notes)}/{len(AD.WIDE_ALTS)} coins" + (f" ({'; '.join(notes)})" if notes else "")
+
+
 def _fetch_json(url: str, timeout_s: float = PUBLIC_HTTP_TIMEOUT_S) -> Any:
     req = urllib.request.Request(url, headers=DEFAULT_HTTP_HEADERS, method="GET")
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
@@ -907,6 +926,7 @@ def main() -> None:
     lf = mm_res.get("live_feeds", {})
     fed_note = fed_data.refresh(os.path.join(daily_dir, "fed_1D.csv")) if args.fetch_public else "skipped"
     dtb3_note = fed_data.refresh_dtb3() if args.fetch_public else "skipped"
+    wide_note = refresh_wide_csvs(daily_dir) if args.fetch_public else "skipped"
 
     print(
         f"refresh_daily_csv | BTC +{btc_res['added_rows']} (total={btc_res['total_rows']}, last={btc_res['last_date']}, fetch={btc_res['fetch_note']}) | "
@@ -914,7 +934,7 @@ def main() -> None:
         f"MM +{mm_res['added_rows']} (total={mm_res['total_rows']}, last={mm_res['last_date']}, "
         f"prices_1m={lf.get('prices_1m', 0)}, dvol={lf.get('deribit_dvol', 'skipped')}, stable={lf.get('defillama_stable', 'skipped')}, "
         f"slow={lf.get('slow_inputs', 'skipped')}) | "
-        f"FED {fed_note} | DTB3 {dtb3_note}"
+        f"FED {fed_note} | DTB3 {dtb3_note} | WIDE {wide_note}"
     )
 
 

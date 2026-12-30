@@ -741,3 +741,20 @@ def test_a_day_saved_while_a_feed_was_down_is_fetched_again(tmp_path, monkeypatc
     assert night("2026-11-17", False, 0.0) == [0.1, 0.1]  # carried for tonight
     assert night("2026-11-18", True, 0.3) == [0.1, 0.3, 0.3]  # the carried day is repaired, the settled one is not
     assert night("2026-11-19", True, 0.4) == [0.1, 0.3, 0.3, 0.4]
+
+
+def test_wide_refresh_seeds_extends_and_survives_a_dead_coin(tmp_path, monkeypatch):
+    import refresh_daily_csv as R
+
+    def fake(product, start_utc, today_utc, **_k):
+        if product == "EOS-USD":
+            return pd.DataFrame(columns=R.OHLCV_COLS, index=pd.DatetimeIndex([], tz="UTC")), "error: HTTP 404"
+        idx = pd.date_range(start_utc, today_utc - pd.Timedelta(days=1), freq="D")
+        return pd.DataFrame(1.0, index=idx, columns=R.OHLCV_COLS), "ok"
+
+    monkeypatch.setattr(R, "_fetch_coinbase_public_daily", fake)
+    note = R.refresh_wide_csvs(str(tmp_path), now_utc=pd.Timestamp("2025-07-04", tz="UTC"))
+    assert note.startswith("9/10 coins") and "EOS" in note
+    ltc = pd.read_csv(tmp_path / "LTC-USD_1D.csv", index_col=0)
+    assert ltc.index[-1].startswith("2025-07-03") and len(ltc) == 2376
+    assert pd.read_csv(tmp_path / "EOS-USD_1D.csv", index_col=0).index[-1].startswith("2025-06-30")

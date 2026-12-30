@@ -154,11 +154,13 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    Ember is out, the OpenRouter step falls back to Nemotron 3 Ultra (free), then `openrouter/free`.
    An idea 0.70+ correlated with one already in the paper queue is rejected free (QUEUE_TWIN_GATE): on
    2026-12-10 the queue's 9 ideas were all versions of one formula.
-   **Paused since 2026-12-29:** about 447 trials after 2026-12-08 found no new idea, and each one raises the bar for
-   later ideas. The step is a comment in `deploy/piquant-discover.service`; the text below says how it works when on.
+   **Wide since 2026-12-30 (PREREG89):** the nightly loop scores each idea on six coin pairs (12 coins, one of them
+   since delisted) and averages the gain, instead of BTC/ETH alone (about 447 trials, 0 accepted). It needs the same CV
+   and shift test, a deflated Sharpe >= 0.80 with the full trial count, a gain at 3x costs and 4 of 6 pairs positive;
+   the whole-book hurdles and the LTC/LINK, BCH/ETC gate apply only to the old `--venue spot` search.
    The nightly job is one loop (`auto_discover.py --loop`, OpenEvolve-style): rounds walk 3 islands and alternate
    the local model with OpenRouter (up to 900 requests a UTC day, 4 s apart) until the paper queue holds 5 distinct
-   ideas, 16 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
+   ideas, 48 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
    The untraded-coin gate uses two pairs (LTC/LINK, BCH/ETC); an idea must keep its edge on both.
    `mutate()` itself was evolved by OpenEvolve on the local Bonsai-27B (`research/quant_lab/oe_mutate/`); its
    fitness uses only the free gates, never returns, and it may not touch the gates or any data file. The OpenRouter step uses Meta Muse

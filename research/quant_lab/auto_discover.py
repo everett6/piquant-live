@@ -427,6 +427,19 @@ def check_causality_sandbox(expr: str, role: str = "overlay", shock_bar: int = 1
     return True, "ok"
 
 
+def _book_net(s: np.ndarray, pb: Any, pe: Any, rb: np.ndarray, re: np.ndarray, cost_rate: float,
+              fund_rate: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Daily net return and turnover of a two-coin book (half each) resized by s."""
+    # Strict 1-bar execution lag: weight decided at close t earns return at t+1
+    held_wb, held_we = np.roll(0.5 * pb * s, 1), np.roll(0.5 * pe * s, 1)
+    held_wb[0] = held_we[0] = 0.0
+    prev_wb, prev_we = np.roll(held_wb, 1), np.roll(held_we, 1)
+    prev_wb[0] = prev_we[0] = 0.0
+    turn = np.abs(held_wb - prev_wb) + np.abs(held_we - prev_we)
+    gross = np.abs(held_wb) + np.abs(held_we)
+    return held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate, turn
+
+
 def evaluate_purged_cv(
     btc: pd.DataFrame,
     eth: pd.DataFrame,
@@ -460,14 +473,7 @@ def evaluate_purged_cv(
     fund_rate = funding_bps_h * 24.0 * 1e-4
 
     def _net(s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        # Strict 1-bar execution lag: weight decided at close t earns return at t+1
-        held_wb, held_we = np.roll(0.5 * pb * s, 1), np.roll(0.5 * pe * s, 1)
-        held_wb[0] = held_we[0] = 0.0
-        prev_wb, prev_we = np.roll(held_wb, 1), np.roll(held_we, 1)
-        prev_wb[0] = prev_we[0] = 0.0
-        turn = np.abs(held_wb - prev_wb) + np.abs(held_we - prev_we)
-        gross = np.abs(held_wb) + np.abs(held_we)
-        return held_wb * rb + held_we * re - turn * cost_rate - gross * fund_rate, turn
+        return _book_net(s, pb, pe, rb, re, cost_rate, fund_rate)
 
     turn = _net(sig)[1]
     if on_base:
@@ -532,6 +538,71 @@ def untraded_check(ctx: dict[str, Any], expr: str, role: str, costs: Any) -> dic
     return out
 
 
+# PREREG89: the wide panel. First coin in a formula's btc_* slot, second in its eth_* slot.
+WIDE_PAIRS = (("BTC", "ETH"), ("LTC", "LINK"), ("BCH", "ETC"), ("XTZ", "XLM"), ("EOS", "ZRX"), ("ALGO", "DASH"))
+WIDE_ALTS = tuple(c for pr in WIDE_PAIRS[1:] for c in pr)
+WIDE_COSTS = lab.Costs("us-spot-wide", taker_bps=2.0, slip_bps=5.0, funding_bps_h=0.0, can_short=False)
+WIDE_STRESS = 3.0
+WIDE_MIN_PAIRS = 4
+
+
+def evaluate_wide(pairs: dict[str, dict[str, Any]], expr: str, n_trials: int, max_turnover: float) -> dict[str, Any]:
+    """PREREG89 rules 2-6: the overlay's gain (as in evaluate_purged_cv) averaged over the coin pairs."""
+    books = []
+    for name, p in pairs.items():
+        idx = p["btc"].index
+        books.append((name, SafeAlphaEvaluator.evaluate(expr, p["features"], role="overlay").fillna(1.0).to_numpy(dtype=float),
+                      p["base"][0].to_numpy(dtype=float), p["base"][1].to_numpy(dtype=float),
+                      p["btc"]["c"].pct_change().fillna(0.0).to_numpy(dtype=float),
+                      p["eth"]["c"].pct_change().fillna(0.0).to_numpy(dtype=float)))
+    folds = [test for _train, test in FS.purged_embargoed_splits(len(idx), n_splits=5, purge_bars=5, embargo_bars=2)]
+    rate = (WIDE_COSTS.taker_bps + WIDE_COSTS.slip_bps) * 1e-4
+
+    def _gains(shift: int = 0, mult: float = 1.0) -> np.ndarray:  # pairs x days
+        out = []
+        for _name, sig, pb, pe, rb, re_ in books:
+            s = np.roll(sig, shift)
+            g, base1 = (_book_net(x, pb, pe, rb, re_, rate * mult)[0] for x in (s, np.ones_like(s)))
+            w = np.abs(pb) + np.abs(pe)
+            for t in folds:
+                g[t] -= (np.average(s[t], weights=w[t]) if w[t].sum() > 0 else 1.0) * base1[t]
+            out.append(g)
+        return np.array(out)
+
+    def _sharpe(r: np.ndarray) -> float:
+        std = float(np.std(r, ddof=1))
+        return float(np.mean(r) / std * np.sqrt(365.0)) if std > 1e-12 else 0.0
+
+    gains = _gains()
+    pooled = gains.mean(axis=0)
+    fold_sharpes = [round(_sharpe(pooled[t]), 4) for t in folds]
+    median_sh, pos = float(np.median(fold_sharpes)), sum(x > 0.0 for x in fold_sharpes)
+    turn = float(np.mean([_book_net(sig, pb, pe, rb, re_, rate)[1] for _n, sig, pb, pe, rb, re_ in books]))
+    cv: dict[str, Any] = {"fold_sharpes": fold_sharpes, "median_fold_sharpe": round(median_sh, 4), "positive_folds": pos,
+                          "mean_daily_turnover": round(turn, 5),
+                          "pair_sharpes": {b[0]: round(_sharpe(g), 4) for b, g in zip(books, gains)}}
+    cv["passed"] = median_sh >= 0.50 and pos >= 3
+    if cv["passed"]:
+        shifts = np.linspace(SHIFT_MIN_BARS, len(idx) - SHIFT_MIN_BARS, CV_SHIFTS).astype(int)
+        beaten_by = 0
+        for k in shifts:
+            shifted = _gains(int(k)).mean(axis=0)
+            beaten_by += float(np.median([round(_sharpe(shifted[t]), 4) for t in folds])) >= median_sh
+        cv["shift_p"] = round((1 + beaten_by) / (1 + CV_SHIFTS), 4)
+        cv["passed"] = cv["shift_p"] <= 0.05
+    good = sum(x > 0.0 for x in cv["pair_sharpes"].values())
+    m = {"sharpe": round(_sharpe(pooled), 4), "positive_pairs": good,
+         "deflated_sharpe": round(float(lab.deflated_sharpe(pd.Series(pooled), n_trials)), 4),
+         "stress_gain_ann_pct": round(float(_gains(mult=WIDE_STRESS).mean() * 36500.0), 4)}
+    # written as `not (good)`, so a NaN fails
+    reasons = [text for ok, text in (
+        (m["deflated_sharpe"] >= SPOT_BENCHMARK_DSR, f"DSR {m['deflated_sharpe']} < {SPOT_BENCHMARK_DSR}"),
+        (m["stress_gain_ann_pct"] > 0.0, f"stress gain {m['stress_gain_ann_pct']}%/yr <= 0"),
+        (good >= WIDE_MIN_PAIRS, f"only {good} of {len(books)} pairs gain"),
+        (turn <= max_turnover, f"turnover {turn:.4f} > {max_turnover:.2f}")) if not ok]
+    return {"cv": cv, "metrics": m, "reasons": reasons}
+
+
 def prune_shadow_queue(shadow_path: str, ctx: dict[str, Any]) -> tuple[int, int]:
     """Drop queued ideas that fail Gate 5 (added after they were queued). They move, with the check, to
     shadow_removed.json next to the queue, so their paper record can be rebuilt. Returns (kept, removed)."""
@@ -557,7 +628,7 @@ def prune_shadow_queue(shadow_path: str, ctx: dict[str, Any]) -> tuple[int, int]
 
 
 LOOP_TARGET = 5  # distinct paper-queued ideas the nightly loop works toward
-LOOP_MAX_TRIALS = 16  # per night: each CV test is a charged trial; at 48 the DSR bar rose 6%/month (46 of 48 failed)
+LOOP_MAX_TRIALS = 48  # per night (PREREG89): each CV test is a charged trial and raises the DSR bar for good
 LOOP_MAX_MINUTES = 150  # inside the unit's 3 h start timeout, leaving time for shadow eval
 
 
@@ -686,6 +757,9 @@ def probe_venue_latency_ms(url: str = "https://api.exchange.coinbase.com/time", 
 def build_latency_profile(latency_ms: float | None, venue: str = "spot") -> dict[str, Any]:
     """Translate measured venue RTT into competitive horizon & turnover constraints."""
     bench_name = "Q42_dualspeed_60_40_carry_spot" if venue == "spot" else "Q42_dualspeed_60_40_carry"
+    if venue == "wide":
+        bench_name = ("the same trend book on 6 coin pairs (btc_* price inputs mean a pair's first coin, eth_* its second; "
+                      "an idea must help on most pairs)")
     if latency_ms is None or latency_ms > 25.0:
         return {
             "measured_rtt_ms": latency_ms,
@@ -824,7 +898,7 @@ FEATURE_FAMILY = {f: fam for fam, feats in (
     ("trend", ("btc_ret1", "btc_ret5", "btc_ret21", "eth_ret5", "eth_ret21", "btc_sma50_dist", "eth_sma50_dist")),
 ) for f in feats}
 EVOLVE_EXPLOIT, EVOLVE_EXPLORE = 0.7, 0.2
-EVOLVE_SINCE = "2026-12-08T04:42"  # UTC, trend-twin gate (a93c6a4): older scores include trend copies it now rejects
+EVOLVE_SINCE = "2026-12-30T19:30"  # UTC, PREREG89: older scores are for BTC/ETH alone and cannot be compared
 
 
 def elite_cell(expr: str) -> tuple[str, int]:
@@ -1644,6 +1718,23 @@ def _load_daily_candles(product: str, lab_mod: Any, daily_csv_dir: str | None = 
     return lab_mod.resample(lab_mod.load_candles(product=product, since=None, until=until), "1D")
 
 
+def pair_book(a: pd.DataFrame, b: pd.DataFrame, mm_df: pd.DataFrame, idx: pd.DatetimeIndex) -> dict[str, Any]:
+    """Candles, formula inputs and base trend positions on idx with coin a in BTC's place and coin b in ETH's."""
+    import strategies35 as S35
+    import strategies40 as S40
+
+    pf = FS.build_unified_features(a, b.reindex(a.index).ffill(), multimodal=mm_df)
+    pf["funding_skew_z20"] = compute_funding_skew_z20(pf["fund_spread_be"])
+    return {
+        "btc": a.reindex(idx).ffill(),
+        "eth": b.reindex(idx).ffill(),
+        "features": pf.reindex(idx),
+        "base": [(0.5 * (pd.Series(S35.coherence_positions(df, lev=1.0), index=df.index)
+                         + pd.Series(S40.r3_fastexit_qd_positions(df, lev=1.0), index=df.index))
+                  ).reindex(idx).fillna(0.0) for df in (a, b)],
+    }
+
+
 def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any]:
     """Load real 2020-2026 BTC/ETH candles, funding, DTB3, and Q42 base sleeves."""
     import lab
@@ -1698,25 +1789,21 @@ def _load_real_market_context(daily_csv_dir: str | None = None) -> dict[str, Any
 
     # Untraded-coin test: the same formula with each pair's first coin in BTC's place and its second in ETH's.
     # The committed files end 2025-06-30, so they cannot hold holdout days.
-    def _pair(a: pd.DataFrame, b: pd.DataFrame) -> dict[str, Any]:
-        pf = FS.build_unified_features(a, b.reindex(a.index).ffill(), multimodal=mm_df)
-        pf["funding_skew_z20"] = compute_funding_skew_z20(pf["fund_spread_be"])
-        return {
-            "btc": a.reindex(btc_sub.index).ffill(),
-            "eth": b.reindex(btc_sub.index).ffill(),
-            "features": pf.reindex(btc_sub.index),
-            "base": [(0.5 * (pd.Series(S35.coherence_positions(df, lev=1.0), index=df.index)
-                             + pd.Series(S40.r3_fastexit_qd_positions(df, lev=1.0), index=df.index))
-                      ).reindex(btc_sub.index).fillna(0.0) for df in (a, b)],
-        }
+    def _pair(*pr: str) -> dict[str, Any]:
+        return pair_book(*(_load_daily_candles(f"{c}-USD", lab, daily_csv_dir=UNTRADED_DIR) for c in pr), mm_df, btc_sub.index)
 
     untraded = None
     if all(os.path.exists(os.path.join(UNTRADED_DIR, f"{c}-USD_1D.csv")) for pr in UNTRADED for c in pr):
-        untraded = {"/".join(pr): _pair(*(_load_daily_candles(f"{c}-USD", lab, daily_csv_dir=UNTRADED_DIR) for c in pr))
-                    for pr in UNTRADED}
+        untraded = {"/".join(pr): _pair(*pr) for pr in UNTRADED}
+    wide = None
+    if untraded and all(os.path.exists(os.path.join(UNTRADED_DIR, f"{c}-USD_1D.csv")) for c in WIDE_ALTS):
+        wide = {"BTC/ETH": {"btc": btc_sub, "eth": eth_aligned, "features": features_sub,
+                            "base": [dual_1x["BTC"], dual_1x["ETH"]]}}
+        wide.update({k: untraded.get(k) or _pair(*k.split("/")) for k in ("/".join(pr) for pr in WIDE_PAIRS[1:])})
 
     return {
         "untraded": untraded,
+        "wide": wide,
         "btc": btc_sub,
         "eth": eth_aligned,
         "features": features_sub,
@@ -1899,8 +1986,10 @@ def run_discovery(
     island: int | None = None,
 ) -> dict[str, Any]:
     """Execute one bounded autonomous alpha-discovery round (on one island when given)."""
-    if venue not in ("futures", "spot"):
+    if venue not in ("futures", "spot", "wide"):
         raise ValueError(f"unknown venue: {venue}")
+    if venue == "wide" and role != "overlay":
+        raise ValueError("the wide panel scores overlays only")
     state = _load_state(state_path)
     recent_fb = _load_recent_feedback(log_path, limit=5)
 
@@ -1915,7 +2004,7 @@ def run_discovery(
     book = [
         (_sanitize_expr(str(item.get("expr", ""))), bool(item.get("holdout_locked"))) for item in shadow_queue
         if isinstance(item, dict) and item.get("expr")
-        and str(item.get("venue", "futures")) == venue and str(item.get("role", "overlay")) == role
+        and venue in ("wide", str(item.get("venue", "futures"))) and str(item.get("role", "overlay")) == role
     ]
     same_book = [e for e, _ in book]
     # Quote only ideas admitted on the locked window: the others passed gates that could see holdout A.
@@ -1947,12 +2036,16 @@ def run_discovery(
         ctx = _load_real_market_context(daily_csv_dir=daily_csv_dir)
         btc_syn = eth_syn = features_syn = None
 
+    if ctx is not None and venue == "wide" and ctx["wide"] is None:
+        raise SystemExit(f"wide panel candles missing in {UNTRADED_DIR}")
     features = features_syn if dry_run_synth else ctx["features"]
     trend_s = _book_trend(btc_syn, eth_syn) if dry_run_synth else 0.5 * (ctx["dual_1x"]["BTC"] + ctx["dual_1x"]["ETH"])
     trend_arr = trend_s.reindex(features.index).fillna(0.0).to_numpy()
     tested = _tested_keys(log_path)
     for k in state.get("charged_keys", []):  # charged by a run that died before its log line: never charge again
         tested[(k[0], k[1], k[2])] = True
+    if venue == "wide":  # PREREG89: an idea charged on the old BTC/ETH search is not tried again on more coins
+        tested.update({(e, venue, r): True for (e, _v, r), charged in list(tested.items()) if charged})
     # Novelty pool: queued ideas plus every idea already charged a trial here. On the Pi's log 112 of 209
     # charged ideas were >= 0.90 copies of an earlier one (85 of them not trend copies).
     known = same_book + [e for (e, v, r), charged in tested.items() if charged and (v, r) == (venue, role)]
@@ -2014,7 +2107,12 @@ def run_discovery(
         if charged >= n_candidates:
             continue  # this run's trial budget is spent: a less novel idea is not logged, so it can come back
         charged += 1
-        if dry_run_synth:
+        wide_res = None
+        if venue == "wide":
+            pairs = {"BTC/ETH": pair_book(btc_syn, eth_syn, None, btc_syn.index)} if dry_run_synth else ctx["wide"]
+            wide_res = evaluate_wide(pairs, expr, state["n_trials"] + 1, latency_profile["max_daily_turnover"])
+            cv_res = wide_res["cv"]
+        elif dry_run_synth:
             assert btc_syn is not None and eth_syn is not None
             if venue == "spot":
                 cv_res = evaluate_purged_cv(
@@ -2062,19 +2160,24 @@ def run_discovery(
             continue
 
         # Gate 4: Full net-of-fees + stress + spot + DSR gate
-        if dry_run_synth:
+        if wide_res is not None:
+            base_m, stress_m, spot_m = wide_res["metrics"], None, None
+        elif dry_run_synth:
             assert btc_syn is not None and eth_syn is not None
             base_m, stress_m, spot_m = _evaluate_synthetic_full(btc_syn, eth_syn, sig, role, cur_trials)
         else:
             assert ctx is not None
             base_m, stress_m, spot_m = _evaluate_real_full(ctx, sig, role, cur_trials)
 
-        ok_full, full_reason = _check_full_gates(
-            base_m, stress_m, spot=spot_m, venue=venue, cv_summary=cv_res, latency_profile=latency_profile
-        )
+        if wide_res is not None:
+            ok_full, full_reason = not wide_res["reasons"], "; ".join(wide_res["reasons"])
+        else:
+            ok_full, full_reason = _check_full_gates(
+                base_m, stress_m, spot=spot_m, venue=venue, cv_summary=cv_res, latency_profile=latency_profile
+            )
         reason = "" if ok_full else f"FULL_GATE: {full_reason}"
         ux_res = None
-        if ok_full and not dry_run_synth:  # Gate 5: coins the owner does not trade
+        if ok_full and not dry_run_synth and wide_res is None:  # Gate 5: coins the owner does not trade
             assert ctx is not None
             ux_res = untraded_check(ctx, expr, role, cv_costs)
             if not ux_res["passed"]:
@@ -2144,7 +2247,7 @@ def main() -> None:
     p.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     p.add_argument("--model", default="lfm2.5")
     p.add_argument("--role", choices=("overlay", "standalone"), default="overlay")
-    p.add_argument("--venue", choices=("futures", "spot"), default="futures")
+    p.add_argument("--venue", choices=("futures", "spot", "wide"), default="futures")
     p.add_argument("--latency-ms", type=float, default=None, help="Override venue RTT in ms (auto-probed if unset)")
     p.add_argument("--no-latency-probe", action="store_true", help="Skip live HTTP latency probe")
     p.add_argument("--seed", type=int, default=42)

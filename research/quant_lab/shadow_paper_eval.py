@@ -119,7 +119,7 @@ def _compute_candidate_net_returns(
     sig = sig.fillna(1.0 if role == "overlay" else 0.0).to_numpy(dtype=float)
     if role not in ("overlay", "standalone"):
         raise ValueError(f"unknown role: {role}")
-    costs = lab.US_SPOT if venue == "spot" else lab.US_FUTURES
+    costs = {"spot": lab.US_SPOT, "wide": AD.WIDE_COSTS}.get(venue, lab.US_FUTURES)
     rb = btc["c"].pct_change().fillna(0.0).to_numpy(dtype=float)
     re = eth["c"].reindex(idx).ffill().pct_change().fillna(0.0).to_numpy(dtype=float)
     db = dual_b.reindex(idx).fillna(0.0).to_numpy(dtype=float)
@@ -147,6 +147,24 @@ def _compute_candidate_net_returns(
         for blk in (oos, ref):
             net_ret[blk] -= (np.average(sig[blk], weights=w[blk]) if w[blk].sum() > 0 else 1.0) * base1[blk]
     return pd.Series(net_ret, index=idx, dtype=float), pd.Series(gross > 1e-12, index=idx)
+
+
+WIDE_STALE_DAYS = 3
+
+
+def _wide_books(csv_dir: str, btc: pd.DataFrame, mm: pd.DataFrame) -> list[tuple[Any, ...]]:
+    """PREREG89's other pairs that still trade, as (first, second, features, base, base) on btc's days."""
+    out = []
+    for pr in AD.WIDE_PAIRS[1:]:
+        paths = [os.path.join(csv_dir, f"{c}-USD_1D.csv") for c in pr]
+        if not all(os.path.exists(p) for p in paths):
+            continue
+        a, b = (_normalize_daily_df(AD._load_daily_candles(f"{c}-USD", lab, daily_csv_dir=csv_dir, until=None)) for c in pr)
+        if min(a.index[-1], b.index[-1]) < btc.index[-1] - pd.Timedelta(days=WIDE_STALE_DAYS):
+            continue  # delisted or its feed stopped
+        p = AD.pair_book(a, b, mm, btc.index)
+        out.append((p["btc"], p["eth"], p["features"], *p["base"]))
+    return out
 
 
 def _load_shadow_entries(shadow_path: str) -> list[dict[str, Any]]:
@@ -240,6 +258,9 @@ def evaluate_shadow_candidates(
         dual_b = 0.5 * (qd_b + r3_b)
         dual_e = 0.5 * (qd_e + r3_e)
 
+        books = [(btc, eth, features, dual_b, dual_e)]
+        wide = books if dry_run_synth or not any(e.get("venue") == "wide" for e in entries) \
+            else books + _wide_books(csv_dir, btc, mm)
         bar_days = btc.index.floor("D")
 
         for entry, entry_day in zip(entries, entry_days):
@@ -258,10 +279,11 @@ def evaluate_shadow_candidates(
             try:
                 oos_mask = np.asarray(bar_days > entry_day)
                 ref_mask = ~oos_mask & np.asarray(bar_days < lab.DISCOVERY_END)  # holdout A stays sealed
-                net_ret, held = _compute_candidate_net_returns(
-                    btc, eth, features, dual_b, dual_e, expr=expr, role=role, venue=venue, oos=oos_mask,
-                    ref=ref_mask,
-                )
+                parts = [_compute_candidate_net_returns(*b, expr=expr, role=role, venue=venue, oos=oos_mask, ref=ref_mask)
+                         for b in (wide if venue == "wide" else books)]
+                net_ret = sum(p[0] for p in parts) / len(parts)
+                held = pd.concat([p[1] for p in parts], axis=1).any(axis=1)
+                rec["pairs"] = len(parts)
                 # Days with nothing held are no evidence: they must not age an idea into HEALTHY.
                 oos_ret = net_ret[oos_mask & held]
                 ref_ret = net_ret[ref_mask & held]

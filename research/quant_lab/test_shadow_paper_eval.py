@@ -287,3 +287,21 @@ def test_reference_block_never_uses_holdout_a_days(tmp_path):
                     "timestamp_utc": "2026-11-18T00:00:00+00:00"}], fh)
     c = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=out_p, dry_run_synth=True)["candidates"][0]
     assert not c.get("error") and c["cusum"] is None and c["dd_limit_pct"] is None
+
+
+def test_wide_idea_is_averaged_over_pairs_that_still_trade(tmp_path):
+    dates = pd.date_range("2026-03-01", "2026-11-30", freq="1D", tz="UTC")
+    c = 100.0 * np.exp(0.004 * np.arange(len(dates)) + 0.03 * np.sin(np.arange(len(dates)) / 3.0))
+    daily_dir = _write_daily_dir(tmp_path, dates, c, c / 25.0)
+    btc = pd.read_csv(f"{daily_dir}/BTC-USD_1D.csv", index_col=0)
+    for coin in ("LTC", "LINK", "BCH"):
+        btc.to_csv(f"{daily_dir}/{coin}-USD_1D.csv")
+    btc.iloc[:-30].to_csv(f"{daily_dir}/ETC-USD_1D.csv")  # stopped trading: BCH/ETC is left out
+    shadow_p = str(tmp_path / "shadow_candidates.json")
+    with open(shadow_p, "w", encoding="utf-8") as fh:
+        json.dump([{"expr": "0.875 + tanh(btc_ret5 * 20.0)", "role": "overlay", "venue": v, "status": "SHADOW_PAPER_ONLY",
+                    "timestamp_utc": "2026-10-01T12:00:00Z"} for v in ("wide", "spot")], fh)
+    wide, spot = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=str(tmp_path / "out.json"),
+                                                daily_csv_dir=daily_dir)["candidates"]
+    assert "error" not in wide and "error" not in spot
+    assert wide["pairs"] == 2 and spot["pairs"] == 1 and wide["live_days"] == 60 and wide["live_return_pct"] != 0.0

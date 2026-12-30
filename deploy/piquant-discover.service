@@ -1,5 +1,5 @@
 [Unit]
-Description=PiQuant Nightly Data Refresh & Forward Paper Ledgers (Raspberry Pi 5)
+Description=PiQuant Nightly Data Refresh, Paper Ledgers & Idea Search (Raspberry Pi 5)
 # The backfill runs first in its own unit. Wants, not Requires: if it fails, discovery still runs.
 After=network-online.target piquant-backfill.service
 Wants=network-online.target piquant-backfill.service
@@ -23,10 +23,11 @@ ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/qu
 # PREREG87 (owner override, paper only): records the evolved trend rule and the seed on each new daily close.
 ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/paper87.py'
 ExecStart=-/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/resting_paper.py'
-# The idea search is paused since 2026-12-29 (owner): about 447 trials after 2026-12-08 found nothing, and each one
-# raises the bar for later ideas. When there is new data to search, put this step back before shadow_paper_eval.py:
-#   auto_discover.py --loop --venue spot --n-candidates 6 --llama-threads 2
+# The forward record runs before the search, so a search crash or timeout cannot cost it a night.
 ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/shadow_paper_eval.py'
+# PREREG89 (owner, 2026-12-30): the idea search on 12 coins. Rounds until 5 distinct paper-queued ideas, 48 trials,
+# 150 min or two idle rounds; OpenRouter only within its daily request budget.
+ExecStart=/bin/bash -lc 'exec /home/everett/prereg22-env/bin/python3 research/quant_lab/auto_discover.py --loop --venue wide --n-candidates 6 --llama-threads 2'
 
 [Install]
 WantedBy=multi-user.target

@@ -699,7 +699,7 @@ def test_openrouter_sends_muse_ember_at_high_effort_with_a_zero_price_cap_and_re
 
 
 def test_elite_grid_keeps_the_best_scored_idea_per_cell_and_ignores_old_or_unscored_rows(tmp_path):
-    def row(expr, score=None, ts="2026-12-09T00:41:00+00:00", locked=True):
+    def row(expr, score=None, ts="2026-12-31T00:41:00+00:00", locked=True):
         cv = None if score is None else {"median_fold_sharpe": score}
         return json.dumps({"expr": expr, "cv_summary": cv, "timestamp_utc": ts, "holdout_locked": locked})
 
@@ -707,7 +707,7 @@ def test_elite_grid_keeps_the_best_scored_idea_per_cell_and_ignores_old_or_unsco
     log = tmp_path / "log.jsonl"
     log.write_text("\n".join([
         row(a, 0.5), row(b, 0.9), row(c, 0.2),
-        row("0.875 + tanh(stable_flow_21d)", 3.0, ts="2026-12-01T00:41:00+00:00"),  # before the trend-twin gate
+        row("0.875 + tanh(stable_flow_21d)", 3.0, ts="2026-12-29T00:41:00+00:00"),  # scored on BTC/ETH alone, before PREREG89
         row("0.875 + tanh(fund_spread_be)"),  # rejected before CV: no score
         row("0.875 + tanh(alt_breadth_20d)", 2.0, locked=False),  # scored on the old unlocked window
         "not json",
@@ -741,7 +741,7 @@ def test_mutants_join_the_pool_and_trials_stop_at_the_run_budget(tmp_path, monke
         "fold_sharpes": [0.0] * 5, "median_fold_sharpe": 0.0, "positive_folds": 0, "passed": False})
     log = tmp_path / "l.jsonl"
     log.write_text("".join(json.dumps({
-        "expr": e, "cv_summary": {"median_fold_sharpe": sc}, "timestamp_utc": "2026-12-09T00:41:00+00:00",
+        "expr": e, "cv_summary": {"median_fold_sharpe": sc}, "timestamp_utc": "2026-12-31T00:41:00+00:00",
         "holdout_locked": True, "venue": "spot", "role": "overlay", "reject_reason": "PURGED_CV_GATE: x",
     }) + "\n" for e, sc in (("0.875 + tanh(btc_vol_z20 * 2.0)", 0.4), ("0.875 - tanh(btc_signed_flow5)", 0.2))))
     s = AD.run_discovery(n_candidates=2, mode="symbolic", venue="spot", dry_run_synth=True,
@@ -1023,3 +1023,60 @@ def test_torn_files_after_a_power_cut_do_not_stop_the_night_or_eat_a_record(tmp_
     AD._append_jsonl(str(log), {"expr": "b"})
     AD._append_jsonl(str(log), {"expr": "c"})
     assert log.read_text().splitlines()[2:] == ['{"expr": "b"}', '{"expr": "c"}']
+
+
+def _wide_market(informed=6):
+    """Six pairs whose overlay input knows the next day's direction in the first `informed` pairs, noise in the rest."""
+    pairs = {}
+    for i, pr in enumerate(AD.WIDE_PAIRS):
+        btc, eth, base, nxt = _cv_market()
+        noise = np.random.default_rng(i + 1).choice([-1.0, 1.0], len(btc))
+        x = nxt.to_numpy(dtype=float) if i < informed else noise
+        f = pd.DataFrame({"btc_vrp": x}, index=btc.index)
+        pairs["/".join(pr)] = {"btc": btc, "eth": eth, "features": f, "base": [base, base]}
+    return pairs
+
+
+def test_wide_passes_an_edge_on_every_pair_and_fails_noise_leverage_and_a_one_pair_edge():
+    ok = AD.evaluate_wide(_wide_market(), "0.875 + btc_vrp", 1600, 0.65)
+    assert ok["cv"]["passed"] and ok["cv"]["shift_p"] == 0.025 and ok["metrics"]["positive_pairs"] == 6
+    assert ok["metrics"]["deflated_sharpe"] >= 0.8 and ok["metrics"]["stress_gain_ann_pct"] > 0
+    noise = AD.evaluate_wide(_wide_market(0), "0.875 + btc_vrp", 1600, 0.65)
+    assert not noise["cv"]["passed"] or noise["reasons"]
+    lever = AD.evaluate_wide(_wide_market(), "3.0 + 0.0 * btc_vrp", 1600, 0.65)
+    assert not lever["cv"]["passed"] and abs(lever["metrics"]["sharpe"]) < 1e-6
+    one = AD.evaluate_wide(_wide_market(1), "0.875 + btc_vrp", 1600, 0.65)
+    assert any("pairs gain" in r for r in one["reasons"]), one
+    assert any("turnover" in r for r in AD.evaluate_wide(_wide_market(), "0.875 + btc_vrp", 1600, 0.0)["reasons"])
+
+
+def test_wide_on_one_pair_matches_the_old_gate():
+    pairs = {"BTC/ETH": _wide_market()["BTC/ETH"]}
+    p = pairs["BTC/ETH"]
+    sig = AD.SafeAlphaEvaluator.evaluate("0.875 + btc_vrp", p["features"], role="overlay")
+    old = AD.evaluate_purged_cv(p["btc"], p["eth"], sig, *p["base"], role="overlay", taker_bps=2.0, slip_bps=5.0)
+    new = AD.evaluate_wide(pairs, "0.875 + btc_vrp", 1600, 0.65)["cv"]
+    assert {k: new[k] for k in old} == old
+
+
+def test_wide_coin_files_end_before_the_holdout_and_cover_the_window():
+    for c in AD.WIDE_ALTS:
+        df = pd.read_csv(os.path.join(AD.UNTRADED_DIR, f"{c}-USD_1D.csv"), index_col=0, parse_dates=True)
+        assert df.index.max() < AD.lab.DISCOVERY_END and df.index.min() < pd.Timestamp("2019-12-01", tz="UTC")
+        assert len(df) == (df.index[-1] - df.index[0]).days + 1 and (df > 0).all().all(), c
+
+
+def test_wide_never_charges_an_idea_the_old_search_already_tried(tmp_path, monkeypatch):
+    monkeypatch.setattr(AD, "_book_trend", lambda btc, eth: btc["c"] / btc["c"].rolling(50, min_periods=1).mean() - 1)
+    old, new = "0.875 + tanh(btc_vol_z20 * 2.0)", "0.875 - tanh(btc_signed_flow5)"
+    monkeypatch.setattr(AD, "mutate_elites", lambda *a, **k: [])
+    monkeypatch.setattr(AD, "generate_symbolic_candidates", lambda n_candidates, seed=42: [
+        old, "0.875 + 1.01 * tanh(btc_vol_z20 * 2.0)", new])
+    log = tmp_path / "l.jsonl"
+    log.write_text(json.dumps({"expr": old, "holdout_locked": True, "venue": "spot", "role": "overlay",
+                               "timestamp_utc": "2026-12-20T00:41:00+00:00", "reject_reason": "PURGED_CV_GATE: x"}) + "\n")
+    s = AD.run_discovery(n_candidates=3, mode="symbolic", venue="wide", dry_run_synth=True,
+                         state_path=str(tmp_path / "s.json"), shadow_path=str(tmp_path / "q.json"), log_path=str(log))
+    why = {r["expr"]: r["reject_reason"].split(":")[0] for r in s["results"]}
+    assert why[old] == "REPEAT_GATE" and why["0.875 + 1.01 * tanh(btc_vol_z20 * 2.0)"] == "NOVELTY_GATE"
+    assert s["n_trials_total"] == AD.INITIAL_TRIALS + 1
