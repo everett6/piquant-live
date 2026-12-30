@@ -90,7 +90,6 @@ Sample output:
 - **Queue-Priority Fill Realism**: Replaces naive optimistic fills. A resting maker order fills only when observed market trades at or through its price deplete the preceding queue (`hftbacktest` fill realism).
 - **Latency Simulation**: Maker orders are subject to configurable network latency (`OrderLatency`, default 50ms) before participating in matching.
 - **Queue-Reactive Intensity Model**: Employs the Huang-Lehalle-Rosenbaum binned queue state model (arXiv:2501.08822) to compute continuous fill survival probabilities in `SmartOrderRouter`.
-- **Ablation Gate**: Models are screened out-of-sample after fees vs the `mlofi_ridge` baseline. Underperforming models are disabled by default in the ensemble (re-enable via `--enable-all-models`).
 
 ---
 

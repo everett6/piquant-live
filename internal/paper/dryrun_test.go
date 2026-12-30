@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"piquant-live/internal/engine"
-	"piquant-live/internal/experiment"
+	"piquant-live/internal/guard"
 	"piquant-live/internal/marketdata"
 	"piquant-live/internal/models/common"
 )
@@ -2404,7 +2404,7 @@ func TestL1OnlyCircuitBreakerDoesNotWipeNormalSpreads(t *testing.T) {
 	sm := eng.symMicro["BTC-USD"]
 	state := sm.CircuitBrk.State
 	eng.mu.RUnlock()
-	if state == experiment.StateHalted {
+	if state == guard.StateHalted {
 		t.Fatalf("expected L1-only circuit breaker not to halt on normal 7 bps spread / L1 depth flicker")
 	}
 }

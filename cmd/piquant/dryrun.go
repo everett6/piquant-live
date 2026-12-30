@@ -15,11 +15,9 @@ import (
 
 	"piquant-live/internal/alert"
 	"piquant-live/internal/backtest"
-	"piquant-live/internal/config"
 	"piquant-live/internal/dashboard"
 	"piquant-live/internal/discovery"
 	"piquant-live/internal/engine"
-	"piquant-live/internal/experiment"
 	"piquant-live/internal/paper"
 	"piquant-live/internal/secrets"
 	"piquant-live/internal/trend"
@@ -49,7 +47,6 @@ type dryRunFlags struct {
 	watch             bool
 	live              bool
 	enableFallback    bool
-	enableAllModels   bool
 	extendOnShutdown  bool
 	flattenOnShutdown bool
 	wsURL             string
@@ -119,7 +116,6 @@ func addDryRunFlags(fs *flag.FlagSet) *dryRunFlags {
 	fs.BoolVar(&f.watch, "watch", false, "attach live updating Bloomberg/HFT Terminal UI (TUI) monitor")
 	fs.BoolVar(&f.live, "live", false, "alias for --watch")
 	fs.BoolVar(&f.enableFallback, "fallback", false, "flag the feed as fallback while it is offline or stale: no quoting, frozen marks, no synthetic prices (default false)")
-	fs.BoolVar(&f.enableAllModels, "enable-all-models", false, "re-enable all registered models in ensemble regardless of ablation gate")
 	fs.BoolVar(&f.extendOnShutdown, "extend-on-shutdown", true, "automatically extend target end time by offline duration upon shutdown/power-cycle recovery (default true)")
 	fs.BoolVar(&f.flattenOnShutdown, "flatten-on-shutdown", true, "automatically liquidate all open positions to cash at current mark price on shutdown (default true)")
 	fs.StringVar(&f.wsURL, "ws-url", "", "custom Binance public WebSocket URL (default auto)")
@@ -466,7 +462,6 @@ func runDryRun(ctx context.Context, args []string) error {
 	paperCfg.CleanReset = f.cleanReset
 	paperCfg.EnableTaker = f.enableTaker
 	paperCfg.Debug = f.debug
-	paperCfg.EnableAllModels = f.enableAllModels
 	paperCfg.ExtendOnShutdown = f.extendOnShutdown
 	paperCfg.FlattenOnShutdown = f.flattenOnShutdown
 	paperCfg.EnableNewsPipeline = f.enableNews
@@ -600,21 +595,7 @@ func runDryRun(ctx context.Context, args []string) error {
 		defer a.Stop()
 	}
 
-	// Initialize local experiment manager so research engine endpoints work co-located
 	_ = os.MkdirAll(dDir, 0o755)
-
-	expCfg, err := config.Load("configs/production.yaml")
-	if err != nil {
-		expCfg, _ = config.Load("configs/dev.yaml")
-	}
-	if expCfg == nil {
-		expCfg = fallbackExperimentConfig(symList, feed)
-	}
-
-	mgr, err := experiment.NewManager(dDir, expCfg)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot initialize experiment manager: %v\n", err)
-	}
 
 	// Launch Dashboard Server exposing 2-week paper run, blotter and co-located engine
 	srv, err := dashboard.New(dashboard.Options{
@@ -630,7 +611,6 @@ func runDryRun(ctx context.Context, args []string) error {
 		Instance:    instance,
 		SessionTTL:  12 * time.Hour,
 		ClusterMode: "pi5_only",
-		Manager:     mgr,
 		DryRun:      dryRunEngine,
 		TrendDir:    f.trendDir,
 		CarryDir:    f.carryDir,
@@ -856,45 +836,6 @@ func coinbaseProductForSymbol(sym string) string {
 		}
 	}
 	return s + "-USD"
-}
-
-func fallbackExperimentConfig(symList []string, feed string) *config.Config {
-	venue := "binance"
-	if strings.EqualFold(strings.TrimSpace(feed), "coinbase") {
-		venue = "coinbase"
-	}
-	cfg := &config.Config{
-		Symbols: make([]config.Symbol, 0, len(symList)),
-		Targets: make(map[string][]string, len(symList)),
-	}
-	for _, raw := range symList {
-		s := strings.ToUpper(strings.TrimSpace(raw))
-		if s == "" {
-			continue
-		}
-		base := s
-		if b, _, ok := strings.Cut(s, "-"); ok && b != "" {
-			base = b
-		} else {
-			for _, quote := range []string{"USDT", "USDC", "USD"} {
-				if strings.HasSuffix(s, quote) && len(s) > len(quote) {
-					base = strings.TrimSuffix(s, quote)
-					break
-				}
-			}
-		}
-		venueSym := s
-		if venue == "coinbase" {
-			venueSym = base + "-USD"
-		}
-		cfg.Symbols = append(cfg.Symbols, config.Symbol{
-			Name:     base,
-			VenueSym: venueSym,
-			Venue:    venue,
-		})
-		cfg.Targets[base] = append(cfg.Targets[base], venue+":"+venueSym)
-	}
-	return cfg
 }
 
 // resolveFeedVenue picks the primary market feed. US futures execute on Coinbase Derivatives, so 'auto'

@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,64 +15,6 @@ import (
 
 	"piquant-live/internal/discovery"
 )
-
-func TestPathTraversalRejection(t *testing.T) {
-	dataDir := t.TempDir()
-	s := newTestServer(t, func(o *Options) {
-		o.Role = discovery.RoleEngine
-		o.DataDirs = []string{dataDir}
-	})
-	h := s.Handler()
-
-	endpoints := []string{
-		"/api/experiments/run",
-		"/api/searches/run",
-		"/api/searches/quantum",
-	}
-	badDatasets := []string{
-		"",
-		".",
-		"/etc/passwd",
-		"../../etc/passwd",
-		"../outside.csv",
-		filepath.Join(filepath.Dir(dataDir), "sibling", "file.csv"),
-	}
-
-	for _, ep := range endpoints {
-		for _, ds := range badDatasets {
-			payload, _ := json.Marshal(map[string]any{"dataset": ds})
-			req := httptest.NewRequest(http.MethodPost, ep, bytes.NewReader(payload))
-			req.RemoteAddr = "192.168.1.55:4444"
-			req.Header.Set("Authorization", "Bearer "+peerToken)
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("%s with dataset %q: got status %d, want 400 (body: %s)", ep, ds, rec.Code, rec.Body.String())
-			}
-			if strings.Contains(rec.Body.String(), "feasibility") {
-				t.Errorf("%s with dataset %q: bypassed path containment check", ep, ds)
-			}
-		}
-	}
-
-	// Valid path inside DataDirs[0] should pass containment check (reaching feasibility check for experiment run).
-	validFile := filepath.Join(dataDir, "valid.csv")
-	if err := os.WriteFile(validFile, []byte("ts,price\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	payload, _ := json.Marshal(map[string]any{"dataset": validFile})
-	req := httptest.NewRequest(http.MethodPost, "/api/experiments/run", bytes.NewReader(payload))
-	req.RemoteAddr = "192.168.1.55:4444"
-	req.Header.Set("Authorization", "Bearer "+peerToken)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if strings.Contains(rec.Body.String(), "within configured data directories") {
-		t.Fatalf("valid path inside DataDirs was rejected: %s", rec.Body.String())
-	}
-}
 
 func TestMaxBytesReaderOnJSONPost(t *testing.T) {
 	s := newTestServer(t, nil)
@@ -127,7 +68,6 @@ func TestHandlePeersAndSyncPeerEngine(t *testing.T) {
 			V:    Version,
 			Role: discovery.RoleEngine,
 			Name: "pi5-test",
-			Mode: "advanced",
 		})
 	}))
 	defer mockEngine.Close()
@@ -255,36 +195,6 @@ func TestNewsPipelineSingleton(t *testing.T) {
 	p2 := s.resolveNewsPipeline()
 	if p1 == nil || p1 != p2 {
 		t.Fatalf("expected singleton *macro.NewsPipeline when DryRun == nil, got %p vs %p", p1, p2)
-	}
-}
-
-func TestDatasetBoundsValidation(t *testing.T) {
-	dataDir := t.TempDir()
-	s := newTestServer(t, func(o *Options) {
-		o.Role = discovery.RoleEngine
-		o.DataDirs = []string{dataDir}
-	})
-	h := s.Handler()
-
-	cases := []struct {
-		endpoint string
-		body     string
-	}{
-		{"/api/datasets/generate", `{"instrument":"BTCUSDT","records":300000}`},
-		{"/api/datasets/capture", `{"symbol":"BTCUSDT","ticks":100000}`},
-		{"/api/datasets/capture", `{"symbol":"BTCUSDT","duration_sec":7200}`},
-		{"/api/datasets/capture", `{"symbol":"BTCUSDT","duration_sec":-5}`},
-	}
-	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodPost, tc.endpoint, strings.NewReader(tc.body))
-		req.RemoteAddr = "192.168.1.55:4444"
-		req.Header.Set("Authorization", "Bearer "+peerToken)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("%s %s: got %d, want 400 (body: %s)", tc.endpoint, tc.body, rec.Code, rec.Body.String())
-		}
 	}
 }
 

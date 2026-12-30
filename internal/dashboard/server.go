@@ -49,7 +49,6 @@ import (
 	"piquant-live/internal/cluster"
 	"piquant-live/internal/discovery"
 	"piquant-live/internal/execution"
-	"piquant-live/internal/experiment"
 	"piquant-live/internal/macro"
 	"piquant-live/internal/paper"
 	"piquant-live/internal/secrets"
@@ -65,28 +64,21 @@ const Version = 1
 
 // Status is what Agent reports and what the dashboard renders.
 type Status struct {
-	V           int                           `json:"v"`
-	Role        discovery.Role                `json:"role"`
-	Instance    string                        `json:"instance"`
-	Name        string                        `json:"name"`
-	App         string                        `json:"app"`
-	StartedAt   time.Time                     `json:"started_at"`
-	Now         time.Time                     `json:"now"`
-	Host        telemetry.Host                `json:"host"`
-	Proc        telemetry.Proc                `json:"proc"`
-	Engine      EngineState                   `json:"engine"`
-	Peers       []PeerStatus                  `json:"peers,omitempty"`
-	Jobs        []Job                         `json:"jobs,omitempty"`
-	Warnings    []string                      `json:"warnings,omitempty"`
-	Checks      []Check                       `json:"checks,omitempty"`
-	PeerEngine  *Status                       `json:"peer_engine,omitempty"`
-	Activity    []string                      `json:"activity,omitempty"`
-	Mode        string                        `json:"mode,omitempty"`
-	ClusterMode string                        `json:"cluster_mode,omitempty"` // "pi5_only" or "dual_pi"
-	Experiments []*experiment.Experiment      `json:"experiments,omitempty"`
-	Searches    []*experiment.ParameterSearch `json:"searches,omitempty"`
-	Datasets    []experiment.DatasetMeta      `json:"datasets,omitempty"`
-	Telemetry   *TelemetrySummary             `json:"telemetry,omitempty"`
+	V           int               `json:"v"`
+	Role        discovery.Role    `json:"role"`
+	Instance    string            `json:"instance"`
+	Name        string            `json:"name"`
+	App         string            `json:"app"`
+	StartedAt   time.Time         `json:"started_at"`
+	Now         time.Time         `json:"now"`
+	Host        telemetry.Host    `json:"host"`
+	Proc        telemetry.Proc    `json:"proc"`
+	Peers       []PeerStatus      `json:"peers,omitempty"`
+	Warnings    []string          `json:"warnings,omitempty"`
+	Checks      []Check           `json:"checks,omitempty"`
+	PeerEngine  *Status           `json:"peer_engine,omitempty"`
+	ClusterMode string            `json:"cluster_mode,omitempty"` // "pi5_only" or "dual_pi"
+	Telemetry   *TelemetrySummary `json:"telemetry,omitempty"`
 }
 
 // TelemetrySummary exposes Raspberry Pi 5 hardware telemetry, thermal measurements,
@@ -115,30 +107,6 @@ type TelemetrySummary struct {
 	HistoricalThrottled     bool    `json:"historical_throttled"`
 	HistoricalSoftTempLimit bool    `json:"historical_soft_temp_limit"`
 	ThrottleRaw             uint32  `json:"throttle_raw"`
-}
-
-// EngineState describes the research engine's current activity on the Pi 5.
-type EngineState struct {
-	Running  bool      `json:"running"`
-	Phase    string    `json:"phase"`    // "idle", "replay", "features", "fit", "evaluate"
-	Dataset  string    `json:"dataset"`  // capture being replayed, if any
-	Progress float64   `json:"progress"` // 0..1 for the current phase
-	Events   int64     `json:"events"`   // events processed this run
-	Rejects  int64     `json:"rejects"`  // records refused by the normaliser
-	Message  string    `json:"message"`  // one line for the UI
-	Updated  time.Time `json:"updated"`
-}
-
-// Job is one experiment in the queue or recently finished.
-type Job struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	State    string    `json:"state"` // queued, running, done, failed
-	Started  time.Time `json:"started,omitempty"`
-	Finished time.Time `json:"finished,omitempty"`
-	Progress float64   `json:"progress"`
-	Result   string    `json:"result,omitempty"`
-	Error    string    `json:"error,omitempty"`
 }
 
 // PeerStatus is a peer as the dashboard shows it.
@@ -187,21 +155,12 @@ type Options struct {
 	Discover *discovery.Browser
 	// Instance is this installation's discovery id, shown in the footer.
 	Instance string
-	// EngineStatus, when set, replaces the local engine state (used by the
-	// agent side to report a live pipeline).
-	EngineStatus func() EngineState
-	// Jobs, when set, returns the experiment list.
-	Jobs func() []Job
 	// SessionTTL bounds a browser session. Zero uses 12 h.
 	SessionTTL time.Duration
 	// Now overrides the clock in tests.
 	Now func() time.Time
 	// ProbeTimeout bounds a health probe to a peer. Zero uses 2 s.
 	ProbeTimeout time.Duration
-	// Manager coordinates experiments and persistence.
-	Manager *experiment.Manager
-	// InitialMode: "simple" (default) or "advanced".
-	Mode string
 	// ClusterMode: "pi5_only" (co-located) or "dual_pi" (asymmetric).
 	ClusterMode string
 	// DryRun, when set, exposes the 14-day autonomous paper money dry run engine.
@@ -239,7 +198,6 @@ type Server struct {
 	lastPeerStatus   *Status
 	lastPeerFetch    time.Time
 	httpClient       *http.Client
-	proxyClient      *http.Client
 	schwabHTTPClient *http.Client
 	probeMu          sync.RWMutex
 	probeCache       map[string]cachedProbe
@@ -358,20 +316,6 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	if opts.Manager == nil && (opts.Role != discovery.RoleDashboard || opts.Discover == nil) {
-		dataDir := "data"
-		if len(opts.DataDirs) > 0 && opts.DataDirs[0] != "" {
-			dataDir = opts.DataDirs[0]
-		}
-		_ = os.MkdirAll(dataDir, 0o755)
-		if mgr, err := experiment.NewManager(dataDir, nil); err == nil {
-			opts.Manager = mgr
-		}
-	}
-	mode := opts.Mode
-	if mode == "" {
-		mode = "simple"
-	}
 	s := &Server{
 		opts:       opts,
 		tel:        telemetry.New(opts.DataDirs...),
@@ -380,7 +324,6 @@ func New(opts Options) (*Server, error) {
 		logger:     log.New(os.Stderr, "dashboard: ", log.LstdFlags),
 		sess:       newSessionStore(opts.SessionTTL),
 		lim:        newLoginLimiter(5, 15*time.Minute),
-		mode:       mode,
 		probeCache: make(map[string]cachedProbe),
 		delegator:  cluster.NewTaskDelegator(),
 		trendCache: trendcache.NewTrendCache(),
@@ -396,7 +339,7 @@ func New(opts Options) (*Server, error) {
 	}
 	cm := opts.ClusterMode
 	if cm == "" {
-		if opts.Role == discovery.RoleEngine || opts.DryRun != nil || opts.Manager != nil {
+		if opts.Role == discovery.RoleEngine || opts.DryRun != nil || opts.Discover == nil {
 			cm = "pi5_only"
 		} else {
 			cm = "dual_pi"
@@ -428,9 +371,7 @@ func New(opts Options) (*Server, error) {
 		Transport: tr,
 		Timeout:   10 * time.Second,
 	}
-	s.proxyClient = &http.Client{
-		Transport: tr,
-	}
+
 	s.schwabHTTPClient = execution.NewOptimizedHTTPClient(8 * time.Second)
 	s.routes()
 	return s, nil
@@ -498,56 +439,10 @@ func (s *Server) Status(ctx context.Context) Status {
 		Now:       sample.At,
 		Host:      sample.Host,
 		Proc:      sample.Proc,
-		Engine:    EngineState{Phase: "idle"},
 	}
 	st.Instance = s.opts.Instance
-	st.Mode = s.Mode()
 	st.ClusterMode = s.ClusterMode()
 
-	if s.opts.Manager != nil {
-		st.Activity = s.opts.Manager.ActivityEvents()
-		st.Experiments = s.opts.Manager.ListExperiments()
-		st.Searches = s.opts.Manager.ListSearches()
-		st.Datasets = s.opts.Manager.ListDatasets()
-
-		activeID, activeProg, activeStage, active := s.opts.Manager.ActiveJob()
-		if active {
-			st.Engine = EngineState{
-				Running:  true,
-				Phase:    activeStage,
-				Progress: activeProg,
-				Message:  fmt.Sprintf("Active: %s (%s)", activeID, activeStage),
-				Updated:  time.Now(),
-			}
-		}
-
-		// Sync jobs view
-		st.Jobs = nil
-		for _, exp := range st.Experiments {
-			res := ""
-			if exp.State == experiment.StateCompleted {
-				res = fmt.Sprintf("Val MAE: %.2f bps", exp.ValMetrics.MAE)
-			}
-			st.Jobs = append(st.Jobs, Job{
-				ID:       exp.ID,
-				Name:     exp.Name,
-				State:    string(exp.State),
-				Started:  exp.StartedAt,
-				Finished: exp.FinishedAt,
-				Progress: exp.Progress,
-				Result:   res,
-				Error:    exp.Error,
-			})
-		}
-	}
-
-	if s.opts.EngineStatus != nil {
-		st.Engine = s.opts.EngineStatus()
-	}
-
-	if s.opts.Jobs != nil && len(st.Jobs) == 0 {
-		st.Jobs = s.opts.Jobs()
-	}
 	st.Peers = append(st.Peers, s.peers(ctx)...)
 
 	// If running on Pi 3B dashboard, poll the discovered Pi 5 engine peer
@@ -555,24 +450,6 @@ func (s *Server) Status(ctx context.Context) Status {
 		peerSt := s.syncPeerEngine(ctx, st.Peers)
 		if peerSt != nil {
 			st.PeerEngine = peerSt
-			if len(st.Experiments) == 0 {
-				st.Experiments = peerSt.Experiments
-			}
-			if len(st.Searches) == 0 {
-				st.Searches = peerSt.Searches
-			}
-			if len(st.Datasets) == 0 {
-				st.Datasets = peerSt.Datasets
-			}
-			if len(st.Activity) == 0 {
-				st.Activity = peerSt.Activity
-			}
-			if !st.Engine.Running && peerSt.Engine.Running {
-				st.Engine = peerSt.Engine
-			}
-			if len(st.Jobs) == 0 {
-				st.Jobs = peerSt.Jobs
-			}
 		}
 	}
 
@@ -747,7 +624,7 @@ func (s *Server) checks(st Status) []Check {
 		})
 	}
 	engineLive := false
-	isLocalEngine := s.ClusterMode() == "pi5_only" || s.opts.Role == discovery.RoleEngine || s.opts.Manager != nil || s.opts.DryRun != nil
+	isLocalEngine := s.ClusterMode() == "pi5_only" || s.opts.Role == discovery.RoleEngine || s.opts.Discover == nil || s.opts.DryRun != nil
 	if isLocalEngine {
 		engineLive = true
 	} else {
@@ -964,27 +841,6 @@ func (s *Server) syncPeerEngine(ctx context.Context, peers []PeerStatus) *Status
 		return &remote
 	}
 	return cached
-}
-
-// Mode returns current interface mode ("simple" or "advanced").
-func (s *Server) Mode() string {
-	s.modeMu.RLock()
-	defer s.modeMu.RUnlock()
-	if s.mode == "" {
-		return "simple"
-	}
-	return s.mode
-}
-
-// SetMode toggles simple or advanced mode.
-func (s *Server) SetMode(m string) {
-	s.modeMu.Lock()
-	defer s.modeMu.Unlock()
-	if m == "advanced" {
-		s.mode = "advanced"
-	} else {
-		s.mode = "simple"
-	}
 }
 
 // ClusterMode returns the deployment mode: "pi5_only" or "dual_pi".

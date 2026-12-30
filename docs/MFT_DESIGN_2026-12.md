@@ -16,7 +16,7 @@ measured in this repo. **E** is my estimate, not a result.
 | Part | State | Keep, add or prune |
 |---|---|---|
 | `ridge.go`, `solveFixed` | batch ridge, 16 features, no allocation in the solver | Keep; 67 reuses `solveFixed` |
-| `rls.go` `AdaptiveRLS` | used only by `internal/experiment`; its starting penalty fades as `lam^t`, so it stops shrinking | Keep, not for 67 |
+| `rls.go` `AdaptiveRLS` | unused since `internal/experiment` was deleted (2026-12-29); its starting penalty fades as `lam^t`, so it stops shrinking | Keep, not for 67 |
 | `meta_hedge.go` AdaHedge | live in `internal/paper` | Keep |
 | `adaptive_ensemble.go`, `regime_ensemble.go` | not used by the live engine (dashboard/experiment only) | Do not extend (hard regimes closed) |
 | `basis_arb.go`, `derivatives.go` | dashboard and experiment only | Wait for PREREG65 |

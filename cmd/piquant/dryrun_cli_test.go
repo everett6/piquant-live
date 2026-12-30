@@ -72,7 +72,7 @@ func TestApplyLeverageOverridesAfterRegionProfile(t *testing.T) {
 	}
 }
 
-func TestCoinbaseProductAndFallbackConfig(t *testing.T) {
+func TestCoinbaseProduct(t *testing.T) {
 	cases := map[string]string{
 		"BTCUSDC": "BTC-USD",
 		"ETHUSDT": "ETH-USD",
@@ -83,14 +83,6 @@ func TestCoinbaseProductAndFallbackConfig(t *testing.T) {
 		if got := coinbaseProductForSymbol(in); got != want {
 			t.Fatalf("coinbaseProductForSymbol(%q) = %q, want %q", in, got, want)
 		}
-	}
-
-	cbExp := fallbackExperimentConfig([]string{"BTCUSDC", "ETHUSDT"}, "coinbase")
-	if len(cbExp.Symbols) != 2 || cbExp.Symbols[0].Venue != "coinbase" || cbExp.Symbols[0].VenueSym != "BTC-USD" {
-		t.Fatalf("unexpected coinbase fallback symbols: %+v", cbExp.Symbols)
-	}
-	if len(cbExp.Targets["ETH"]) != 1 || cbExp.Targets["ETH"][0] != "coinbase:ETH-USD" {
-		t.Fatalf("unexpected coinbase fallback targets: %+v", cbExp.Targets)
 	}
 }
 

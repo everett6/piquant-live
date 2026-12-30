@@ -20,7 +20,7 @@ import (
 
 	"piquant-live/internal/durable"
 	"piquant-live/internal/engine"
-	"piquant-live/internal/experiment"
+	"piquant-live/internal/guard"
 	"piquant-live/internal/macro"
 	"piquant-live/internal/marketdata"
 	"piquant-live/internal/models/common"
@@ -45,7 +45,6 @@ type DryRunConfig struct {
 	CheckpointFreq         time.Duration // Interval to save state (default: 5 * time.Second)
 	OrderLatency           time.Duration // Feed + order placement latency before maker order is active (default: 50ms)
 	OrderLatencyFixed      bool          // --order-latency-ms given: use OrderLatency, not the probes (they see network, not venue processing)
-	EnableAllModels        bool          // Re-enable models disabled by ablation gate in the ensemble (default: false)
 	ExtendOnShutdown       bool          // Automatically extend target end time by offline duration upon shutdown/power-cycle recovery (default: true)
 	FlattenOnShutdown      bool          // Automatically liquidate all open positions to cash at current mark price on shutdown (default: true)
 	WindowPreset           string        // Window preset: "7d" (last week), "30d" (last month), "14d" (2 weeks)
@@ -317,7 +316,7 @@ type SymbolMicrostructure struct {
 	LastDepthAt  time.Time              // last order-book evaluation; see stopOnQuietBook
 	bookBuf      marketdata.L2OrderBook // reusable book copy; only touched by the single market-event consumer
 	Symbol       string
-	CircuitBrk   *experiment.MicrostructureCircuitBreaker
+	CircuitBrk   *guard.MicrostructureCircuitBreaker
 	VpinCalc     *common.VPINCalculator
 	KyleEst      *common.KylesLambdaEstimator
 	HawkesEst    *common.OnlineHawkesEstimator
@@ -400,7 +399,7 @@ func newSymbolMicrostructure(symbol string, kylesLambda float64) *SymbolMicrostr
 	}
 	return &SymbolMicrostructure{
 		Symbol:          symbol,
-		CircuitBrk:      experiment.NewMicrostructureCircuitBreaker(1.0),
+		CircuitBrk:      guard.NewMicrostructureCircuitBreaker(1.0),
 		VpinCalc:        common.NewVPINCalculator(vpinBucketUSDK, 50), // notional buckets in $k (see vpinNotionalK)
 		KyleEst:         common.NewKylesLambdaEstimator(0.05, kylesLambda),
 		HawkesEst:       common.NewOnlineHawkesEstimator(5.0, 12.0, 20.0),
@@ -496,8 +495,8 @@ type DryRunEngine struct {
 	glftMM        *common.GLFTMarketMaker
 	carteaMM      *common.CarteaJaimungalMM
 	adaHedge      *common.AdaHedgeEnsemble
-	circuitBrk    *experiment.MicrostructureCircuitBreaker
-	driftGuard    *experiment.PageHinkleyDriftGuard
+	circuitBrk    *guard.MicrostructureCircuitBreaker
+	driftGuard    *guard.PageHinkleyDriftGuard
 	vpinCalc      *common.VPINCalculator
 	riskSafeguard *CircuitBreaker
 	kyleEst       *common.KylesLambdaEstimator
@@ -841,8 +840,8 @@ func NewDryRunEngine(cfg DryRunConfig, ring *engine.SPSCRing, stream *MarketStre
 		glftMM:                common.NewGLFTMarketMaker(1e-3, 0.05, cfg.MakerFeeBps),
 		carteaMM:              common.NewCarteaJaimungalMM(0.05, 1.5, 2.0, 0.001, 0.01, 0.5, 60.0),
 		adaHedge:              common.NewAdaHedgeEnsemble(7, 0.985),
-		circuitBrk:            experiment.NewMicrostructureCircuitBreaker(1.0),
-		driftGuard:            experiment.NewPageHinkleyDriftGuard(0.15, 12.0),
+		circuitBrk:            guard.NewMicrostructureCircuitBreaker(1.0),
+		driftGuard:            guard.NewPageHinkleyDriftGuard(0.15, 12.0),
 		vpinCalc:              common.NewVPINCalculator(5.0, 50), // $5k notional buckets across all symbols
 		riskSafeguard:         NewCircuitBreaker(DefaultCircuitBreakerConfig()),
 		kyleEst:               common.NewKylesLambdaEstimator(0.05, cfg.KylesLambda),
@@ -3291,10 +3290,7 @@ func (e *DryRunEngine) evaluateQuotesAndGating(symbol string, midPrice float64, 
 	_, _, carteaRes := e.carteaMM.ComputeQuotes(midPrice, normInv, 0.0, 30.0, x[5])
 
 	// Live 7-expert AdaHedge ensemble updated with realized tick return
-	carteaSignal := 0.0
-	if e.cfg.EnableAllModels || !experiment.DefaultDisabledModels["cartea_jaimungal"] {
-		carteaSignal = (carteaRes - midPrice) / midPrice * 1e4
-	}
+	carteaSignal := (carteaRes - midPrice) / midPrice * 1e4
 	currPreds := [common.MaxEnsembleExperts]float64{
 		0.45*x[8] + 0.35*x[0]*spreadBps,             // Expert 0: MLOFI Ridge
 		0.50*x[5] + 0.30*x[6] + 0.20*x[3]*spreadBps, // Expert 1: Rough Signature OFI

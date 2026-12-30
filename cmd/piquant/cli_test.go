@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"piquant-live/internal/discovery"
 	"piquant-live/internal/secrets"
@@ -201,30 +200,6 @@ func TestSecretsCLI(t *testing.T) {
 	}
 	if err := runSecrets([]string{"--dir", dir, "bogus"}); err == nil {
 		t.Fatal("unknown subcommand accepted")
-	}
-}
-
-// The agent's reported state must stop claiming to be running once it has not
-// been updated, so a wedged pipeline is visible rather than frozen-green.
-func TestEngineStateGoesStale(t *testing.T) {
-	e := newEngineState()
-	if e.Snapshot().Running {
-		t.Fatal("a fresh agent reports a running pipeline")
-	}
-	e.Set("replay", 0.4, 1000, 3, "replaying fixture")
-	st := e.Snapshot()
-	if !st.Running || st.Phase != "replay" || st.Events != 1000 || st.Rejects != 3 {
-		t.Fatalf("state = %+v", st)
-	}
-	e.mu.Lock()
-	e.st.Updated = st.Updated.Add(-2 * time.Minute)
-	e.mu.Unlock()
-	if got := e.Snapshot(); got.Running {
-		t.Fatal("a state that has not been updated for two minutes still reports running")
-	}
-	e.Idle("done")
-	if e.Snapshot().Running {
-		t.Fatal("Idle left the state running")
 	}
 }
 
