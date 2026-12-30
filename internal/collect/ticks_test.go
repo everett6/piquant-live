@@ -164,8 +164,8 @@ func TestBinanceTradeAndDepth(t *testing.T) {
 	r := newMultiRecorder(t)
 	now := time.Unix(1700000000, 0) // the messages' own time
 	msgs := []string{
-		`{"stream":"btcusdt@trade","data":{"e":"trade","p":"100.5","q":"0.2","T":1700000000000,"m":true,"t":7}}`,
-		`{"stream":"btcusdt@trade","data":{"e":"trade","p":"100.6","q":"0.1","T":1700000000100,"m":false,"t":9}}`,
+		`{"stream":"btcusdt@trade","data":{"e":"trade","p":"100.5","q":"0.2","T":1700000000000,"m":true,"M":true,"t":7}}`,
+		`{"stream":"btcusdt@trade","data":{"e":"trade","p":"100.6","q":"0.1","T":1700000000100,"m":false,"M":true,"t":9}}`,
 		`{"stream":"btcusdt@depth10@1000ms","data":{"bids":[["100.4","1"],["100.3","2"],["100.2","3"]],"asks":[["100.6","1"],["100.7","2"]]}}`,
 	}
 	for _, m := range msgs {

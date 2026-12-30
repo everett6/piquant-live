@@ -97,8 +97,8 @@ type TickRecorder struct {
 	lastID        map[string]int64
 	idUnconfirmed map[string]bool // first trade_id seen on a stream; reset if next id jumps > 1e9 either way
 	status        TickStatus
-	paused  bool
-	noLevel bool // Coinbase level2_batch refused by the server: record its trades only
+	paused        bool
+	noLevel       bool // Coinbase level2_batch refused by the server: record its trades only
 }
 
 func binanceKey(sym string) string { return "binanceus-" + strings.ToUpper(sym) }
@@ -190,8 +190,8 @@ func (r *TickRecorder) Run(ctx context.Context) {
 			wg.Wait()
 			_ = r.flush()
 			return
-		case now := <-snap.C:
-			r.snapshotBooks(now)
+		case <-snap.C:
+			r.snapshotBooks(time.Now()) // not the tick's time: after a slow flush the book is newer than the tick
 		case <-flush.C:
 			_ = r.flush()
 		}
@@ -531,6 +531,7 @@ type bnMsg struct {
 		Q    string      `json:"q"`
 		T    int64       `json:"T"`
 		M    bool        `json:"m"` // buyer is maker, so the taker sold
+		Skip bool        `json:"M"` // always true; without this field it overwrites "m" (Go matches names ignoring case)
 		ID   int64       `json:"t"`
 		Bids [][2]string `json:"bids"`
 		Asks [][2]string `json:"asks"`
