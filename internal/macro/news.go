@@ -152,11 +152,21 @@ func maxUSD(lower string) float64 {
 	return best
 }
 
+// These read normalizeWords text (single spaces, no punctuation). The words must sit next to each other: "suspends
+// withdrawals" is a crash, "suspends Monero withdrawals" is one coin.
+var (
+	yearWord        = regexp.MustCompile(` 20\d\d `)
+	venueCollapse   = regexp.MustCompile(` (binance|coinbase|kraken|bybit|okx|bitfinex|tether) ((exchange|has|is|been|declared|declares|files|filed|for|chapter|11) )*(insolvent|insolvency|bankrupt|bankruptcy|collapses|collapsed) `)
+	withdrawalsHalt = regexp.MustCompile(` (halts|halted|stops|suspends|suspended|pauses|paused|freezes|frozen) ((all|some|customer|user|crypto|deposits|trading|and) )*withdrawals | withdrawals ((are|have|been) )*(halted|suspended|paused|frozen) `)
+	countryBan      = regexp.MustCompile(` (china|chinese|u s|united states|india|russia|eu|government|congress) ((s|central|bank|government) )*(bans|outlaws) ((all|banks|financial|payment|institutions|companies|from) )*(bitcoin|btc|crypto|cryptocurrency|cryptocurrencies|ethereum) | (china|china s central bank|chinese government) (says|declares) (all )?(crypto|cryptocurrency) (related )?(transactions|trading) (are )?illegal `)
+)
+
 // massiveSellOff says whether a headline reports an event of the kind that started market-wide crypto
 // crashes (Mt. Gox 2014, China's ban 2021, UST 2022, FTX 2022, USDC 2023, Bybit 2025). It reads the title
-// only and skips speculation, questions and follow-ups: the guard is for events that just happened.
-// shortcut: keyword rules that cannot be tested on history (the news archive starts inside the holdout);
-// add a rule only for a new kind of crash, never to catch more headlines.
+// only and skips speculation, questions, recaps and follow-ups: the guard is for events that just happened, so a theft
+// needs a verb that reports it ("hacked", "stole"), not just the word "hack" near a big amount.
+// shortcut: keyword rules; their effect on returns cannot be tested (the news archive starts inside the holdout), so check a
+// change on headline text alone. Add a rule only for a new kind of crash, never to catch more headlines.
 func massiveSellOff(title string) bool {
 	lower := strings.ToLower(title)
 	norm := normalizeWords(lower)
@@ -172,27 +182,32 @@ func massiveSellOff(title string) bool {
 		"threat", "threatens", "warn", "warns", "warning", "why", "how", "what", "whether", "plan", "plans",
 		"returned", "returns", "recovered", "restores", "restart", "reopens", "judge", "court", "charged",
 		"sentenced", "lawsuit", "anniversary", "maintenance", "scheduled", "denies", "denied", "rumor", "rumors",
-		"rumour", "rumours", "hoax", "fake", "false", "unconfirmed") {
+		"rumour", "rumours", "hoax", "fake", "false", "unconfirmed", "prevented", "foiled", "resumes", "recover", "seize",
+		"doj", "fbi", "weeks after", "month after", "months after", "years after", "years ago") || yearWord.MatchString(norm) {
 		return false
 	}
 	switch {
-	case has("hack", "hacked", "exploit", "exploited", "drained", "stolen", "theft", "heist") && maxUSD(lower) >= 500e6:
+	case (has("hacked", "exploited", "drained", "stole", "steal", "steals", "stolen from", "loses", "suffers", "hit by", "confirms", "reports") || strings.HasSuffix(norm, " stolen ")) &&
+		has("hack", "hacked", "hackers", "exploit", "exploited", "drained", "stole", "stolen", "theft", "heist") &&
+		!has("hacks", "thefts", "before") && maxUSD(lower) >= 500e6: // plurals are yearly totals, "before" is a back story
 		return true
-	case has("usdt", "tether", "usdc") && (strings.Contains(norm, " depeg") || has("peg") && has("loses", "lost", "breaks", "broke")):
+	// shortcut: only stablecoins big enough to move the market (small ones slip often); add one when it reaches about $5B.
+	case has("usdt", "tether", "usdc", "usde", "usds", "dai") &&
+		(strings.Contains(norm, " depeg") || has("peg") && has("loses", "lost", "slips", "breaks", "broke")):
 		return true
-	case has("binance", "coinbase", "kraken", "bybit", "okx", "bitfinex", "tether") &&
-		(has("insolvent", "insolvency", "bankrupt", "bankruptcy", "collapses", "collapsed") ||
-			has("withdrawals") && has("halts", "halted", "suspends", "suspended", "pauses", "paused", "freezes", "frozen")):
+	case venueCollapse.MatchString(norm):
 		return true
-	case has("bitcoin", "btc", "crypto", "cryptocurrency", "ethereum", "eth") && has("bans", "banned", "outlaws") &&
-		has("china", "chinese", "u s", "united states", "india", "russia", "eu", "government", "congress"):
+	case has("binance", "coinbase", "kraken", "bybit", "okx", "bitfinex", "tether") && withdrawalsHalt.MatchString(norm) &&
+		!has("network", "upgrade", "delisted"):
+		return true
+	case countryBan.MatchString(norm) && !has("ads", "firms", "donations", "atms"):
 		return true
 	case has("bitcoin", "btc", "ethereum", "eth") && has("51 attack", "double spend", "chain split", "consensus bug"):
 		return true
 	case has("secp256k1", "ecdsa", "elliptic curve", "private keys", "bitcoin encryption", "bitcoin cryptography") &&
 		has("broken", "cracked", "cracks", "breaks", "broke"):
 		return true
-	case has("declares war", "invades", "nuclear strike", "nuclear attack"):
+	case has("declares war", "invades", "nuclear strike", "nuclear attack") && !has("war mode"):
 		return true
 	}
 	return false

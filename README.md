@@ -127,7 +127,7 @@ such.
 - Its medium-frequency entries are switched off, and an expectancy breaker (on by default, 50 trades) stops new entries
   once the run's own trades show negative expectancy.
 - News does not steer trades (headline tone showed no edge). The news reader acts only on a rare massive sell-off
-  headline (exchange collapse or withdrawal halt, Tether/USDC depeg, a hack of $500M+, a government ban, war, a broken
+  headline (exchange collapse or withdrawal halt, large-stablecoin depeg, a new hack of $500M+, a government ban, war, a broken
   elliptic curve): the engine sells its positions once, takes no new buys for 4 hours, and emails an urgent alert.
 
 ---

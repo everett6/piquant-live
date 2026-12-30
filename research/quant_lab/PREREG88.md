@@ -57,3 +57,10 @@ position changes per day, mean and range of N, and returns on steps where N != 0
 ## Prediction
 FAIL, about 2 in 3: levering on momentum raised risk more than return in PREREG62, and news showed no signal in
 PREREG4 and 83. More turnover than E4 (it changes size on momentum and news, not only on the SMA50 cross).
+
+## Note (2026-12-29, bug fix in the shared news guard; no rule here changed)
+The MassiveSellOff flag this ledger reads was wrong: it fired on recaps and follow-ups. On the 4,645 archived headlines
+it fired 36 times, never on a new event. In this ledger it set N = -1 on 4 of the first 68 steps (2026-12-15 06:00 and
+12:00, 2026-12-17 12:00, 2026-12-25 18:00 UTC). The first three were already at 0 before and after; the fourth went from
+0.5x to 0. The guard was fixed on headline text only; no return was looked at to choose the wording. Recorded steps
+are not recomputed. From the deploy on, N uses the fixed flag, so the verdict must mention both periods.

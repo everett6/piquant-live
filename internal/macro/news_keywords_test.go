@@ -64,6 +64,21 @@ func TestMassiveSellOffOnlyForCrashEvents(t *testing.T) {
 		"Researchers say Bitcoin's secp256k1 keys cracked by quantum computer",
 		"Ethereum suffers consensus bug, chain split on mainnet",
 		"Tether collapses as reserves run dry",
+		"Hackers stole $1.4 billion from Bybit",
+		"Bybit loses $1.4 billion in largest crypto hack ever",
+		"Bybit CEO confirms $1.4B ETH hack",
+		"Binance hit by $6.3 billion hack",
+		"Binance reports $6.3 billion theft",
+		"Binance hack: $6.3 billion in crypto stolen",
+		"Coinbase files for Chapter 11 bankruptcy",
+		"Binance halts some withdrawals",
+		"Binance suspends deposits and withdrawals after security breach",
+		"Coinbase withdrawals frozen as wallets are emptied",
+		"China's central bank bans cryptocurrency trading",
+		"China bans financial, payment institutions from cryptocurrency business",
+		"China's central bank says all crypto transactions are illegal",
+		"Ethena's USDe loses dollar peg, falls to 60 cents",
+		"DAI depegs as Sky reserves come under pressure",
 	}
 	for _, h := range crash {
 		if !massiveSellOff(h) {
@@ -88,6 +103,32 @@ func TestMassiveSellOffOnlyForCrashEvents(t *testing.T) {
 		"Binance denies rumors it halted withdrawals",
 		"Unconfirmed: Kraken insolvent, says anonymous account",
 		"Bitcoin long liquidations near $10 billion in Q4, second-highest on record",
+		// The five that stopped the Pi's paper engine in December 2026.
+		"Crypto hackers shatter theft records with $9.6B haul in 2026: CertiK",
+		"Crypto Hack Losses Hit Record $9.6B in 2026 as Binance Heist Dominates: CertiK",
+		"Fireblocks claims its security tool prevented $500M in potential crypto theft",
+		"Crypto theft hits record $10B in 2026 as AI reshapes security threats: Chainalysis",
+		"Crypto’s 12 biggest stories of 2026: From bitcoin’s bear market to Strategy’s BTC sales, tokenized stocks and the $6.3 billion Binance hack",
+		// Other real headlines from the archive.
+		"North Korean Hackers Steal Record $7.4 Billion Worth of Crypto in 2026, 86% From Binance",
+		"Coinbase suffers $85 million Christmas Day exploit as crypto thefts approach $9 billion in 2026",
+		"DOJ moves to seize $1.2 billion from Binance hack, disrupts North Korean deepfake scheme",
+		"US seeks to recover $1.1B in crypto stolen in North Korea-linked Binance hack",
+		"Binance Fully Lifts Withdrawal Suspension Four Weeks After $6.4B Hack",
+		"Binance completes withdrawal recovery four weeks after $6.3B hack",
+		"Binance Fixes Vulnerability Exposing Private Trading Data, Weeks After $6.3B Hack",
+		"Tron, Tether and Chainalysis Form a New Crypto-Crime Task Force—Replacing One That Just Collapsed",
+		"EU Bans Transactions With 7 Russian Crypto Firms in New Sweep",
+		"Ethereum Foundation declares ‘war mode’ to fast-track quantum security",
+		"North Korean hackers breached two Binance executives’ computers before separate group stole $6.3 billion: WSJ",
+		// One coin or one network, or the end of a pause.
+		"Coinbase resumes Solana withdrawals after they were halted",
+		"Kraken temporarily suspends Monero withdrawals",
+		"Binance suspends withdrawals on the Polygon network for wallet upgrade",
+		"OKX pauses withdrawals of delisted token XYZ",
+		"Crypto ads banned by UK government agency",
+		"China banned crypto five years ago, now miners are back",
+		"Kraken buys bankrupt lender's loan book",
 	}
 	for _, h := range noise {
 		if massiveSellOff(h) {
