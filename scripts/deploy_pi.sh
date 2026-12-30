@@ -4,9 +4,10 @@
 # down for 18 hours (research/NEXT_TESTS.md).
 #   scripts/deploy_pi.sh             # install, restart the paper engine only (the recorder keeps its old process)
 #   scripts/deploy_pi.sh --collect   # also restart the tick recorder (a gap of a few seconds in the recording)
-#   scripts/deploy_pi.sh --dry-run   # build, copy and checksum only; nothing is installed or restarted
+#   scripts/deploy_pi.sh --dry-run   # build, copy, checksum and import check only; nothing is installed or restarted
 #   PI=everett@192.168.0.109 scripts/deploy_pi.sh   # otherwise scripts/pi_host.sh finds it
-# Steps: build a clean export of the pushed HEAD -> copy -> sync -> sha256 on the Pi's disk -> keep the old binary ->
+# Steps: build a clean export of the pushed HEAD -> copy -> sync -> sha256 on the Pi's disk -> import check of the
+# nightly Python files in a side folder -> keep the old binary ->
 # install by atomic rename -> sync -> sha256 again -> restart -> check both services, the recorder and the engine's
 # live market data for 90 s -> roll back to the old binary if any check fails.
 set -euo pipefail
@@ -67,6 +68,61 @@ scp -q -o BatchMode=yes "$OUT" "$PI:/tmp/piquant.new"
 $SSH "sync; test \"\$(sha256sum /tmp/piquant.new | cut -d' ' -f1)\" = '$H' && /tmp/piquant.new version | head -1 | grep -q '$V'" \
   || { echo "FAILED: the copy on the Pi does not match the build; nothing was installed" >&2; exit 1; }
 echo "copy verified on the Pi's disk"
+# Put the nightly Python files together, copy them to a side folder on the Pi and check there that they import. The
+# live files are replaced at the very end, so a broken import changes nothing on the Pi.
+# Entry points the Pi runs; every local module they import (transitively) is synced with them, so a new
+# import can never be left behind.
+# run_round17/18 are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone). Not dq_ticks:
+# it runs on import (no __main__ guard), so the import check below would execute it.
+ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18 paper87"
+mapfile -t SYNC < <(cd "$WORK/research/quant_lab" && python3 - $ENTRY <<'PY'
+import ast, os, sys
+local = {f[:-3] for f in os.listdir(".") if f.endswith(".py")}
+seen, todo = set(), list(sys.argv[1:])
+while todo:
+    m = todo.pop()
+    if m in seen:
+        continue
+    seen.add(m)
+    for n in ast.walk(ast.parse(open(m + ".py").read())):
+        if isinstance(n, ast.Import):
+            names = [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            names = [n.module]
+        else:
+            continue
+        todo += [x.split(".")[0] for x in names if x.split(".")[0] in local]
+for m in sorted(seen):
+    print(f"{m}.py")
+PY
+)
+TREE=$WORK/pi-tree/research/quant_lab
+mkdir -p "$TREE/oe_engine" "$TREE/oe_engine87" "$TREE/data" "$TREE/results" "$WORK/pi-tree/scripts"
+(cd "$WORK/research/quant_lab" && cp "${SYNC[@]}" "$TREE/")
+# PREREG87's paper step: the program sandbox and the two rules it records (subfolders the import walk cannot see).
+cp "$WORK/research/quant_lab/oe_engine/sandbox.py" "$TREE/oe_engine/"
+cp "$WORK"/research/quant_lab/oe_engine87/*_program.py "$TREE/oe_engine87/"
+# Frozen pre-holdout candles of coins the owner does not trade (auto_discover Gate 5).
+cp "$WORK"/research/quant_lab/data/*_1D.csv "$TREE/data/"
+if [ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ]; then
+  cp "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$TREE/results/"
+fi
+# The nightly cloud-recorder pull (piquant-backfill ExecStartPre) and the merge it uses.
+cp "$WORK/scripts/pull_vps_ticks.py" "$WORK/scripts/merge_desktop_ticks.py" "$WORK/pi-tree/scripts/"
+STAGE='PiQuant/.deploy-stage'
+$SSH "mkdir -p ~/$STAGE ~/PiQuant/piquant-live"
+rsync -rq --delete -e "ssh -o BatchMode=yes" "$WORK/pi-tree/" "$PI:$STAGE/"
+# The nightly piquant-discover job runs these: if they don't import, stop here, not at 16:35.
+PYBIN='~/prereg22-env/bin/python3 -B'
+if ! $SSH "cd ~/$STAGE/research/quant_lab && $PYBIN -c 'import auto_discover, shadow_paper_eval, refresh_daily_csv, resting_paper, paper87' && $PYBIN -c 'import sys; sys.path.insert(0, \"../../scripts\"); import pull_vps_ticks, merge_desktop_ticks'"; then
+  echo "FAILED: the nightly research scripts do not import on the Pi; nothing was installed" >&2
+  exit 1
+fi
+# Other entry points are run by hand; report the ones that can't import (e.g. scipy is not installed there).
+for m in $ENTRY; do
+  $SSH "cd ~/$STAGE/research/quant_lab && $PYBIN -c 'import $m'" >/dev/null 2>&1 || echo "warning: $m does not import on the Pi"
+done
+echo "nightly Python scripts import on the Pi"
 if [ "$DRY" = 1 ]; then echo "dry run: nothing installed"; exit 0; fi
 
 UNITS="piquant"; [ "$COLLECT" = 1 ] && UNITS="piquant piquant-collect"
@@ -147,60 +203,9 @@ fi
 exit 1
 REMOTE
 
-# Sync Python alpha-discovery scripts and .synced_commit only after the Go binary health check passes.
-$SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/results ~/PiQuant/piquant-live/research/quant_lab/data"
-# Entry points the Pi runs; every local module they import (transitively) is synced with them, so a new
-# import can never be left behind.
-# run_round17/18 are the 2026-12-09 tick tests: the Pi must run the committed copies (sync_pi.sh is gone). Not dq_ticks:
-# it runs on import (no __main__ guard), so the import check below would execute it.
-ENTRY="auto_discover feature_store multimodal_features micro_news_features refresh_daily_csv shadow_paper_eval resting_paper decay_cusum mft_lft_fund quantum_meta_alpha fast_universal_alpha run_round56 hrp_hurst_alpha kalman_yz_alpha run_round57 run_round17 run_round18 paper87"
-mapfile -t SYNC < <(cd "$WORK/research/quant_lab" && python3 - $ENTRY <<'PY'
-import ast, os, sys
-local = {f[:-3] for f in os.listdir(".") if f.endswith(".py")}
-seen, todo = set(), list(sys.argv[1:])
-while todo:
-    m = todo.pop()
-    if m in seen:
-        continue
-    seen.add(m)
-    for n in ast.walk(ast.parse(open(m + ".py").read())):
-        if isinstance(n, ast.Import):
-            names = [a.name for a in n.names]
-        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
-            names = [n.module]
-        else:
-            continue
-        todo += [x.split(".")[0] for x in names if x.split(".")[0] in local]
-for m in sorted(seen):
-    print(f"research/quant_lab/{m}.py")
-PY
-)
-# rsync --delay-updates: every file lands under a temp name and all are renamed at the end, so a dropped link or full
-# disk never leaves a truncated .py for the 00:35 job
-rsync -q --delay-updates -e "ssh -o BatchMode=yes" "${SYNC[@]/#/$WORK/}" "$PI:PiQuant/piquant-live/research/quant_lab/"
-# The nightly cloud-recorder pull (piquant-backfill ExecStartPre) and the merge it uses.
-$SSH "mkdir -p ~/PiQuant/piquant-live/scripts"
-rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/scripts/pull_vps_ticks.py" "$WORK/scripts/merge_desktop_ticks.py" "$PI:PiQuant/piquant-live/scripts/"
-# PREREG87's paper step: the program sandbox and the two rules it records (subfolders the import walk cannot see).
-$SSH "mkdir -p ~/PiQuant/piquant-live/research/quant_lab/oe_engine ~/PiQuant/piquant-live/research/quant_lab/oe_engine87"
-rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/oe_engine/sandbox.py" "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine/"
-rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK"/research/quant_lab/oe_engine87/*_program.py "$PI:PiQuant/piquant-live/research/quant_lab/oe_engine87/"
-# Frozen pre-holdout candles of coins the owner does not trade (auto_discover Gate 5).
-rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK"/research/quant_lab/data/*_1D.csv "$PI:PiQuant/piquant-live/research/quant_lab/data/"
-if [ -f "$WORK/research/quant_lab/results/micro_tox_mlp.npz" ]; then
-  rsync -q --delay-updates -e "ssh -o BatchMode=yes" "$WORK/research/quant_lab/results/micro_tox_mlp.npz" "$PI:PiQuant/piquant-live/research/quant_lab/results/"
-fi
-# The nightly piquant-discover job runs these five: if they don't import, fail here, not at 16:35.
-PYBIN='~/prereg22-env/bin/python3'
-QL='~/PiQuant/piquant-live/research/quant_lab'
-if ! $SSH "cd $QL && $PYBIN -c 'import auto_discover, shadow_paper_eval, refresh_daily_csv, resting_paper, paper87'"; then
-  echo "ERROR: the nightly research scripts do not import on the Pi" >&2
-  exit 1
-fi
-# Other entry points are run by hand; report the ones that can't import (e.g. scipy is not installed there).
-for m in $ENTRY; do
-  $SSH "cd $QL && $PYBIN -c 'import $m'" >/dev/null 2>&1 || echo "warning: $m does not import on the Pi"
-done
+# Replace the live Python files only after the Go health check passes. --delay-updates: every file lands under a temp
+# name and all are renamed at the end, so a power cut never leaves a truncated .py for the 00:35 job.
+$SSH "rsync -rq --delay-updates ~/$STAGE/ ~/PiQuant/piquant-live/ && sync && rm -rf ~/$STAGE"
 # Unit files are installed by hand, so warn when an installed one has drifted from the repo copy.
 UNITFILES=$(cd "$WORK/deploy" && find . \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \) | sed 's|^\./||' | sort)
 $SSH "cd /etc/systemd/system && sha256sum $(echo $UNITFILES) 2>/dev/null" | (cd "$WORK/deploy" && sha256sum -c --quiet 2>/dev/null) |
