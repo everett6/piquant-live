@@ -79,7 +79,7 @@ def purge(done):
     floor = (today - datetime.timedelta(days=MAX_DAYS)).isoformat()
     done = {d for d in done if DAY.match(d)}
     n, newest = 0, 0.0
-    for kind in ("ticks", "book", "prices"):
+    for kind in ("ticks", "book", "prices", "news"):
         for dirpath, _, files in os.walk(os.path.join(ROOT, kind)):
             for f in files:
                 p, d = os.path.join(dirpath, f), f[:10]

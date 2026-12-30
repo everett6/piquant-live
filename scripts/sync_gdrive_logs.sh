@@ -65,11 +65,10 @@ if command -v rclone >/dev/null 2>&1 && rclone listremotes 2>/dev/null | grep -q
   rclone "${RCLONE_FLAGS[@]}" "$ARCHIVE_DIR" "gdrive:PiQuant/LiveLogs"
   if [ -d "$HOME/piquant-backups" ]; then
     SECRET_FLAGS=()  # archives made before 2026-11-30 hold API keys; they must not go (back) to Drive
-    for a in "$HOME"/piquant-backups/*.tar.gz; do
-      [ -e "$a" ] || continue
+    while IFS= read -r a; do
       names=$(tar -tzf "$a") || { echo "sync_gdrive_logs: $a is unreadable, not uploaded" >&2; names=.config/piquant; }
-      grep -q '^\.config/piquant' <<<"$names" && SECRET_FLAGS+=(--exclude "/$(basename "$a")*")
-    done
+      grep -q '^\.config/piquant' <<<"$names" && SECRET_FLAGS+=(--exclude "/${a#"$HOME"/piquant-backups/}*")
+    done < <(find "$HOME/piquant-backups" -name '*.tar.gz')
     rclone "${RCLONE_FLAGS[@]}" "${SECRET_FLAGS[@]}" --exclude '.git/' --exclude '*.part' --exclude '*.merge' "$HOME/piquant-backups" "gdrive:PiQuant/Backups"
   fi
   if [ -d "$HOME/piquant-collect/daily_csv" ]; then

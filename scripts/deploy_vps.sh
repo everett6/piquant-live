@@ -32,6 +32,7 @@ SSH="ssh $SSHOPTS $VPS"
 # The unit's User= and data dir must name the VM's login user, not whoever runs this script on the desktop.
 VMUSER=$($SSH whoami) || { echo "cannot reach $VPS" >&2; exit 1; }
 [[ $VMUSER =~ ^[a-zA-Z0-9._-]+$ ]] || { echo "refusing: unexpected VM user name: $VMUSER" >&2; exit 1; }
+[ "$VMUSER" != root ] || { echo "refusing: log in as a normal user, not root (data goes to /home/<user>)" >&2; exit 1; }
 $SSH "mkdir -p piquant-vps"
 # shellcheck disable=SC2086  # SSHOPTS is a word list by design
 scp -q $SSHOPTS \
@@ -114,8 +115,17 @@ sys.exit(f"FAILED after 120 s: no venue is streaming from the VM ({last}); "
          "see journalctl -u piquant-collect on the VM")
 PY
 
-# The VM is recording now; the Pi is needed only from here (it may be off: rerunning this script is safe).
-PI=$(pi_host) || { echo "VM installed and recording; Pi not reachable, so rerun this script to connect the Pi" >&2; exit 1; }
+# Before the Pi steps, so a failure there cannot leave the VM recording all day.
+HM=$($SSH 'TZ=America/Los_Angeles date +%H%M')
+if [ "$((10#$HM))" -ge 210 ] && [ "$((10#$HM))" -lt 2250 ]; then
+  $SSH 'sudo systemctl stop piquant-collect'
+  echo "stopped cloud recorder (outside 22:50-02:10 America/Los_Angeles; timer will start it at 22:50 PT)"
+else
+  echo "left cloud recorder running (inside 22:50-02:10 America/Los_Angeles; stop timer stops at 02:10 PT)"
+fi
+
+# The Pi is needed only from here (it may be off: rerunning this script is safe).
+PI=$(pi_host) || { echo "VM installed; Pi not reachable, so rerun this script to connect the Pi" >&2; exit 1; }
 # The Pi's key: generated on the Pi, allowed on the VM only to run vps_slice.py (no shell, no forwarding).
 ssh -o BatchMode=yes "$PI" '[ -f ~/.ssh/id_ed25519_vps ] || ssh-keygen -q -t ed25519 -N "" -C piquant-pi-pull -f ~/.ssh/id_ed25519_vps'
 PUB=$(ssh -o BatchMode=yes "$PI" cat .ssh/id_ed25519_vps.pub)
@@ -129,7 +139,7 @@ $SSH "bash -s -- '$PUB' '$KEYBODY'" <<'REMOTE'  # quoted: ssh re-splits argument
 set -euo pipefail
 PUB=$1; KEYBODY=$2; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys
 # rewrite the Pi key's line every run (matching key body), so an old line with a looser or older forced command cannot survive
-{ grep -vF "$KEYBODY" ~/.ssh/authorized_keys || true
+{ grep -vF "$KEYBODY" ~/.ssh/authorized_keys || [ $? = 1 ]  # 1 = no other keys; a read error must abort
   echo "restrict,command=\"python3 $HOME/piquant-vps/vps_slice.py\" $PUB"; } > ~/.ssh/authorized_keys.new
 chmod 600 ~/.ssh/authorized_keys.new && mv -f ~/.ssh/authorized_keys.new ~/.ssh/authorized_keys
 REMOTE
@@ -159,11 +169,4 @@ DAY=$($SSH date -u +%F)  # the VM's day, so a run near midnight asks for the fil
 N=$(ssh -o BatchMode=yes "$PI" "echo '{\"day\":\"$DAY\",\"live\":true,\"windows\":{\"ticks/BTC-USD\":[[0,9e15]]}}' | ssh -i \
   ~/.ssh/id_ed25519_vps -o BatchMode=yes -o StrictHostKeyChecking=accept-new $VPS slice | tar -t | grep -c '^ticks/BTC-USD/' || true")
 [ "$N" = 1 ] || { echo "FAILED: the Pi cannot fetch today's BTC-USD trades from the VM with its key" >&2; exit 1; }
-HM=$($SSH 'TZ=America/Los_Angeles date +%H%M')
-if [ "$((10#$HM))" -ge 210 ] && [ "$((10#$HM))" -lt 2250 ]; then
-  $SSH 'sudo systemctl stop piquant-collect'
-  echo "stopped cloud recorder (outside 22:50-02:10 America/Los_Angeles; timer will start it at 22:50 PT)"
-else
-  echo "left cloud recorder running (inside 22:50-02:10 America/Los_Angeles; stop timer stops at 02:10 PT)"
-fi
 echo "OK: cloud recorder $V scheduled 22:50-02:10 PT on $VPS; Pi transfer timer active for 02:15 PT"

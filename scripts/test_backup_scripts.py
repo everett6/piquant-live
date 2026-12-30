@@ -113,3 +113,70 @@ def test_sync_refreshes_rewritten_day_and_keeps_every_replaced_copy(tmp_path):
     assert [p.read_bytes() for p in kept] == [b"good copy" * 100]  # good copy kept, outside the archive
     assert not old.exists()  # pruned
     assert not (arc / "-replaced").exists() and not list(arc.rglob("*~"))
+
+
+def _stub_bin(tmp_path, **scripts):
+    b = tmp_path / "stub"
+    b.mkdir()
+    for name, body in scripts.items():
+        (b / name).write_text("#!/bin/bash\n" + body + "\n")
+        (b / name).chmod(0o755)
+    return b
+
+
+def _tar(path, files):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return str(path)
+
+
+def test_restore_puts_both_layouts_in_place_and_never_overwrites_with_a_bad_one(tmp_path):
+    home = tmp_path / "home"
+    state = home / "piquant-data/paper/dryrun_state.json"
+    env = dict(os.environ, HOME=str(home), PATH=f"{_stub_bin(tmp_path, systemctl='exit 3')}:/usr/bin:/bin")
+
+    def restore(arc):
+        return subprocess.run(["bash", RESTORE, arc], env=env, capture_output=True, text=True).returncode
+
+    assert restore(_tar(tmp_path / "go.tar.gz", {"paper/dryrun_state.json": b"[1]"})) == 0
+    assert state.read_text() == "[1]"
+    daily = {"piquant-data/paper/dryrun_state.json": b"[2]", "piquant-collect/news/a": b"n", "etc/systemd/system/x": b"u"}
+    assert restore(_tar(tmp_path / "daily.tar.gz", daily)) == 0
+    assert state.read_text() == "[2]" and (home / "piquant-collect/news/a").read_text() == "n"
+    assert restore(_tar(tmp_path / "bad.tar.gz", {"paper/dryrun_state.json": b"{no"})) != 0
+    assert restore(_tar(tmp_path / "none.tar.gz", {"etc/systemd/system/x": b"u"})) != 0
+    assert state.read_text() == "[2]"
+    assert sorted(p.name for p in home.iterdir()) == ["piquant-collect", "piquant-data"]  # no temp folder, no etc
+
+
+def test_backup_of_a_wiped_pi_fails_and_keeps_the_good_archives(tmp_path):
+    ssh = """while [ $# -gt 0 ]; do case "$1" in -o) shift 2;; -*) shift;; *) break;; esac; done
+shift; case "$*" in *HOME_COUNT*) tar -czf - -C /etc hostname;; "bash -s"*) echo /etc/systemd/system/piquant.service;; esac"""
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    good = dest / "piquant-pi-backup-20260101T000000Z.tar.gz"
+    good.write_bytes(b"good")
+    env = dict(os.environ, HOME=str(tmp_path), PI="fake@pi", PATH=f"{_stub_bin(tmp_path, ssh=ssh)}:/usr/bin:/bin")
+    r = subprocess.run(["bash", os.path.join(HERE, "backup_pi.sh"), "--dest", str(dest), "--keep", "1"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "no piquant-data" in r.stderr, r.stdout + r.stderr
+    assert [p.name for p in dest.iterdir()] == [good.name]
+
+
+def test_drive_sync_leaves_out_archives_with_keys_in_any_subfolder(tmp_path):
+    home = tmp_path / "home"
+    (home / "piquant-collect").mkdir(parents=True)
+    _tar(home / "piquant-backups/pi/old.tar.gz", {".config/piquant/alert.env": b"k"})
+    _tar(home / "piquant-backups/pi/ok.tar.gz", {"paper/x": b"k"})
+    log = tmp_path / "log"
+    stubs = _stub_bin(tmp_path, ssh="exit 0", rsync="exit 0",
+                      rclone=f'[ "$1" = listremotes ] && echo gdrive:; echo "$*" >> {log}')
+    env = dict(os.environ, HOME=str(home), PI="fake@pi", PATH=f"{stubs}:/usr/bin:/bin")
+    r = subprocess.run(["bash", SYNC, "--archive-dir", str(tmp_path / "arc")], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    line = next(x for x in log.read_text().splitlines() if "PiQuant/Backups" in x)
+    assert "--exclude /pi/old.tar.gz*" in line and "ok.tar.gz" not in line

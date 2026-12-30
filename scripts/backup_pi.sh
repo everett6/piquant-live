@@ -141,6 +141,10 @@ if [ "${#EXISTING[@]}" -eq 0 ] && [ "${#SYS_EXISTING[@]}" -eq 0 ]; then
   echo "no backup targets exist on $PI" >&2
   exit 1
 fi
+case " ${EXISTING[*]} " in
+  *" piquant-data"*) ;;
+  *) echo "no piquant-data on $PI (wiped or wrong host?): not written, so it cannot push out good backups" >&2; exit 1 ;;
+esac
 
 mkdir -p "$DEST"
 TMP="${ARCHIVE}.tmp"

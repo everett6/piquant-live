@@ -7,11 +7,19 @@ import subprocess
 import sys
 import tarfile
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import merge_desktop_ticks  # noqa: E402
 import pull_vps_ticks as pv  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def _outside_the_cloud_window(monkeypatch):
+    monkeypatch.setattr(pv, "cloud_recording", lambda: False)  # else the stage tests depend on the time of day
+
+
+REAL_CLOUD_RECORDING = pv.cloud_recording
 DAY = "2026-12-01"
 D0 = int(datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc).timestamp() * 1000)
 
@@ -95,6 +103,7 @@ def test_purge_deletes_only_merged_days_and_the_hard_cap(tmp_path):
     today = datetime.datetime.now(datetime.timezone.utc).date()
     day = lambda n: (today - datetime.timedelta(days=n)).isoformat()  # noqa: E731
     f = {n: tmp_path / f"ticks/LTC-USD/{day(n)}.jsonl.gz" for n in (0, 1, 3, 8, 26)}
+    f[27] = tmp_path / f"news/{day(27)}.jsonl.gz"  # nothing pulls news, so only the cap removes it
     for p in f.values():
         write(p, [{"t": 1}])
         os.utime(p, (0, 0))  # file age (a wrong clock) must not matter
@@ -103,7 +112,7 @@ def test_purge_deletes_only_merged_days_and_the_hard_cap(tmp_path):
                             "SSH_ORIGINAL_COMMAND": f"purge {day(0)} {day(1)} {day(3)} ../x"})
     # merged day 3 and the 26-day-old file go; today, yesterday and the never-pulled day 8 stay
     assert [n for n, p in f.items() if p.exists()] == [0, 1, 8]
-    assert json.loads(r.stdout)["purged"] == 2
+    assert json.loads(r.stdout)["purged"] == 3
 
 
 def test_nightly_run_end_to_end(tmp_path, monkeypatch):
@@ -494,3 +503,26 @@ def test_slice_refuses_the_cloud_live_day_unless_asked_as_live(tmp_path):
         assert r.returncode != 0 and not r.stdout and b"not finished" in r.stderr, d
     live = _slice_run(tmp_path, json.dumps({"day": str(today), "windows": {}, "live": True}).encode())
     assert live.returncode == 0 and live.stdout
+
+
+def test_no_stage_while_the_cloud_is_still_recording(tmp_path, monkeypatch):
+    pi, env = tmp_path / "pi", tmp_path / "vps.env"
+    env.write_text("VPS=me@cloud\n")
+    monkeypatch.setattr(pv, "COL", str(pi))
+    monkeypatch.setattr(pv, "ENV", str(env))
+    monkeypatch.setattr(pv, "STATE", str(pi / "vps_pull.json"))
+    monkeypatch.setattr(pv, "PULL_DAYS", 0)
+    monkeypatch.setattr(pv, "cloud_recording", lambda: True)
+    monkeypatch.setattr(pv.subprocess, "run", lambda *a, **k: pytest.fail("fetched a file that is still growing"))
+    assert pv.main(["--stage-today"]) == 0
+    assert not (pi / "vps_staging").exists()
+
+
+def test_cloud_window_edges(monkeypatch):
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 29, *hm, tzinfo=tz)
+    monkeypatch.setattr(pv.datetime, "datetime", Clock)
+    for hm, want in (((22, 49), False), ((22, 50), True), ((0, 0), True), ((2, 9), True), ((2, 10), False)):
+        assert REAL_CLOUD_RECORDING() is want, hm

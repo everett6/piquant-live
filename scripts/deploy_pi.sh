@@ -108,6 +108,8 @@ healthy() {  # NRestarts unchanged: a crash-looping engine can look active betwe
 if [ -s "$BIN" ]; then
   if [ "$(sha256sum "$BIN" | cut -d' ' -f1)" = "$H" ]; then
     echo "note: current binary already matches this build; keeping existing rollback copy"
+  elif ! "$BIN" version >/dev/null 2>&1; then
+    echo "warning: current binary does not run; keeping the existing rollback copy"
   else
     sudo cp -p "$BIN" "$PREV.new" && sync && sudo mv -f "$PREV.new" "$PREV" && sync \
       || { echo "FAILED: cannot keep a rollback copy; nothing was installed"; exit 1; }

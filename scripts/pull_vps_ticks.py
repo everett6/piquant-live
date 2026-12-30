@@ -27,6 +27,7 @@ import tarfile
 import tempfile
 import time
 import zlib
+from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -44,6 +45,12 @@ DAY = re.compile(r"^\d{4}-\d\d-\d\d$")
 FEED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")  # e.g. LTC-USD, kraken-LTC-USD, binanceus-LTCUSDT
 PER_DAY_TIMEOUT_S = 240  # a full 188 MB day needs ~6.3 Mbit/s; one day's ssh fetch; the unit's outer timeout (600 s) is the total budget
 TOTAL_BUDGET_S = 540  # checked between days, so a slow day cannot eat the whole night
+
+
+def cloud_recording():
+    """True inside the cloud recorder's 22:50-02:10 Pacific window, when its file for today is still growing."""
+    now = datetime.datetime.now(ZoneInfo("America/Los_Angeles"))
+    return not (2, 10) <= (now.hour, now.minute) < (22, 50)
 
 
 def vps_host():
@@ -249,11 +256,12 @@ def _run_pull(host, stage_today):
     past_todo = [(today - datetime.timedelta(days=back)).isoformat()
                  for back in range(PULL_DAYS, 0, -1)
                  if (today - datetime.timedelta(days=back)).isoformat() not in done_set]
-    need_today = stage_today and today_str not in state["staged"] and today_str not in done_set
+    # a copy taken mid-window would count as today's and the rest of the night would never be fetched
+    need_today = stage_today and not cloud_recording() and today_str not in state["staged"] and today_str not in done_set
 
     # Step B: on --stage-today retry runs, skip SSH entirely when past days are done and today is already staged.
     if stage_today and not past_todo and not need_today and not failed:
-        print("today already staged and past days done: nothing to pull")
+        print("past days done, today staged or still being recorded: nothing to pull")
         if "error" in state:
             state.pop("error", None)
             state_dirty = True
