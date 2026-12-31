@@ -1197,6 +1197,109 @@ func TestLiveRouterPendingRecoveryUsesClientOrderLookupAndPropagatesErrors(t *te
 	}
 }
 
+func TestLiveRouterPhantomPendingClearedWhenLookupNotFound(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(LiveArmEnvVar, LiveArmEnvValue)
+	journal := filepath.Join(t.TempDir(), "phantom_pending.jsonl")
+	fixedNow := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+
+	cfg := DefaultRouterConfig()
+	cfg.DryRun = false
+	cfg.LiveArmToken = LiveArmConfirmToken
+	cfg.JournalPath = journal
+
+	baseVenue := newMockVenue()
+	baseVenue.quotes["BTC-USD"] = Quote{Symbol: "BTC-USD", Bid: 59990, Ask: 60010, Mid: 60000, Timestamp: fixedNow}
+	baseVenue.placeErr = errors.New("timeout after send")
+	venue := &clientLookupMockVenue{mockVenueClient: baseVenue, lookupByClient: make(map[string]OrderReceipt)}
+
+	r, err := NewLiveRouter(cfg, testGuard(), venue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.now = func() time.Time { return fixedNow }
+	if _, err := r.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false); err == nil {
+		t.Fatal("expected initial timeout error")
+	}
+
+	// The venue now reports no order for this client ID: the PENDING entry was a phantom and must not wedge the ID.
+	venue.mu.Lock()
+	venue.placeErr = nil
+	venue.mu.Unlock()
+	res, err := r.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false)
+	if err != nil {
+		t.Fatalf("retry after phantom pending: %v", err)
+	}
+	if res.SkippedDuplicate || res.Receipt.Status != "OPEN" || venue.placeCalls != 2 || venue.lookupCalls != 1 {
+		t.Fatalf("want fresh placement after clearing phantom: res=%+v place=%d lookup=%d", res, venue.placeCalls, venue.lookupCalls)
+	}
+	r.mu.Lock()
+	daily := r.dailyNotional
+	r.mu.Unlock()
+	if math.Abs(daily-0.01*59988) > 0.01 {
+		t.Fatalf("dailyNotional = %.2f, want one order's notional %.2f", daily, 0.01*59988)
+	}
+
+	// The live order is recorded now, so another retry is an ordinary duplicate.
+	res, err = r.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false)
+	if err != nil || !res.SkippedDuplicate || venue.placeCalls != 2 {
+		t.Fatalf("expected duplicate skip after success: err=%v res=%+v places=%d", err, res, venue.placeCalls)
+	}
+}
+
+func TestLiveRouterReconcilePersistErrorKeepsPending(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(LiveArmEnvVar, LiveArmEnvValue)
+	journal := filepath.Join(t.TempDir(), "reconcile_persist.jsonl")
+	fixedNow := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+
+	cfg := DefaultRouterConfig()
+	cfg.DryRun = false
+	cfg.LiveArmToken = LiveArmConfirmToken
+	cfg.JournalPath = journal
+
+	baseVenue := newMockVenue()
+	baseVenue.quotes["BTC-USD"] = Quote{Symbol: "BTC-USD", Bid: 59990, Ask: 60010, Mid: 60000, Timestamp: fixedNow}
+	baseVenue.placeErr = errors.New("timeout after send")
+	venue := &clientLookupMockVenue{mockVenueClient: baseVenue, lookupByClient: make(map[string]OrderReceipt)}
+
+	r1, err := NewLiveRouter(cfg, testGuard(), venue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.now = func() time.Time { return fixedNow }
+	if _, err := r1.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false); err == nil {
+		t.Fatal("expected initial timeout error")
+	}
+	cid := DeterministicClientOrderID(venue.Name(), "2026-11-20", "BTC-USD", "BUY", 0.01)
+	venue.mu.Lock()
+	venue.placeErr = nil
+	venue.lookupByClient[cid] = OrderReceipt{OrderID: "srv-ord-9", ClientOrderID: cid, Symbol: "BTC-USD", Side: "BUY",
+		Price: 59988, Quantity: 0.01, Status: "FILLED", FilledQty: 0.01, SubmittedAt: fixedNow}
+	venue.mu.Unlock()
+
+	r2, err := NewLiveRouter(cfg, testGuard(), venue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.now = func() time.Time { return fixedNow.Add(time.Second) }
+	if err := os.Remove(journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journal, 0o755); err != nil { // journal append now fails
+		t.Fatal(err)
+	}
+	if _, err := r2.SubmitTargetOrder(ctx, "BTC-USD", "BUY", 0.01, 25.0, false); err == nil || !strings.Contains(err.Error(), "persist reconciled order") {
+		t.Fatalf("want persist reconciled order error, got %v", err)
+	}
+	r2.mu.Lock()
+	cur := r2.seenOrders[journalKey{id: cid, dryRun: false}]
+	r2.mu.Unlock()
+	if !strings.EqualFold(cur.Receipt.Status, "PENDING") {
+		t.Fatalf("failed journal write must keep prior PENDING state, got %+v", cur.Receipt)
+	}
+}
+
 func TestLiveRouterPlaceLimitOrderErrorMarksRejectedAndUnwedges(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv(LiveArmEnvVar, LiveArmEnvValue)

@@ -990,6 +990,99 @@ func TestExecuteLiveReplacesRestingExit(t *testing.T) {
 	}
 }
 
+func TestExecuteResetPeakAppliesOnceAcrossRestingCancelRetry(t *testing.T) {
+	ctx := context.Background()
+	trendDir, dataDir, _, alertEnv := setupExecuteTestFixtures(t)
+	t.Setenv("COINBASE_API_KEY", "test-hmac-key")
+	t.Setenv("COINBASE_API_SECRET", "test-hmac-secret")
+	t.Setenv(execution.LiveArmEnvVar, execution.LiveArmEnvValue)
+	st := trend.NewState("2026-11-11") // falling prices: every target is cash
+	var days []trend.Day
+	for i := 0; i < 60; i++ {
+		days = append(days, trend.Day{Date: time.Now().UTC().AddDate(0, 0, i-60).Format("2006-01-02"), Close: 200 - float64(i)})
+	}
+	st.Seed(days[:51])
+	st.SeedETH(days[:51])
+	st.Advance(days[51:])
+	st.AdvanceETH(days[51:])
+	if err := st.Save(filepath.Join(trendDir, "trend_state.json")); err != nil {
+		t.Fatal(err)
+	}
+	pingSrv := newMockPingServer(t, 0)
+	defer pingSrv.Close()
+
+	type order struct{ id, status string }
+	var mu sync.Mutex
+	var orders []*order
+	avail, hold := "0.02", "0"
+	px := 60000.0
+	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+		switch {
+		case r.URL.Path == "/api/v3/brokerage/accounts":
+			reply(map[string]any{"accounts": []map[string]any{{
+				"currency": "BTC", "available_balance": map[string]string{"value": avail}, "hold": map[string]string{"value": hold},
+			}}})
+		case r.URL.Path == "/api/v3/brokerage/best_bid_ask":
+			reply(map[string]any{"pricebooks": []map[string]any{{
+				"product_id": r.URL.Query().Get("product_ids"),
+				"bids":       []map[string]string{{"price": fmt.Sprintf("%.2f", px*0.9999), "size": "1"}},
+				"asks":       []map[string]string{{"price": fmt.Sprintf("%.2f", px*1.0001), "size": "1"}},
+				"time":       time.Now().UTC().Format(time.RFC3339Nano),
+			}}})
+		case r.URL.Path == "/api/v3/brokerage/orders" && r.Method == http.MethodPost:
+			o := &order{id: fmt.Sprintf("o%d", len(orders)+1), status: "OPEN"}
+			orders = append(orders, o)
+			avail, hold = "0", "0.02"
+			reply(map[string]any{"success": true, "order_id": o.id})
+		case r.URL.Path == "/api/v3/brokerage/orders/batch_cancel":
+			orders[len(orders)-1].status = "CANCELLED"
+			avail, hold = "0.02", "0"
+			px = 50000 // price moves during the cancel, before the retry's fresh quote
+			reply(map[string]any{"results": []map[string]any{{"success": true, "order_id": orders[len(orders)-1].id}}})
+		case strings.HasPrefix(r.URL.Path, "/api/v3/brokerage/orders/historical/o"):
+			for _, o := range orders {
+				if strings.HasSuffix(r.URL.Path, "/"+o.id) {
+					reply(map[string]any{"order": map[string]any{"order_id": o.id, "status": o.status}})
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cbSrv.Close()
+	opts, err := parseExecuteOptions([]string{
+		"--dry-run=false", "--expected-edge-bps", "25", "--confirm-live", execution.LiveArmConfirmToken,
+		"--dir", trendDir, "--carry-dir", t.TempDir(), "--dtb3", filepath.Join(t.TempDir(), "missing.csv"),
+		"--data", dataDir, "--env", filepath.Join(t.TempDir(), "missing.env"), "--alert-env", alertEnv,
+		"--max-daily-usd", "100000", "--max-order-usd", "100000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.coinbaseBaseURL = cbSrv.URL
+	opts.pingEndpoints = []execution.ExchangeEndpoint{{Venue: "coinbase", URL: pingSrv.URL}}
+
+	if _, err := executeWithOptions(ctx, opts); err != nil || len(orders) != 1 {
+		t.Fatalf("first exit: err=%v orders=%d", err, len(orders))
+	}
+	mu.Lock()
+	px = 54000 // first pass of the reset run sees $1,080
+	mu.Unlock()
+	opts.resetPeak = true
+	rep, err := executeWithOptions(ctx, opts)
+	if err != nil || len(orders) != 2 {
+		t.Fatalf("reset run: err=%v orders=%d", err, len(orders))
+	}
+	if rep.PeakNavUSD != 1080 || rep.DrawdownPct < 7 || rep.DrawdownPct > 8 {
+		t.Fatalf("peak reset must apply once, keeping the $1,080 peak across the retry: peak=%.2f dd=%.2f", rep.PeakNavUSD, rep.DrawdownPct)
+	}
+}
+
 func TestExecuteLiveNeedsTypedInEdge(t *testing.T) {
 	if _, err := parseExecuteOptions([]string{"--dry-run=false"}); err == nil || !strings.Contains(err.Error(), "--expected-edge-bps") {
 		t.Fatalf("live without an edge must be refused, got %v", err)

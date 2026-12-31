@@ -839,6 +839,7 @@ func executeWithOptions(ctx context.Context, opts executeOptions) (ExecuteReport
 			}
 		}
 		if changed && len(cancelErrs) == 0 {
+			opts.resetPeak = false // the reset applies once; the retry must keep the peak it just saved
 			return executeWithOptions(ctx, opts)
 		}
 	}

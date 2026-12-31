@@ -299,6 +299,7 @@ func (r *TickRecorder) addTrade(key string, t time.Time, p, s float64, side stri
 			case diff < -1e9: // the id held was the corrupt one: this trade is good, store it
 				last, diff = id-1, 1
 				r.lastID[key] = last
+				delete(r.idUnconfirmed, key)
 			default:
 				delete(r.idUnconfirmed, key)
 			}

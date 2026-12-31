@@ -89,3 +89,23 @@ def test_dtb3_refresh_appends_new_days_and_keeps_the_old_file_on_a_failed_fetch(
     before = path.read_text()
     monkeypatch.setattr(F, "fetch_fred", down)
     assert F.refresh_dtb3(str(path)).startswith("kept old file") and path.read_text() == before
+
+
+def test_dtb3_refresh_seeds_a_missing_or_empty_file(tmp_path, monkeypatch):
+    path = tmp_path / "macro" / "DTB3.csv"
+    days = pd.DatetimeIndex(["2026-11-12", "2026-11-13"], tz="UTC")
+    starts = []
+
+    def fake(sid, start=None, **_k):
+        starts.append((sid, start))
+        return pd.Series([4.0, 4.05], index=days, name="DTB3")
+
+    monkeypatch.setattr(F, "fetch_fred", fake)
+    assert F.refresh_dtb3(str(path)) == "ok (+2, last 2026-11-13)"
+    assert starts == [("DTB3", "2014-01-01")]
+    df = pd.read_csv(path)
+    assert df["date"].tolist() == ["2026-11-12", "2026-11-13"] and df["rate"].tolist() == [4.0, 4.05]
+
+    path.write_text("")
+    monkeypatch.setattr(F, "fetch_fred", lambda sid, **_k: pd.Series([4.1], index=pd.DatetimeIndex(["2026-11-14"], tz="UTC")))
+    assert F.refresh_dtb3(str(path)) == "ok (+1, last 2026-11-14)"

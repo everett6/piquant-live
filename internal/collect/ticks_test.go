@@ -460,3 +460,24 @@ func TestTradeAfterACorruptIDIsStored(t *testing.T) {
 		t.Fatalf("stored %d trades with %d gaps, want 3 and 0", n, gaps)
 	}
 }
+
+// Once a lower id proves the first id was the corrupt one, later ids are confirmed and gaps count normally.
+func TestCorruptFirstTradeIDIsConfirmedAfterReset(t *testing.T) {
+	r := newMultiRecorder(t)
+	now := time.Unix(1700000000, 0)
+	key := "binanceus-BTCUSDT"
+	for _, id := range []int64{3000000000, 1000, 1005} {
+		if err := r.addTrade(key, now, 100, 1, "b", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.mu.Lock()
+	unconfirmed := r.idUnconfirmed[key]
+	r.mu.Unlock()
+	if unconfirmed {
+		t.Fatal("idUnconfirmed must clear after the lower id proves the first id was corrupt")
+	}
+	if n, gaps := r.status.Trades[key], r.status.TradeGaps[key]; n != 3 || gaps != 4 {
+		t.Fatalf("stored %d trades with %d gaps, want 3 and 4", n, gaps)
+	}
+}

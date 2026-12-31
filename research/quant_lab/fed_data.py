@@ -81,14 +81,25 @@ def refresh(path: str = DEFAULT_PATH) -> str:
 def refresh_dtb3(path: str = DTB3_PATH) -> str:
     """Nightly: append the new days of the 3-month T-bill rate (date,rate). Old rows stay as they are. Never raises."""
     try:
-        old = pd.read_csv(path)
-        last = str(old["date"].iloc[-1])
-        new = fetch_fred("DTB3", start=last)
-        new = new[new.index > pd.Timestamp(last, tz="UTC")]
+        if os.path.isfile(path):
+            try:
+                old = pd.read_csv(path)
+            except pd.errors.EmptyDataError:
+                old = pd.DataFrame(columns=["date", "rate"])
+        else:
+            old = pd.DataFrame(columns=["date", "rate"])
+        last = str(old["date"].iloc[-1]) if len(old) and "date" in old.columns else None
+        new = fetch_fred("DTB3", start=last) if last else fetch_fred("DTB3", start="2014-01-01")
+        if last:
+            new = new[new.index > pd.Timestamp(last, tz="UTC")]
         rows = pd.DataFrame({"date": new.index.strftime("%Y-%m-%d"), "rate": new.to_numpy()})
+        frame = pd.concat([old, rows]) if len(old) else rows
+        if frame.empty:
+            raise ValueError("no DTB3 rows returned")
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         tmp = path + ".tmp"
-        pd.concat([old, rows]).to_csv(tmp, index=False)
+        frame.to_csv(tmp, index=False)
         os.replace(tmp, path)
     except Exception as exc:  # same rule as refresh(): a failed fetch keeps yesterday's file
         return f"kept old file ({type(exc).__name__}: {exc})"
-    return f"ok (+{len(rows)}, last {rows['date'].iloc[-1] if len(rows) else last})"
+    return f"ok (+{len(rows)}, last {frame['date'].iloc[-1]})"

@@ -510,20 +510,45 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 	}
 	if prev, exists := r.seenOrders[journalKey{id: clientOrderID, dryRun: r.cfg.DryRun}]; exists {
 		r.mu.Unlock()
+		staleCleared := false
 		if !r.cfg.DryRun && strings.EqualFold(prev.Receipt.Status, "PENDING") {
 			var (
 				latest OrderReceipt
 				gerr   error
 			)
+			lookup, hasLookup := r.venue.(ClientOrderLookup)
 			if prev.Receipt.OrderID != "" {
 				latest, gerr = r.venue.GetOrder(ctx, prev.Receipt.OrderID)
-			} else if lookup, ok := r.venue.(ClientOrderLookup); ok {
+			} else if hasLookup {
 				latest, gerr = lookup.GetOrderByClientOrderID(ctx, sym, clientOrderID)
 			} else {
 				latest, gerr = r.venue.GetOrder(ctx, clientOrderID)
 			}
 			if gerr != nil {
 				if !isOrderNotFoundError(gerr) {
+					return ExecutionResult{
+						ClientOrderID:    clientOrderID,
+						Receipt:          prev.Receipt,
+						DryRun:           false,
+						SkippedDuplicate: true,
+						CancelledOnTTL:   prev.CancelledOnTTL,
+						NotionalUSD:      prev.NotionalUSD,
+					}, fmt.Errorf("execution: reconcile pending order %s: %w", clientOrderID, gerr)
+				}
+				if prev.Receipt.OrderID == "" && hasLookup {
+					// The placement reply was lost and the venue has no order with this client ID: it never landed.
+					if cerr := r.clearPhantomPending(prev); cerr != nil {
+						return ExecutionResult{
+							ClientOrderID:    clientOrderID,
+							Receipt:          prev.Receipt,
+							DryRun:           false,
+							SkippedDuplicate: true,
+							CancelledOnTTL:   prev.CancelledOnTTL,
+							NotionalUSD:      prev.NotionalUSD,
+						}, fmt.Errorf("execution: clear pending order %s: %w", clientOrderID, cerr)
+					}
+					staleCleared = true
+				} else if prev.Receipt.OrderID != "" {
 					return ExecutionResult{
 						ClientOrderID:    clientOrderID,
 						Receipt:          prev.Receipt,
@@ -545,7 +570,16 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 					} else if isTerminalNonFillStatus(merged.Status) {
 						updated.NotionalUSD = merged.FilledQty * prev.Price
 					}
-					_ = r.recordEntry(updated)
+					if err := r.recordKeepingDay(updated); err != nil {
+						return ExecutionResult{
+							ClientOrderID:    clientOrderID,
+							Receipt:          prev.Receipt,
+							DryRun:           false,
+							SkippedDuplicate: true,
+							CancelledOnTTL:   prev.CancelledOnTTL,
+							NotionalUSD:      prev.NotionalUSD,
+						}, fmt.Errorf("execution: persist reconciled order %s: %w", clientOrderID, err)
+					}
 					if statusChanged {
 						return ExecutionResult{
 							ClientOrderID:    clientOrderID,
@@ -560,14 +594,17 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 				}
 			}
 		}
-		return ExecutionResult{
-			ClientOrderID:    clientOrderID,
-			Receipt:          prev.Receipt,
-			DryRun:           r.cfg.DryRun,
-			SkippedDuplicate: true,
-			CancelledOnTTL:   prev.CancelledOnTTL,
-			NotionalUSD:      prev.NotionalUSD,
-		}, nil
+		if !staleCleared {
+			return ExecutionResult{
+				ClientOrderID:    clientOrderID,
+				Receipt:          prev.Receipt,
+				DryRun:           r.cfg.DryRun,
+				SkippedDuplicate: true,
+				CancelledOnTTL:   prev.CancelledOnTTL,
+				NotionalUSD:      prev.NotionalUSD,
+			}, nil
+		}
+		r.mu.Lock()
 	}
 	currentDaily := r.dailyNotional
 	r.mu.Unlock()
@@ -689,7 +726,9 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 		rejectedEntry := pendingEntry
 		rejectedEntry.NotionalUSD = 0
 		rejectedEntry.Receipt.Status = "REJECTED"
-		_ = r.recordEntry(rejectedEntry)
+		if jerr := r.recordEntry(rejectedEntry); jerr != nil {
+			return ExecutionResult{}, errors.Join(err, fmt.Errorf("execution: persist rejected order %s: %w", clientOrderID, jerr))
+		}
 		r.mu.Lock()
 		key := journalKey{id: clientOrderID, dryRun: false}
 		if prev, exists := r.seenOrders[key]; exists {
@@ -717,7 +756,7 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 			if cancelledOnTTL || strings.EqualFold(receipt.Status, "CANCELLED") || isTerminalNonFillStatus(receipt.Status) {
 				ttlNotional = receipt.FilledQty * price
 			}
-			_ = r.recordEntry(JournalEntry{
+			if jerr := r.recordEntry(JournalEntry{
 				Timestamp:      now,
 				Venue:          r.venue.Name(),
 				ClientOrderID:  clientOrderID,
@@ -730,7 +769,9 @@ func (r *LiveRouter) SubmitTargetOrderWithOptions(
 				DryRun:         false,
 				CancelledOnTTL: cancelledOnTTL,
 				Receipt:        receipt,
-			})
+			}); jerr != nil {
+				ttlErr = errors.Join(ttlErr, fmt.Errorf("execution: persist order %s after TTL: %w", clientOrderID, jerr))
+			}
 			return ExecutionResult{
 				ClientOrderID:  clientOrderID,
 				Receipt:        receipt,
@@ -960,7 +1001,7 @@ func (r *LiveRouter) cancelAndConfirm(ctx context.Context, e JournalEntry) (bool
 		latest, err := look()
 		if err != nil {
 			if e.Receipt.OrderID == "" && isOrderNotFoundError(err) {
-				return false, nil // it never reached the venue
+				return false, r.clearPhantomPending(e) // it never reached the venue
 			}
 			return false, fmt.Errorf("execution: look up resting order %s: %w", e.ClientOrderID, err)
 		}
@@ -983,6 +1024,24 @@ func (r *LiveRouter) cancelAndConfirm(ctx context.Context, e JournalEntry) (bool
 		}
 	}
 	return false, fmt.Errorf("execution: resting order %s still open after cancel: %w", e.Receipt.OrderID, errors.Join(cancelErr, errors.New("not confirmed")))
+}
+
+// clearPhantomPending marks a PENDING order that the venue says never existed as rejected and removes it from
+// the live journal, so the same deterministic client order ID can be submitted again.
+func (r *LiveRouter) clearPhantomPending(e JournalEntry) error {
+	e.Receipt.Status = "REJECTED"
+	e.Receipt.DryRun = false
+	e.NotionalUSD = 0
+	if err := r.recordKeepingDay(e); err != nil {
+		return fmt.Errorf("execution: journal phantom pending %s: %w", e.ClientOrderID, err)
+	}
+	r.mu.Lock()
+	key := journalKey{id: e.ClientOrderID, dryRun: e.DryRun}
+	if cur, ok := r.seenOrders[key]; ok && strings.EqualFold(cur.Receipt.Status, "REJECTED") && cur.Receipt.OrderID == "" && cur.Receipt.FilledQty == 0 {
+		delete(r.seenOrders, key)
+	}
+	r.mu.Unlock()
+	return nil
 }
 
 // recordKeepingDay journals an update to an order from an earlier day without moving today's notional counter.
