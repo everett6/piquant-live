@@ -19,44 +19,18 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"piquant-live/internal/durable"
 )
-
-// CatalogSchemaVersion is the schema version written to catalog.json entries.
-const CatalogSchemaVersion = 1
-
-// CatalogEntry records per-day manifest metadata in <dir>/catalog.json.
-type CatalogEntry struct {
-	Day           string    `json:"day"`
-	SchemaVersion int       `json:"schema_version"`
-	Rows          int64     `json:"rows"`
-	Bytes         int64     `json:"bytes"`
-	FirstTS       int64     `json:"first_ts,omitempty"`
-	LastTS        int64     `json:"last_ts,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
-}
-
-type dayStats struct {
-	rows    int64
-	firstTS int64
-	lastTS  int64
-	hasTS   bool
-}
 
 // dailyStore buffers JSON rows and appends them to <dir>/<YYYY-MM-DD>.jsonl.gz (UTC days).
 type dailyStore struct {
 	dir     string
 	mu      sync.Mutex
-	buf     map[string][]byte    // day -> pending lines
-	pending map[string]*dayStats // day -> unflushed row count and min/max ts (ms)
+	buf     map[string][]byte // day -> pending lines
 	total   uint64
 	dropped uint64 // rows discarded after repeated flush failures
 
-	flushMu       sync.Mutex              // one flush at a time, so the tail check never sees our own append half-written
-	checked       map[string]bool         // day files whose tail was checked since start
-	catalogLoaded bool                    // guarded by flushMu
-	catalog       map[string]CatalogEntry // day -> persisted manifest entry, guarded by flushMu
+	flushMu sync.Mutex      // one flush at a time, so the tail check never sees our own append half-written
+	checked map[string]bool // day files whose tail was checked since start
 }
 
 // maxPendingBytes bounds the unflushed bytes kept per day when writes keep failing.
@@ -69,7 +43,6 @@ func newDailyStore(dir string) (*dailyStore, error) {
 	return &dailyStore{
 		dir:     dir,
 		buf:     map[string][]byte{},
-		pending: map[string]*dayStats{},
 		checked: map[string]bool{},
 	}, nil
 }
@@ -81,23 +54,8 @@ func (s *dailyStore) Add(t time.Time, row any) error {
 		return err
 	}
 	day := t.UTC().Format("2006-01-02")
-	ts := t.UnixMilli()
 	s.mu.Lock()
 	s.buf[day] = append(append(s.buf[day], b...), '\n')
-	st := s.pending[day]
-	if st == nil {
-		st = &dayStats{firstTS: ts, lastTS: ts, hasTS: true}
-		s.pending[day] = st
-	} else {
-		if !st.hasTS || ts < st.firstTS {
-			st.firstTS = ts
-		}
-		if !st.hasTS || ts > st.lastTS {
-			st.lastTS = ts
-		}
-		st.hasTS = true
-	}
-	st.rows++
 	s.total++
 	s.mu.Unlock()
 	return nil
@@ -109,14 +67,10 @@ func (s *dailyStore) Flush() error {
 	defer s.flushMu.Unlock()
 	s.mu.Lock()
 	pending := s.buf
-	pendingStats := s.pending
 	s.buf = map[string][]byte{}
-	s.pending = map[string]*dayStats{}
 	s.mu.Unlock()
 	var firstErr error
-	var dirty bool
 	for day, data := range pending {
-		st := pendingStats[day]
 		path := filepath.Join(s.dir, day+".jsonl.gz")
 		var err error
 		if !s.checked[day] {
@@ -142,81 +96,10 @@ func (s *dailyStore) Flush() error {
 				kept = append([]byte(nil), kept[over:]...)
 			}
 			s.buf[day] = kept
-			if st != nil {
-				cur := s.pending[day]
-				if cur == nil {
-					s.pending[day] = st
-				} else {
-					cur.rows += st.rows
-					if st.hasTS && (!cur.hasTS || st.firstTS < cur.firstTS) {
-						cur.firstTS = st.firstTS
-					}
-					if st.hasTS && (!cur.hasTS || st.lastTS > cur.lastTS) {
-						cur.lastTS = st.lastTS
-					}
-					cur.hasTS = cur.hasTS || st.hasTS
-				}
-			}
 			s.mu.Unlock()
-			continue
 		}
-		if len(data) > 0 {
-			s.updateCatalogLocked(day, path, st)
-			dirty = true
-		}
-	}
-	if dirty {
-		s.writeCatalogLocked()
 	}
 	return firstErr
-}
-
-func (s *dailyStore) loadCatalogLocked() {
-	if s.catalogLoaded {
-		return
-	}
-	s.catalogLoaded = true
-	s.catalog = map[string]CatalogEntry{}
-	b, err := os.ReadFile(filepath.Join(s.dir, "catalog.json"))
-	if err != nil {
-		return
-	}
-	var loaded map[string]CatalogEntry
-	if err := json.Unmarshal(b, &loaded); err != nil || loaded == nil {
-		return
-	}
-	s.catalog = loaded
-}
-
-func (s *dailyStore) updateCatalogLocked(day, path string, st *dayStats) {
-	s.loadCatalogLocked()
-	entry := s.catalog[day]
-	entry.Day = day
-	entry.SchemaVersion = CatalogSchemaVersion
-	if st != nil {
-		entry.Rows += st.rows
-		if st.hasTS {
-			if entry.FirstTS == 0 || st.firstTS < entry.FirstTS {
-				entry.FirstTS = st.firstTS
-			}
-			if entry.LastTS == 0 || st.lastTS > entry.LastTS {
-				entry.LastTS = st.lastTS
-			}
-		}
-	}
-	if fi, err := os.Stat(path); err == nil {
-		entry.Bytes = fi.Size()
-	}
-	entry.UpdatedAt = time.Now().UTC()
-	s.catalog[day] = entry
-}
-
-func (s *dailyStore) writeCatalogLocked() {
-	b, err := json.MarshalIndent(s.catalog, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = durable.WriteFile(filepath.Join(s.dir, "catalog.json"), b, 0o644)
 }
 
 // Dropped returns rows discarded because a day's pending buffer exceeded its cap.
