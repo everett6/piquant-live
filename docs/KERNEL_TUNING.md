@@ -43,7 +43,7 @@ setting can make the round trip to an exchange shorter.
 5. **No slow start after a quiet period** (`tcp_slow_start_after_idle=0`): an order sent on an idle connection is not held
    to the initial window.
 6. **Rarer VM statistics work** (`vm.stat_interval=10`), **little swapping** (`vm.swappiness=1`).
-7. **`performance` governor** and **`rx-usecs 8`** (where the driver can), set at boot by `piquant-governor.service`.
+7. **`ondemand` governor** (measured 2026-12-30 on the idle Pi: 2.50 W against 3.29 W with `performance`, timer wake-ups 2 us later) and **`rx-usecs 8`** (where the driver can), set at boot by `piquant-governor.service`.
 
 Not used, on purpose:
 
@@ -98,7 +98,7 @@ without `root=`. `revert` no longer restores `*.orig` files: those predate later
 
 ```bash
 cat /sys/devices/system/cpu/isolated                          # 2-3
-cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor     # performance
+cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor     # ondemand
 systemctl show -p CPUAffinity piquant piquant-collect         # 3 and 2
 cat /proc/$(pgrep -ox piquant)/schedstat                      # ns running, ns waiting for a CPU, slices
 ```

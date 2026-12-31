@@ -678,7 +678,7 @@ piquant doctor
 ```text
 PiQuant doctor: OK (all checks passed)
   CPU Cores:        4 (Cores 2 & 3 Isolated via isolcpus)
-  Governor:         performance (Locked 2.4 GHz)
+  Governor:         ondemand
   Thermal Zone:     44.2°C (BCM2712 Throttle Bitmask: 0x0 Nominal)
   Secrets File:     /etc/piquant/secrets (mode 0600)
 ```
@@ -782,9 +782,9 @@ To run your Raspberry Pi 5 24/7 in a closet or desk without a monitor, keyboard,
    arm_boost=1
    temp_limit=80
    ```
-   Apply performance governor and disable WiFi power-saving:
+   Apply the `ondemand` governor (slow clock when idle) and disable WiFi power-saving:
    ```bash
-   echo "performance" | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   echo "ondemand" | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
    sudo iwconfig wlan0 power off
    ```
 4. **Deploy Autonomous 24/7 Background Service (`piquant.service`)**:

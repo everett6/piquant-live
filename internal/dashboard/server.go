@@ -465,12 +465,13 @@ func (s *Server) Status(ctx context.Context) Status {
 	if !math.IsNaN(float64(st.Host.CPUBusy)) {
 		cpuUtil = float64(st.Host.CPUBusy) * 100
 	}
+	governor, _ := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor") // no file (no cpufreq): the panel shows "normal"
 	st.Telemetry = &TelemetrySummary{
 		Hostname:                st.Host.Hostname,
 		Arch:                    st.Host.Arch,
 		Kernel:                  st.Host.Kernel,
 		Cores:                   st.Host.CPUs,
-		Governor:                "performance",
+		Governor:                strings.TrimSpace(string(governor)),
 		CPUUtilizationPct:       cpuUtil,
 		MemAvailableMB:          st.Host.MemAvailable / (1024 * 1024),
 		SwapUsedMB:              (st.Host.SwapTotal - st.Host.SwapFree) / (1024 * 1024),

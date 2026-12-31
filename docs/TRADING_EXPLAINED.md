@@ -388,9 +388,9 @@ dashboard:
    temp_limit=80
    # Disable WiFi power-save to eliminate network latency spikes
    ```
-   Apply performance CPU governor:
+   Apply the `ondemand` CPU governor (slow clock when idle):
    ```bash
-   echo "performance" | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   echo "ondemand" | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
    sudo iwconfig wlan0 power off
    ```
 4. **Persistent systemd Service (`/etc/systemd/system/piquant.service`):**

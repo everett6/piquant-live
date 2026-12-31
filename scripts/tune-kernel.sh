@@ -6,7 +6,7 @@
 # 1. Keeps ordinary tasks and hardware interrupts off cores 2,3 (isolcpus, irqaffinity), which the services are
 #    pinned to. Boot options this kernel was not built for are left out: it would ignore them silently.
 # 2. Socket busy-polling, no slow start after an idle period, bigger socket buffers, rarer VM statistics work.
-# 3. CPU governor "performance", and a shorter receive-interrupt delay on the Ethernet port.
+# 3. CPU governor "ondemand" (slow clock when idle), and a shorter receive-interrupt delay on the Ethernet port.
 # It only edits its own boot options and files, so "revert" undoes exactly that and keeps every other boot setting.
 # No real-time priority: a FIFO thread on an isolated core can starve the kernel there and hang the Pi.
 
@@ -225,11 +225,11 @@ EOF
 }
 
 apply_governor() {
-  echo "[+] Locking CPU frequency governor to 'performance'..."
+  echo "[+] Setting CPU frequency governor to 'ondemand'..."
   # Set immediate
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     if [[ -f "$g" ]]; then
-      echo "performance" > "$g" 2>/dev/null || true
+      echo "ondemand" > "$g" 2>/dev/null || true
     fi
   done
 
@@ -241,7 +241,7 @@ After=network.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ ! -f "$g" ] || echo performance > "$g"; done'
+ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ ! -f "$g" ] || echo ondemand > "$g"; done'
 # Receive interrupt after 8 us instead of 49 us. Ignored where the driver cannot do it.
 ExecStart=-/bin/sh -c 'ethtool -C eth0 rx-usecs 8'
 RemainAfterExit=yes
@@ -253,7 +253,7 @@ EOF
   systemctl daemon-reload
   systemctl reenable -q piquant-governor.service # reenable: older versions hooked it elsewhere
   systemctl restart piquant-governor.service
-  echo "    CPU governor locked to 'performance' on all cores permanently."
+  echo "    CPU governor set to 'ondemand' on all cores permanently."
 }
 
 apply_config_txt() {
