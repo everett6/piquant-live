@@ -697,14 +697,15 @@ def run_loop(target: int = LOOP_TARGET, n_candidates: int = 6, seed: int = 42, v
              state_path: str = DEFAULT_STATE_PATH, shadow_path: str = DEFAULT_SHADOW_PATH,
              dry_run_synth: bool = False, **kw: Any) -> dict[str, Any]:
     """OpenEvolve-style nightly loop: generate, test and validate, round after round, until the paper queue
-    holds `target` distinct ideas or a nightly cap is hit. Rounds walk the islands and alternate models like
-    OpenEvolve's ensemble: the local model (no request limit) every round, OpenRouter every other round while
-    today's budget lasts. Each CV test is a charged trial, as in a single run."""
+    holds `target` distinct ideas or a nightly cap is hit. Rounds walk the islands and ask OpenRouter; the local model
+    fills in when today's budget is spent, or for one round after OpenRouter gave no idea. On the Pi it took nearly all
+    of the night's CPU time, and 19% of its ideas reached scoring against 73% of OpenRouter's (2026-12-30).
+    Each CV test is a charged trial, as in a single run."""
     t0, start = time.time(), _load_state(state_path)["n_trials"]
     features = None if dry_run_synth else _load_real_market_context(kw.get("daily_csv_dir"))["features"]
     budget = os.path.join(os.path.dirname(os.path.abspath(state_path)), "openrouter_budget.json")
     rounds: list[dict[str, Any]] = []
-    stop, idle = "round cap", 0
+    stop, idle, or_missed = "round cap", 0, False
     for rnd in range(4 * LOOP_MAX_TRIALS // max(1, n_candidates)):
         have = distinct_paper_ideas(shadow_path, features, venue, kw.get("role", "overlay"))
         used = _load_state(state_path)["n_trials"] - start
@@ -720,12 +721,13 @@ def run_loop(target: int = LOOP_TARGET, n_candidates: int = 6, seed: int = 42, v
         if idle >= 2:
             stop = "two rounds in a row found nothing new to test"
             break
-        mode = "openrouter" if rnd % 2 and _or_used(budget) < OR_DAILY_CAP else "llamacpp"
+        mode = "llamacpp" if or_missed or _or_used(budget) >= OR_DAILY_CAP else "openrouter"
         s = run_discovery(n_candidates=min(n_candidates, LOOP_MAX_TRIALS - used), mode=mode, seed=seed + rnd,
                           venue=venue, state_path=state_path, shadow_path=shadow_path, dry_run_synth=dry_run_synth,
                           island=rnd % ISLANDS, **kw)
         charged = s["n_trials_total"] - start - used
         idle = idle + 1 if charged == 0 else 0
+        or_missed = mode == "openrouter" and not any(r["source"].startswith("openrouter") for r in s["results"])
         rounds.append({"round": rnd, "mode": mode, "island": rnd % ISLANDS, "evaluated": s["evaluated"],
                        "charged": charged, "accepted": s["accepted"], "llamacpp_note": s["llamacpp_note"],
                        "openrouter_note": s["openrouter_note"]})

@@ -861,15 +861,16 @@ def test_loop_stops_at_the_target_count_and_on_idle_rounds(tmp_path, monkeypatch
         st = AD._load_state(kw["state_path"])
         st["n_trials"] += 0 if len(rounds) > 2 else 3  # rounds 3+ find nothing new
         AD._save_json(kw["state_path"], st)
+        src = "mutation" if len(rounds) == 2 else f"{kw['mode']}:m"  # OpenRouter gives no idea in round 2
         return {"n_trials_total": st["n_trials"], "evaluated": 3, "accepted": 0, "llamacpp_note": None,
-                "openrouter_note": None}
+                "openrouter_note": None, "results": [{"source": src}]}
 
     monkeypatch.setattr(AD, "run_discovery", fake_run)
     monkeypatch.setattr(AD, "distinct_paper_ideas", lambda *a: 1)
     sp = str(tmp_path / "s.json")
     res = AD.run_loop(target=5, state_path=sp, shadow_path=str(tmp_path / "q.json"), dry_run_synth=True)
     assert res["stop"].startswith("two rounds in a row") and res["trials_used"] == 6
-    assert [m for m, _ in rounds] == ["llamacpp", "openrouter", "llamacpp", "openrouter"]
+    assert [m for m, _ in rounds] == ["openrouter", "openrouter", "llamacpp", "openrouter"]
     assert [i for _, i in rounds] == [0, 1, 2, 0]  # islands in turn
     monkeypatch.setattr(AD, "distinct_paper_ideas", lambda *a: 5)
     assert AD.run_loop(target=5, state_path=sp, shadow_path=str(tmp_path / "q.json"),

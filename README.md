@@ -158,8 +158,8 @@ Rules (from `research/quant_lab/PREREG.md` and the owner's `CLAUDE.md`):
    since delisted) and averages the gain, instead of BTC/ETH alone (about 447 trials, 0 accepted). It needs the same CV
    and shift test, a deflated Sharpe >= 0.80 with the full trial count, a gain at 3x costs and 4 of 6 pairs positive;
    the whole-book hurdles and the LTC/LINK, BCH/ETC gate apply only to the old `--venue spot` search.
-   The nightly job is one loop (`auto_discover.py --loop`, OpenEvolve-style): rounds walk 3 islands and alternate
-   the local model with OpenRouter (up to 900 requests a UTC day, 4 s apart) until the paper queue holds 5 distinct
+   The nightly job is one loop (`auto_discover.py --loop`, OpenEvolve-style): rounds walk 3 islands and ask
+   OpenRouter (up to 900 requests a UTC day, 4 s apart; the local model only fills in when it fails) until the paper queue holds 5 distinct
    ideas, 48 trials are spent, 150 min pass, or two rounds find nothing new. Every CV test is a charged trial.
    The untraded-coin gate uses two pairs (LTC/LINK, BCH/ETC); an idea must keep its edge on both.
    `mutate()` itself was evolved by OpenEvolve on the local Bonsai-27B (`research/quant_lab/oe_mutate/`); its
