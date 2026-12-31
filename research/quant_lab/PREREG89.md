@@ -39,7 +39,7 @@ The search moves to the wide panel; the old BTC/ETH-only search stops. Evolution
 
 ## After the queue
 Forward paper only (`shadow_paper_eval.py`), same health rules, on new days, averaged over the pairs still trading. A pair
-whose coin has no recent price is left out. Nothing reaches the engine without the owner's explicit OK.
+whose coin has no recent price is left out (from its last price day on; the days it did trade stay in the record). Nothing reaches the engine without the owner's explicit OK.
 
 ## Known weak points
 - Coins move together, so six pairs are worth fewer than six independent tests.

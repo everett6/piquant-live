@@ -750,11 +750,11 @@ def test_wide_refresh_seeds_extends_and_survives_a_dead_coin(tmp_path, monkeypat
         if product == "EOS-USD":
             return pd.DataFrame(columns=R.OHLCV_COLS, index=pd.DatetimeIndex([], tz="UTC")), "error: HTTP 404"
         idx = pd.date_range(start_utc, today_utc - pd.Timedelta(days=1), freq="D")
-        return pd.DataFrame(1.0, index=idx, columns=R.OHLCV_COLS), "ok"
+        return pd.DataFrame(1.0, index=idx[:0] if product == "ZRX-USD" else idx, columns=R.OHLCV_COLS), "ok"
 
     monkeypatch.setattr(R, "_fetch_coinbase_public_daily", fake)
-    note = R.refresh_wide_csvs(str(tmp_path), now_utc=pd.Timestamp("2025-07-04", tz="UTC"))
-    assert note.startswith("9/10 coins") and "EOS" in note
+    note = R.refresh_wide_csvs(str(tmp_path), now_utc=pd.Timestamp("2025-07-06", tz="UTC"))
+    assert note.startswith("8/10 coins") and "EOS error" in note and "ZRX no new price since 2025-06-30" in note
     ltc = pd.read_csv(tmp_path / "LTC-USD_1D.csv", index_col=0)
-    assert ltc.index[-1].startswith("2025-07-03") and len(ltc) == 2376
+    assert ltc.index[-1].startswith("2025-07-05") and len(ltc) == 2378
     assert pd.read_csv(tmp_path / "EOS-USD_1D.csv", index_col=0).index[-1].startswith("2025-06-30")

@@ -149,21 +149,17 @@ def _compute_candidate_net_returns(
     return pd.Series(net_ret, index=idx, dtype=float), pd.Series(gross > 1e-12, index=idx)
 
 
-WIDE_STALE_DAYS = 3
-
-
 def _wide_books(csv_dir: str, btc: pd.DataFrame, mm: pd.DataFrame) -> list[tuple[Any, ...]]:
-    """PREREG89's other pairs that still trade, as (first, second, features, base, base) on btc's days."""
+    """PREREG89's other pairs as (first, second, features, base, base, last day both coins traded) on btc's days."""
     out = []
     for pr in AD.WIDE_PAIRS[1:]:
         paths = [os.path.join(csv_dir, f"{c}-USD_1D.csv") for c in pr]
         if not all(os.path.exists(p) for p in paths):
             continue
         a, b = (_normalize_daily_df(AD._load_daily_candles(f"{c}-USD", lab, daily_csv_dir=csv_dir, until=None)) for c in pr)
-        if min(a.index[-1], b.index[-1]) < btc.index[-1] - pd.Timedelta(days=WIDE_STALE_DAYS):
-            continue  # delisted or its feed stopped
+        end = min(a.index[-1], b.index[-1])  # delisted or its feed stopped: nothing is held after this day
         p = AD.pair_book(a, b, mm, btc.index)
-        out.append((p["btc"], p["eth"], p["features"], *p["base"]))
+        out.append((p["btc"], p["eth"], p["features"], *(s.where(s.index <= end, 0.0) for s in p["base"]), end))
     return out
 
 
@@ -258,7 +254,7 @@ def evaluate_shadow_candidates(
         dual_b = 0.5 * (qd_b + r3_b)
         dual_e = 0.5 * (qd_e + r3_e)
 
-        books = [(btc, eth, features, dual_b, dual_e)]
+        books = [(btc, eth, features, dual_b, dual_e, btc.index[-1])]
         wide = books if dry_run_synth or not any(e.get("venue") == "wide" for e in entries) \
             else books + _wide_books(csv_dir, btc, mm)
         bar_days = btc.index.floor("D")
@@ -279,11 +275,12 @@ def evaluate_shadow_candidates(
             try:
                 oos_mask = np.asarray(bar_days > entry_day)
                 ref_mask = ~oos_mask & np.asarray(bar_days < lab.DISCOVERY_END)  # holdout A stays sealed
-                parts = [_compute_candidate_net_returns(*b, expr=expr, role=role, venue=venue, oos=oos_mask, ref=ref_mask)
-                         for b in (wide if venue == "wide" else books)]
-                net_ret = sum(p[0] for p in parts) / len(parts)
-                held = pd.concat([p[1] for p in parts], axis=1).any(axis=1)
-                rec["pairs"] = len(parts)
+                parts = [(*_compute_candidate_net_returns(*b, expr=expr, role=role, venue=venue, oos=oos_mask, ref=ref_mask),
+                          btc.index <= end) for *b, end in (wide if venue == "wide" else books)]
+                # Each day averages the pairs that had prices that day: a delisting must not change days already scored.
+                net_ret = pd.concat([n.where(live) for n, _h, live in parts], axis=1).mean(axis=1)
+                held = pd.concat([h & live for _n, h, live in parts], axis=1).any(axis=1)
+                rec["pairs"] = sum(bool(live[-1]) for _n, _h, live in parts)
                 # Days with nothing held are no evidence: they must not age an idea into HEALTHY.
                 oos_ret = net_ret[oos_mask & held]
                 ref_ret = net_ret[ref_mask & held]

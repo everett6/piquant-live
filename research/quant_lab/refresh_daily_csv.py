@@ -469,6 +469,8 @@ def refresh_wide_csvs(daily_dir: str, now_utc: pd.Timestamp | None = None) -> st
             res = refresh_ohlcv_csv(f"{coin}-USD", path, fetch_public=True, now_utc=now_utc)
             if "error" in res["fetch_note"]:
                 notes.append(f"{coin} {res['fetch_note']}")
+            elif pd.Timestamp(res["last_date"], tz="UTC") < (now_utc or pd.Timestamp.now(tz="UTC")) - pd.Timedelta(days=4):
+                notes.append(f"{coin} no new price since {res['last_date']}")  # delisted, or its feed is empty
         except Exception as exc:  # one coin must not stop the others or the nightly service
             notes.append(f"{coin} error: {type(exc).__name__}")
     return f"{len(AD.WIDE_ALTS) - len(notes)}/{len(AD.WIDE_ALTS)} coins" + (f" ({'; '.join(notes)})" if notes else "")

@@ -296,12 +296,20 @@ def test_wide_idea_is_averaged_over_pairs_that_still_trade(tmp_path):
     btc = pd.read_csv(f"{daily_dir}/BTC-USD_1D.csv", index_col=0)
     for coin in ("LTC", "LINK", "BCH"):
         btc.to_csv(f"{daily_dir}/{coin}-USD_1D.csv")
-    btc.iloc[:-30].to_csv(f"{daily_dir}/ETC-USD_1D.csv")  # stopped trading: BCH/ETC is left out
+    etc = btc.copy()
+    etc[["o", "h", "l", "c"]] = etc[["o", "h", "l", "c"]].to_numpy()[::-1] * 3.0  # its own price path
+    etc.iloc[:-30].to_csv(f"{daily_dir}/ETC-USD_1D.csv")  # stopped trading 30 days before the end
     shadow_p = str(tmp_path / "shadow_candidates.json")
     with open(shadow_p, "w", encoding="utf-8") as fh:
         json.dump([{"expr": "0.875 + tanh(btc_ret5 * 20.0)", "role": "overlay", "venue": v, "status": "SHADOW_PAPER_ONLY",
                     "timestamp_utc": "2026-10-01T12:00:00Z"} for v in ("wide", "spot")], fh)
-    wide, spot = SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=str(tmp_path / "out.json"),
-                                                daily_csv_dir=daily_dir)["candidates"]
+
+    def run():
+        return SPE.evaluate_shadow_candidates(shadow_path=shadow_p, out_path=str(tmp_path / "out.json"),
+                                              daily_csv_dir=daily_dir)["candidates"]
+
+    wide, spot = run()
     assert "error" not in wide and "error" not in spot
     assert wide["pairs"] == 2 and spot["pairs"] == 1 and wide["live_days"] == 60 and wide["live_return_pct"] != 0.0
+    os.remove(f"{daily_dir}/ETC-USD_1D.csv")
+    assert run()[0]["live_return_pct"] != wide["live_return_pct"]  # the days BCH/ETC did trade stay in the record
