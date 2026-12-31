@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pull completed UTC daily market/research logs from the Raspberry Pi 5 (excluding today's
-# active files) and archive them + Pi backups + daily CSVs to Google Drive when rclone `gdrive:`
+# active files) and archive them + Pi backups (daily CSVs included) to Google Drive when rclone `gdrive:`
 # is configured (never disturbs live Pi 5 collection).
 # Usage:
 #   scripts/sync_gdrive_logs.sh [--dry-run] [--skip-pull] [--archive-dir <dir>]
@@ -70,11 +70,6 @@ if command -v rclone >/dev/null 2>&1 && rclone listremotes 2>/dev/null | grep -q
       grep -q '^\.config/piquant' <<<"$names" && SECRET_FLAGS+=(--exclude "/${a#"$HOME"/piquant-backups/}*")
     done < <(find "$HOME/piquant-backups" -name '*.tar.gz')
     rclone "${RCLONE_FLAGS[@]}" "${SECRET_FLAGS[@]}" --exclude '.git/' --exclude '*.part' --exclude '*.merge' "$HOME/piquant-backups" "gdrive:PiQuant/Backups"
-  fi
-  if [ -d "$HOME/piquant-collect/daily_csv" ]; then
-    CSV_FLAGS=(copy --update)
-    [ "$DRY" -eq 1 ] && CSV_FLAGS+=(--dry-run)
-    rclone "${CSV_FLAGS[@]}" "$HOME/piquant-collect/daily_csv" "gdrive:PiQuant/Datasets"
   fi
   echo "sync_gdrive_logs: synced to rclone gdrive:PiQuant/"
 else

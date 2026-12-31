@@ -36,36 +36,6 @@ func TestElasticNetConvergence(t *testing.T) {
 	}
 }
 
-func TestAdaptiveRLSTracking(t *testing.T) {
-	samples := make([]Sample, 150)
-	for i := 0; i < 150; i++ {
-		x := float64(i) * 0.1
-		// Slowly shifting slope
-		slope := 1.5
-		if i > 75 {
-			slope = -1.0
-		}
-		y := slope * x
-		samples[i] = Sample{
-			X: [FeatureCount]float64{x, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-			Y: y,
-		}
-	}
-
-	model := NewAdaptiveRLS(0.95)
-	idx := []int{0}
-	if err := model.Fit(samples, idx); err != nil {
-		t.Fatalf("AdaptiveRLS Fit failed: %v", err)
-	}
-
-	// RLS should have adapted to the recent negative slope
-	testSample := [FeatureCount]float64{10.0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-	pred := model.Predict(&testSample)
-	if pred > 0 {
-		t.Errorf("expected negative prediction after regime shift, got %.2f", pred)
-	}
-}
-
 func TestFitClampsIdxBeyondFeatureCount(t *testing.T) {
 	samples := make([]Sample, 20)
 	for i := range samples {
@@ -74,7 +44,7 @@ func TestFitClampsIdxBeyondFeatureCount(t *testing.T) {
 			samples[i].X[f] = float64((i+f)%7) - 3.0
 		}
 	}
-	// len(idx) > FeatureCount must not panic in Ridge, AdaptiveRLS, or ElasticNet.
+	// len(idx) > FeatureCount must not panic in Ridge or ElasticNet.
 	overIdx := make([]int, FeatureCount+4)
 	for i := range overIdx {
 		overIdx[i] = i % FeatureCount
@@ -82,9 +52,6 @@ func TestFitClampsIdxBeyondFeatureCount(t *testing.T) {
 
 	if err := NewRidge(1e-3).Fit(samples, overIdx); err != nil {
 		t.Fatalf("Ridge.Fit with len(idx)>FeatureCount failed: %v", err)
-	}
-	if err := NewAdaptiveRLS(0.95).Fit(samples, overIdx); err != nil {
-		t.Fatalf("AdaptiveRLS.Fit with len(idx)>FeatureCount failed: %v", err)
 	}
 	if err := NewElasticNet(1e-3, 0.5).Fit(samples, overIdx); err != nil {
 		t.Fatalf("ElasticNet.Fit with len(idx)>FeatureCount failed: %v", err)

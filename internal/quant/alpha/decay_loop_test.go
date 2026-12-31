@@ -3,7 +3,6 @@ package alpha
 import (
 	"math"
 	"testing"
-	"time"
 )
 
 func TestAlphaDecayHealthAndSelfImprovingLoop(t *testing.T) {
@@ -87,18 +86,5 @@ func TestAlphaNaNAndInfGuards(t *testing.T) {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			t.Fatalf("RunSelfImprovingLoop produced non-finite weight for %s: %v", k, v)
 		}
-	}
-
-	ae := NewAlphaEngine("BTC", "ETH")
-	now := time.Now()
-	for _, badMid := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		sig := ae.Evaluate("ETH", badMid, 100, 1, 101, 1, 50000, now)
-		if sig.RecommendedAction != "HOLD" || math.IsNaN(sig.DirectionalScore) || math.IsNaN(sig.Conviction) {
-			t.Fatalf("expected safe HOLD signal for bad midPrice %v, got %+v", badMid, sig)
-		}
-	}
-	sig2 := ae.Evaluate("ETH", 3000, math.NaN(), 1, 3001, 1, math.NaN(), now)
-	if math.IsNaN(sig2.DirectionalScore) || math.IsNaN(sig2.Conviction) || math.IsNaN(sig2.ExpectedEdgeBps) {
-		t.Fatalf("expected finite AlphaSignal when book/peer has NaN, got %+v", sig2)
 	}
 }

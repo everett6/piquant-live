@@ -16,13 +16,13 @@ measured in this repo. **E** is my estimate, not a result.
 | Part | State | Keep, add or prune |
 |---|---|---|
 | `ridge.go`, `solveFixed` | batch ridge, 16 features, no allocation in the solver | Keep; 67 reuses `solveFixed` |
-| `rls.go` `AdaptiveRLS` | unused since `internal/experiment` was deleted (2026-12-29); its starting penalty fades as `lam^t`, so it stops shrinking | Keep, not for 67 |
+| `rls.go` `AdaptiveRLS` | unused since `internal/experiment` was deleted (2026-12-29); its starting penalty fades as `lam^t`, so it stops shrinking | Deleted 2026-12-30: nothing used it |
 | `meta_hedge.go` AdaHedge | live in `internal/paper` | Keep |
 | `adaptive_ensemble.go`, `regime_ensemble.go` | not used by the live engine (dashboard/experiment only) | Do not extend (hard regimes closed) |
-| `basis_arb.go`, `derivatives.go` | dashboard and experiment only | Wait for PREREG65 |
+| `basis_arb.go`, `derivatives.go` | dashboard and experiment only | Wait for PREREG65. Deleted 2026-12-30: nothing used it |
 | `funding_carry.go` | used by paper, replay and dashboard | Keep |
-| `cross_venue_leadlag.go` | dashboard only | Wait for PREREG18 |
-| `quant/alpha/stat_arb.go` (ADF, one pair) | pair tools, no PCA | No PCA to add |
+| `cross_venue_leadlag.go` | dashboard only | Wait for PREREG18. Deleted 2026-12-30: nothing used it |
+| `quant/alpha/stat_arb.go` (ADF, one pair) | pair tools, no PCA | No PCA to add. Deleted 2026-12-30: nothing used it |
 | `quant/alpha/decay_loop.go`, `cusum_decay.go` | observe only | Keep observe only |
 | `trend/guard.go` | margin cap, 30% emergency stop | No throttle (section 5) |
 | Python: Kalman, AdaHedge, OU residual, CSCV, DSR, purged splits | exist | Reuse |

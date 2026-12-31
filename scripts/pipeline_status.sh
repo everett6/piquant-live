@@ -100,7 +100,7 @@ PY
 REMOTE
 
 echo "Desktop"
-m=~/piquant-backups/pi-collect
+m=~/piquant-collect/pi-archive
 if [[ -d $m ]]; then
   newest=$(find "$m" -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
   if [[ -n $newest ]]; then

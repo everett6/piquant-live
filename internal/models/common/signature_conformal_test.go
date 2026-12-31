@@ -58,74 +58,6 @@ func TestSplitConformalCalibratorAndGate(t *testing.T) {
 	}
 }
 
-func TestComputeLevyAreaFeaturesAndRoughSignatureOFIModel(t *testing.T) {
-	var x [FeatureCount]float64
-	x[0] = 0.45  // imb_l1
-	x[1] = 0.20  // imb_l5
-	x[2] = -0.10 // imb_l20
-	x[3] = 0.25  // micro_dev
-	x[4] = 1.0   // spread_bps
-	x[5] = 2.4   // ofi_1s
-	x[8] = 1.8   // mlofi_1s
-	x[11] = 1.6  // ret_1s_bps / Hawkes velocity
-	x[13] = 1.2  // trade_imb_5s
-
-	sig := ComputeLevyAreaFeatures(x)
-	for k, v := range sig {
-		if !Finite(v) {
-			t.Fatalf("signature feature %d is non-finite: %v", k, v)
-		}
-	}
-	if sig[0] == 0 && sig[1] == 0 && sig[5] == 0 {
-		t.Errorf("expected non-zero Lévy area and Kyle impact terms, got %v", sig)
-	}
-
-	// Train RoughSignatureOFIModel on synthetic data with rotational lead-lag signature alpha
-	samples := make([]Sample, 180)
-	for i := 0; i < 180; i++ {
-		var sx [FeatureCount]float64
-		tVal := float64(i) * 0.15
-		sx[0] = math.Sin(tVal)
-		sx[1] = math.Sin(tVal - 0.3)
-		sx[2] = math.Cos(tVal)
-		sx[3] = 0.3 * sx[0]
-		sx[4] = 0.9
-		sx[5] = 2.0 * math.Sin(tVal)
-		sx[8] = 1.5 * math.Cos(tVal)
-		sx[10] = 1.8
-		sx[11] = 1.2 * sx[0]
-		sx[13] = 0.9 * sx[5]
-		sTerms := ComputeLevyAreaFeatures(sx)
-		y := 1.6*sx[0] + 0.8*sx[5] + 0.9*sTerms[0] + 0.6*sTerms[3]
-		samples[i] = Sample{X: sx, Y: y, Vol: 1.8}
-	}
-
-	mod := NewRoughSignatureOFIModel(1e-3)
-	if mod.Name() != "rough_signature_ofi" {
-		t.Fatalf("expected Name() = rough_signature_ofi, got %q", mod.Name())
-	}
-	if err := mod.Fit(samples, nil); err != nil {
-		t.Fatalf("RoughSignatureOFIModel.Fit failed: %v", err)
-	}
-
-	p1 := mod.Predict(&samples[5].X)
-	p2 := mod.PredictSlice(samples[5].X[:])
-	if !Finite(p1) || p1 == 0 {
-		t.Errorf("expected finite non-zero prediction, got %v", p1)
-	}
-	if math.Abs(p1-p2) > 1e-12 {
-		t.Errorf("Predict vs PredictSlice mismatch: %v vs %v", p1, p2)
-	}
-
-	clone := mod.Clone()
-	if clone == nil || clone == mod {
-		t.Fatal("expected distinct cloned RoughSignatureOFIModel pointer")
-	}
-	if got := clone.Predict(&samples[5].X); math.Abs(got-p1) > 1e-12 {
-		t.Errorf("cloned prediction mismatch: got %v, want %v", got, p1)
-	}
-}
-
 func TestAdaHedgeEnsembleRegretBoundedAdaptation(t *testing.T) {
 	ens := NewAdaHedgeEnsemble(6, 0.98)
 
@@ -209,36 +141,6 @@ func TestAdaHedgeAntiOverfittingUniformMixture(t *testing.T) {
 	// Because of anti-overfitting floor, expert 1 should rapidly recover weight without getting stuck
 	if ens.Weights[1] <= ens.Weights[0] {
 		t.Errorf("expected expert 1 to overtake failing expert 0 after regime flip, got w1=%v w0=%v", ens.Weights[1], ens.Weights[0])
-	}
-}
-
-func BenchmarkRoughSignatureOFIModelPredict(b *testing.B) {
-	samples := make([]Sample, 100)
-	for i := 0; i < 100; i++ {
-		var x [FeatureCount]float64
-		x[0] = float64(i%7) * 0.1
-		x[1] = float64(i%5) * 0.08
-		x[2] = -0.05
-		x[3] = 0.15
-		x[4] = 0.8
-		x[5] = 1.4
-		x[8] = 1.1
-		x[11] = 0.9
-		x[13] = 0.6
-		samples[i] = Sample{X: x, Y: x[0]*1.8 + 0.4}
-	}
-	mod := NewRoughSignatureOFIModel(1e-3)
-	_ = mod.Fit(samples, nil)
-	vec := samples[0].X
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	var sink float64
-	for i := 0; i < b.N; i++ {
-		sink += mod.Predict(&vec)
-	}
-	if math.IsNaN(sink) {
-		b.Fatal("NaN")
 	}
 }
 

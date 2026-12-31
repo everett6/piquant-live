@@ -310,7 +310,7 @@ Notes on scheduled work live in `research/NEXT_TESTS.md`.
 | Ticks + 1 s top-10 books (Coinbase, Kraken, Binance.US) | **Pi** `~/piquant-collect/ticks/<feed>/YYYY-MM-DD.jsonl.gz`, `book/<feed>/…` | Recorder moved from the desktop to the Pi on 2026-11-13 00:04 UTC. Multi-member gzip, flushed every 60 s. Data from 11-13 was merged by `scripts/merge_desktop_ticks.py`. |
 | Hybrid L2 (books for the seconds the recorder missed) | **Pi** `~/piquant-collect/book_hybrid/<feed>/YYYY-MM-DD.jsonl.gz`, rows `est:true` | Written nightly by `piquant backfill-gaps` after the trade backfill: the touch from the last trade, level distances from the previous day's real books, sizes averaged with the last real book. `book/` + `book_hybrid/` sorted by `t` is the hybrid series. Mid error 0.01–0.91 bps vs 15–24 bps for holding the last book (14 stream-days, 2026-12-12). |
 | Clock checks, recorder status | Pi `~/piquant-collect/clock_offsets.jsonl`, `ticks_status.json` | Trade-ID gaps and reconnects are read before any tick test. |
-| Second copy of the Pi data | Desktop `~/piquant-backups/pi-collect` | Daily rsync after 03:00, no delete. Alert "Pi tick-data mirror failed" on errors. |
+| Second copy of the Pi data | Desktop `~/piquant-collect/pi-archive`, then Google Drive | `piquant-backup.timer` after 01:15 UTC: past days only, no delete. A failure shows a desktop pop-up. |
 | Monthly archive | Pi `~/piquant-collect/archive/YYYY-MM.tar.zst` | `scripts/collect_archive.sh pack/restore/drop`. zstd -19 --long=27 is about 25% smaller than daily gzip. md5 is checked before the originals are deleted. |
 | Binance 2024 BTCUSDT trades | `~/piquant-collect/pqbin/spot/` (531 M ticks, about 21 GB) | `piquant import-ticks`. Used by PREREG21. |
 | Tardis.dev free first-of-month days | Streamed, not kept | PREREG22. |
@@ -693,27 +693,19 @@ PiQuant provides a comprehensive quantitative trading, statistical arbitrage, an
 - Ingests high-frequency Bybit V5 Linear WebSocket feeds (`orderbook.50.BTCUSDT`, `publicTrade.BTCUSDT`) concurrently with Binance.
 - Custom zero-allocation byte scanner (`FastExtractBybitOrderbook`, `FastExtractBybitTrades`) parsing JSON payload byte streams directly into ring buffer memory without heap escaping.
 
-### 2. Cross-Venue Lead-Lag Arbitrage Engine (`internal/models/common/cross_venue_leadlag.go`)
-- High-frequency price discovery monitor across Binance (leader) and Bybit (follower).
-- Computes Hasbrouck Information Share and tick-lead correlation via recursive online innovation covariance tracking, predicting immediate follower price drift $\Delta \hat{P}_{\text{follower}}$.
-
-### 3. Dynamic Inventory Aging & Alpha-Decay Liquidation Policy (`internal/models/common/inventory_decay.go`)
-- Multi-tier inventory decay policy applying quadratic reservation skew penalties $r_{\text{aging}}(q, \tau)$ as position holding duration increases.
-- Automatic transition through `Nominal`, `Elevated Decay`, and `Critical Liquidation` states to eliminate stale inventory risk.
-
-### 4. Volume-Synchronized Probability of Toxicity (VPIN) (`internal/models/common/vpin.go`)
+### 2. Volume-Synchronized Probability of Toxicity (VPIN) (`internal/models/common/vpin.go`)
 - Easley-López de Prado-O'Hara (2012) volume-clock toxicity estimator tracking order imbalance in constant-volume buckets ($V = 5.0\text{ BTC}$, $N = 50$).
 - Normal CDF percentile mapping with Bulk Volume Classification (BVC) and dynamic quote widening (`AdjustQuote`) to preempt adverse selection shocks.
 
-### 5. Kyle's Lambda & Market Impact Sizer (`internal/models/common/kyles_lambda.go`)
+### 3. Kyle's Lambda & Market Impact Sizer (`internal/models/common/kyles_lambda.go`)
 - Kyle (1985) microstructural price impact coefficient $\lambda_{\text{Kyle}} = \frac{\operatorname{Cov}(\Delta P, Q_{\text{signed}})}{\operatorname{Var}(Q_{\text{signed}}) + \epsilon}$ tracked via recursive online EWMA covariance.
 - Sizes passive maker quotes and aggressive taker orders under an explicit adverse selection impact budget in $0\text{ B/op}$.
 
-### 6. Dynamic Risk Safeguard & Circuit Breaker Engine (`internal/paper/circuit_breaker.go`)
+### 4. Dynamic Risk Safeguard & Circuit Breaker Engine (`internal/paper/circuit_breaker.go`)
 - 4-state finite risk state machine (`Normal`, `Warning`, `ReduceOnly`, `Tripped`).
 - Real-time gating on portfolio drawdown, inventory exposure caps, consecutive loss streaks, spread blowout ratios, and toxicity alerts with automatic cooldown recovery.
 
-### 7. Regime-Switching Adaptive Meta-Ensemble (`internal/models/common/adaptive_ensemble.go`)
+### 5. Regime-Switching Adaptive Meta-Ensemble (`internal/models/common/adaptive_ensemble.go`)
 - Online Multiplicative Weights / Discounted Hedge Meta-Learner combining 6 distinct alpha families:
   1. `glft_queue`: Queue-reactive L1 imbalance & microprice deviation.
   2. `obi_momentum`: Multi-horizon order flow imbalance momentum.
@@ -726,12 +718,12 @@ PiQuant provides a comprehensive quantitative trading, statistical arbitrage, an
   $$w_{r,i}^{(t+1)} = \frac{w_{r,i}^{(t)\gamma} \cdot \exp(\eta \cdot R_{i,t})}{Z_t}$$
 - Zero-allocation hot paths for `Predict`, `UpdateEdge`, `Regime`, and `TopExpert`.
 
-### 8. Perpetual Funding Rate & Carry Harvesting Engine (`internal/models/common/funding_carry.go`)
+### 6. Perpetual Funding Rate & Carry Harvesting Engine (`internal/models/common/funding_carry.go`)
 - Tracks spot-perpetual premium divergence $P_{\text{premium}} = \frac{P_{\text{perp}} - P_{\text{spot}}}{P_{\text{spot}}}$ with exchange damping clamp $\text{clamp}(I - P, -0.05\%, +0.05\%)$.
 - Predicts 8h EWMA funding rate $F_{\text{pred}}$ and annualized carry yield APR %.
 - Computes funding-aware reservation price skew (`FundingSkewBps(inventory, timeToSettlementSec)`) that harvests positive funding rebates while aggressively penalizing inventory held on the paying side as settlement approaches.
 
-### 9. Post-Trade TCA & Multi-Horizon Markout Engine (`internal/paper/tca_markout.go`)
+### 7. Post-Trade TCA & Multi-Horizon Markout Engine (`internal/paper/tca_markout.go`)
 - Fixed-capacity ring buffer (`[256]PendingMarkout`) evaluating post-fill execution quality at **+1s**, **+5s**, **+10s**, and **+60s** horizons:
   $$\text{Markout}_{\tau} = \operatorname{side} \cdot \frac{\text{Mid}_{t+\tau} - \text{FillPrice}_t}{\text{FillPrice}_t} \times 10,000\text{ bps}$$
 - Decomposes execution performance into:
@@ -741,7 +733,7 @@ PiQuant provides a comprehensive quantitative trading, statistical arbitrage, an
   - `ToxicFillRatio`: Percentage of fills suffering adverse 1s markout $< -2.0\text{ bps}$.
 - 100% zero heap allocations across `RecordFill`, `OnTick`, and `Snapshot`.
 
-### 11. High-Resolution 2-Year Microsecond Tick-by-Tick Simulation Engine (`cmd/piquant/backtest_ticks.go`)
+### 9. High-Resolution 2-Year Microsecond Tick-by-Tick Simulation Engine (`cmd/piquant/backtest_ticks.go`)
 - Replays actual microsecond trade ticks directly into PiQuant's `EventArena`, `SPSCRing`, `L2OrderBook`, `HawkesOnlineTracker`, `VPIN`, `KylesLambda`, `GLFT`, `FundingCarry`, and `TCAMarkoutTracker`.
 - Replays true order queue dynamics (FIFO queue priority, queue survival probability, adverse selection on market orders, and post-fill markouts at +1s, +5s, +10s).
 - Run high-resolution 2-year simulation:
